@@ -20,8 +20,8 @@ class DocumentationViewTests(Console):
         track = self.phase(model, 12)["track"]
         self.assertEqual(track["documentation"], "required")
         steps = {step["name"]: step for step in track["steps"]}
-        self.assertEqual([step["name"] for step in track["steps"]], ["Implement", "Gates", "Docs", "Review", "Commit"])
-        self.assertEqual((steps["Implement"]["aspect"], steps["Gates"]["aspect"]), ("clear", "clear"))
+        self.assertEqual([step["name"] for step in track["steps"]], ["Implement", "Tests", "Docs", "Review", "Commit"])
+        self.assertEqual((steps["Implement"]["aspect"], steps["Tests"]["aspect"]), ("clear", "clear"))
         self.assertEqual(steps["Docs"]["aspect"], "danger")
         self.assertIn("outside the docs", steps["Docs"]["meta"])
         self.assertEqual((steps["Review"]["aspect"], steps["Commit"]["aspect"]), ("pending", "pending"))

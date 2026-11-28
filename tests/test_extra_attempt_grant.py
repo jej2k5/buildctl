@@ -155,7 +155,7 @@ class ConsecutiveFailureCeilingTests(unittest.TestCase):
             state.escalation_code = "MAX_CONSECUTIVE_FAILURES_EXHAUSTED"
             store.save(state)
             supervisor = supervisor_for(root)
-            with self.assertRaisesRegex(RuntimeError, "scope or nonce"):
+            with self.assertRaisesRegex(RuntimeError, "doesn't match this stop"):
                 supervisor.retry(True, "wrong")
             self.assertEqual(store.load().consecutive_failures, 3, "a refused retry must change nothing")
 

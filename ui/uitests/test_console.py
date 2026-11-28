@@ -134,7 +134,7 @@ class CeremonyTests(Console):
         status, body = self.request("POST", "/api/pull", {"action": "approve", "generation": self.generation,
                                                           "confirm": "0000000"})
         self.assertEqual(status, 422)
-        self.assertIn("does not match", body["error"])
+        self.assertIn("doesn't match", body["error"])
         self.assertIsNotNone(self.model()["state"]["pending_approval"])
 
     def test_stale_view_is_refused(self):

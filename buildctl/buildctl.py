@@ -138,7 +138,7 @@ class Supervisor:
         with self.store.lock():
             state = self.store.load()
             if not levers.can_pause(state):
-                raise RuntimeError(f"cannot pause from {state.status}")
+                raise RuntimeError(f"can't pause: {levers.status_words(state)}")
             state.status = "paused"
             self.store.event(state, "paused")
 
@@ -146,7 +146,7 @@ class Supervisor:
         with self.store.lock():
             state = self.store.load()
             if not levers.can_resume(state):
-                raise RuntimeError(f"cannot resume from {state.status}")
+                raise RuntimeError(f"can't resume: {levers.status_words(state)}")
             state.status = "idle"
             self.store.event(state, "resumed")
 
@@ -158,17 +158,18 @@ class Supervisor:
                 self._reissue_checkpoint(state)
                 return
             if not levers.is_stopped(state) or state.pending_approval:
-                raise RuntimeError("retry requires a non-checkpoint escalation; a checkpoint that still "
-                                   "matches the repository needs approve")
+                raise RuntimeError("retry only works on a build that stopped on a failure; a checkpoint that still "
+                                   "matches the files needs approve")
             if levers.unknown_operations(state):
-                raise RuntimeError("unknown operation requires reconcile, not retry")
+                raise RuntimeError("an agent call may or may not have finished; settle it with reconcile "
+                                   "(keep its output, or run it again) before retrying")
             if levers.is_ceiling(state):
                 if not authorize_extra_attempt:
-                    raise RuntimeError("ceiling retry requires --authorize-extra-attempt")
+                    raise RuntimeError("this phase hit a limit; allow one extra try with retry --authorize-extra-attempt")
                 grant = state.extra_attempt_grant
                 if (not levers.grant_matches(state) or not nonce
                         or not secrets.compare_digest(grant.nonce, nonce)):
-                    raise RuntimeError("extra-attempt authorization scope or nonce is invalid")
+                    raise RuntimeError("the extra try doesn't match this stop, or its nonce is out of date; read status and try again")
                 grant.authorized = True
                 if state.escalation_code == "MAX_CONSECUTIVE_FAILURES_EXHAUSTED":
                     # Every other ceiling is a per-operation budget checked at a call site
@@ -291,7 +292,7 @@ class Supervisor:
         with self.store.lock():
             state = self.store.load()
             if state.status not in {"idle", "complete"} or state.current_phase is not None:
-                raise RuntimeError(f"reopen requires an idle build, not {state.status}")
+                raise RuntimeError(f"reopen needs a build that is ready or finished; {levers.status_words(state)}")
             if number not in state.completed_phases:
                 raise RuntimeError(f"phase {number} is not complete")
             later = sorted(n for n in state.completed_phases if n > number)
@@ -314,7 +315,7 @@ class Supervisor:
             state = self.store.load()
             operation = state.operations.get(operation_id)
             if not operation or operation.status != "unknown":
-                raise RuntimeError("operation is not awaiting reconciliation")
+                raise RuntimeError("that agent call isn't unfinished, so there is nothing to settle")
             if action == "accept-output":
                 trusted = Path(operation.output_path) if operation.output_path else None
                 untrusted = Path(operation.untrusted_output_path) if operation.untrusted_output_path else None
@@ -323,7 +324,7 @@ class Supervisor:
                     trusted.parent.mkdir(parents=True, exist_ok=True)
                     trusted.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
                 if not trusted or not trusted.is_file():
-                    raise RuntimeError("operation output is unavailable")
+                    raise RuntimeError("that agent call left no output to keep")
                 operation.output_digest = digest_file(trusted)
                 operation.status = "completed"
                 operation.completed_at = now()
@@ -331,7 +332,7 @@ class Supervisor:
                 operation.status = "failed"
                 operation.detail_code = "HUMAN_AUTHORIZED_RETRY"
             else:
-                raise RuntimeError("unknown reconciliation action")
+                raise RuntimeError("reconcile --action must be accept-output or authorize-retry")
             state.status = "idle"
             state.escalation_code = state.escalation_detail = None
             self.store.event(state, "operation_reconciled", operation=operation_id, action=action)
@@ -341,11 +342,12 @@ class Supervisor:
             state = self.store.load()
             requirement = state.pending_approval
             if not requirement or not secrets.compare_digest(requirement.nonce, nonce):
-                raise RuntimeError("approval nonce does not match pending checkpoint")
+                raise RuntimeError("this approval's nonce doesn't match the waiting checkpoint; reload and approve again")
             if not levers.approval_is_current(state):
-                raise RuntimeError("approval is stale for the current state generation")
+                raise RuntimeError("this approval is stale: the build changed after the checkpoint was set; reload and approve again")
             if not levers.approval_scope_holds(state, self.git.tree_hash()):
-                raise RuntimeError("approval scope no longer matches phase attempt or tree")
+                raise RuntimeError("the checkpoint no longer matches the files or the phase attempt; run retry to point it at "
+                                   "the current files, then approve")
             state.pending_approval = None
             state.status = "idle"
             state.escalation_code = state.escalation_detail = None
@@ -359,9 +361,9 @@ class Supervisor:
             if not levers.is_awaiting_decision(state):
                 raise RuntimeError("no debate is waiting for your decision")
             if not secrets.compare_digest(pending.nonce, nonce):
-                raise RuntimeError("decision nonce does not match the waiting debate")
+                raise RuntimeError("this decision's nonce doesn't match the waiting debate; reload and decide again")
             if not levers.decision_is_current(state):
-                raise RuntimeError("decision is stale for the current state generation")
+                raise RuntimeError("this decision is stale: the build changed after the debate stopped; reload and decide again")
             text = redact(text, limit=4000)
             operator_result(answer, text, [])  # refuses an unknown answer, or "own" with no text
             pending.answer, pending.text = answer, text
@@ -379,7 +381,7 @@ class Supervisor:
             if self.store.recover_stale_run(state):
                 raise HumanEscalation(state.escalation_code or "STALE_RUN")
             if state.status in levers.UNRUNNABLE_STATUSES:
-                raise RuntimeError(f"build is {state.status}")
+                raise RuntimeError(f"can't run: {levers.status_words(state)}")
             selected = [p for p in self.phases if p.number not in state.completed_phases]
             if only is not None:
                 selected = [p for p in self.phases if p.number == only]
@@ -455,7 +457,7 @@ class Supervisor:
                 grant.consumed = True  # the fresh count is the pass it bought
             self.store.event(state, "phase_started", phase=phase.number, attempt=state.phase_attempts[key])
         if state.phase_attempts[key] > self.config["limits"]["max_phase_attempts"]:
-            self._ceiling_reached(state, phase, "PHASE_ATTEMPTS_EXHAUSTED", "phase attempt ceiling")
+            self._ceiling_reached(state, phase, "PHASE_ATTEMPTS_EXHAUSTED", "the limit on tries for this phase")
         if state.phase_step == "committed":
             self._seal_evidence(state, phase)  # A crash between commit and seal lands here.
             if phase.merge_policy == "human" and not self._approval_recorded(state, phase, f"merge-phase-{phase.number}"):
@@ -508,7 +510,7 @@ class Supervisor:
             gate = self._gate_operation(state, phase, gate_runner, gate_path, f"gate-{round_id}")
             if not gate["passed"]:
                 if remediation >= phase.max_remediation_attempts:
-                    self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "mechanical remediation ceiling")
+                    self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for failing tests")
                 state.remediation_attempts[key] = remediation + 1
                 review_text = json.dumps({"mechanical_gate_failures": gate["details"]}, indent=2)
                 remediation_path = paths["result"].with_name(f"PHASE_RESULT-remediation-{remediation + 1}.json")
@@ -555,7 +557,7 @@ class Supervisor:
                 self._escalate(state, "UNREVIEWABLE_DELTA", ", ".join(evidence["unreviewable"]))
             semantic = state.semantic_review_attempts.get(key, 0) + 1
             if semantic > self.config["limits"]["max_semantic_review_attempts"]:
-                self._ceiling_reached(state, phase, "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED", "semantic review ceiling")
+                self._ceiling_reached(state, phase, "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED", "the limit on reviews")
             state.semantic_review_attempts[key] = semantic
             review_path = paths["review"].with_name(f"REVIEW_RESULT-{semantic}.json")
             review = self._agent_operation(state, phase, f"review-{semantic}", PaidOperation.REVIEW, review_path,
@@ -650,7 +652,7 @@ class Supervisor:
                 adr_target.parent.mkdir(parents=True, exist_ok=True)
                 adr_target.write_bytes(paths["adr_proposal"].read_bytes())
                 if remediation >= phase.max_remediation_attempts:
-                    self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "ADR implementation ceiling")
+                    self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for a recorded decision")
                 state.remediation_attempts[key] = remediation + 1
                 remediation_path = paths["result"].with_name(f"PHASE_RESULT-adr-{debate_attempt}.json")
                 phase_result = self._implementer_result(state, self._agent_operation(
@@ -664,7 +666,7 @@ class Supervisor:
             self._escalate(state, "REVIEW_BLOCKED", transition.rationale)
         publication_delta = self.git.attributed_delta(workspace, baseline, self._allowed_paths(phase, workspace, paths))
         if publication_delta.digest != delta.digest:
-            self._escalate(state, "DELTA_CHANGED_AFTER_REVIEW", "publication delta does not match reviewer attestation")
+            self._escalate(state, "DELTA_CHANGED_AFTER_REVIEW", "what would be committed doesn't match what the reviewer saw")
         delta = publication_delta
         self._require_complete_records(state, phase)
         branch = self.git.apply_and_commit(workspace, delta, phase, state.base_sha or "")
@@ -933,7 +935,7 @@ class Supervisor:
             raise RuntimeError("phase deadline is missing")
         remaining = (datetime.fromisoformat(state.deadline_at) - datetime.now(timezone.utc)).total_seconds()
         if remaining <= 0:
-            self._escalate(state, "PHASE_DEADLINE_EXCEEDED", "wall-clock phase deadline expired")
+            self._escalate(state, "PHASE_DEADLINE_EXCEEDED", "the phase ran past its time limit")
         return remaining
 
     def _checkpoint(self, state: BuildState, phase: Phase) -> None:
@@ -1089,7 +1091,7 @@ class Supervisor:
                                  gates=[item["gate"] for item in checked["documentation"]["failures"]])
                 return view
             if passes >= documentation.max_attempts(self.config):
-                self._ceiling_reached(state, phase, "DOCUMENTATION_ATTEMPTS_EXHAUSTED", "documentation gate ceiling")
+                self._ceiling_reached(state, phase, "DOCUMENTATION_ATTEMPTS_EXHAUSTED", "the limit on docs send-backs")
             feedback = json.dumps({"failed_gates": checked["documentation"]["failures"],
                                    "acceptance_failures": [] if checked["acceptance"]["passed"]
                                    else checked["acceptance"]["details"]}, indent=2)
@@ -1196,7 +1198,7 @@ class Supervisor:
                 secrets.token_hex(16))
         state.pending_debate.state_generation = state.generation
         self._escalate(state, "DEBATE_AWAITING_DECISION", f"phase {phase.number}, debate {number}: {limit} turns "
-                       "without an accepted proposal")
+                       "and no agreement")
         raise AssertionError("unreachable")
 
     def _unfinished_debate(self, state: BuildState, phase: Phase, paths: dict[str, Path]) -> int | None:
@@ -1244,7 +1246,7 @@ class Supervisor:
         key = str(phase.number)
         remediation = state.remediation_attempts.get(key, 0)
         if remediation >= phase.max_remediation_attempts:
-            self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "ADR implementation ceiling")
+            self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for a recorded decision")
         state.remediation_attempts[key] = remediation + 1
         output = paths["result"].with_name(f"PHASE_RESULT-adr-decided-{pending.debate}.json")
         phase_result = self._agent_operation(state, phase, f"adr-decided-{pending.debate}", PaidOperation.REMEDIATION,
@@ -1287,7 +1289,7 @@ class Supervisor:
                              evidence_digest=request["evidence_digest"])
         key = str(phase.number); remediation = state.remediation_attempts.get(key, 0) + 1
         if remediation > phase.max_remediation_attempts:
-            self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "ADR implementation ceiling")
+            self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for a recorded decision")
         state.remediation_attempts[key] = remediation
         output = paths["result"].with_name(f"PHASE_RESULT-adr-resume-{remediation}.json")
         return self._agent_operation(state, phase, f"adr-resume-{remediation}", PaidOperation.REMEDIATION,

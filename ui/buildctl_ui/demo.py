@@ -182,13 +182,12 @@ def build(root: Path, scenario: str = "blocked") -> tuple[Path, Path]:
                 state.findings[f"demo:{finding['claim_key']}"] = dict(finding)
             if scenario == "blocked":
                 _escalate(store, state, "REVIEW_BLOCKED",
-                          "R5_STRATEGIC_UNRESOLVED: HIGH architecture finding replay-bypasses-delivery-path "
-                          "is open after 2 remediation laps and debate is disabled for this phase")
+                          "a serious finding about the design, or one the agents dispute")
             elif scenario == "ceiling":
                 state.extra_attempt_grant = ExtraAttemptGrant(12, "REMEDIATION_ATTEMPTS_EXHAUSTED", state.generation,
                                                               "4b7e19c2d85a6f03e2c1b9a874d0f516")
                 _escalate(store, state, "REMEDIATION_ATTEMPTS_EXHAUSTED",
-                          "replay-ignores-tenant-scope recurred after 3 remediation laps")
+                          "the limit on fix rounds for failing tests")
             elif scenario == "unknown":
                 op_id = "phase-12:remediate-3:1"
                 state.operations[op_id] = Operation(op_id, "remediate-3", 12, status="unknown",
@@ -346,7 +345,7 @@ def _documentation(store: StateStore, state: BuildState, clock: Clock, costs: li
     second = dict(first, summary="Documented tenant-scoped replay, added the changelog entry, and fixed the link "
                                  "the gate reported.", changes=[
         {"path": "README.md", "reflects": "src/relay/replay.py:142 scopes by tenant", "kind": "fixed_stale"},
-        {"path": "CHANGELOG.md", "reflects": "this phase's delta", "kind": "added"}])
+        {"path": "CHANGELOG.md", "reflects": "this phase's change", "kind": "added"}])
     for label, result, seconds in (("1-0", first, 41), ("1-1", second, 37)):
         op_id = f"phase-12:document-{label}:1"
         state.operations[op_id] = Operation(op_id, f"document-{label}", 12, status="started", started_at=clock(),

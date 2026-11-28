@@ -9,7 +9,7 @@ related_targets: ["docs/build.py"]
 
 Mode: Read. One page, rendered from `docs/*.md` by `docs/build.py` (standard library only) into `ui/buildctl_ui/web/docs/`. Served by the console at `/docs/` and published to GitHub Pages.
 Readers: the first-time operator (top to bottom), the operator mid-incident (deep link to a stop code from the console), the evaluator (How it works, Guarantees and limits).
-Constraints: content only from code and README; every escalation code, command and config key has an anchor, enforced by a test; rendered page must match its source, enforced by a test; inherits DESIGN.md unchanged.
+Constraints: content only from code and README; every stop code, command and config key has an anchor, enforced by a test; each stop entry leads with the same plain sentence the console shows; internal names stay in the reference, with a "Words on screen" table; rendered page must match its source, enforced by a test; inherits DESIGN.md unchanged.
 
 ## Direction contract
 

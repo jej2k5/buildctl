@@ -19,7 +19,7 @@ Return only the exact pinned `DOC_RESULT` JSON contract:
 - `status`: `updated` when you changed documentation, `no_change` when you did not.
 - `summary`: one or two sentences.
 - `user_visible`: whether this phase changed anything a user or operator would notice.
-- `changes`: one entry per documentation change, with the `path` you edited, what it `reflects` (a code file and line, or "this phase's delta"), and its `kind`: `added`, `updated`, `removed` or `fixed_stale`.
+- `changes`: one entry per documentation change, with the `path` you edited, what it `reflects` (a code file and line, or "this phase's change"), and its `kind`: `added`, `updated`, `removed` or `fixed_stale`.
 - `reason`: why nothing changed, when `status` is `no_change`; otherwise an empty string.
 
 Do not commit, push, merge, approve or advance the phase.

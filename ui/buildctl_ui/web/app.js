@@ -23,7 +23,40 @@ const ANSWERS = [
 ];
 const SIDES = { implementer: "Codex, for the code", reviewer: "Claude, for the findings" };
 const SETUP_LEVERS = ["trust", "isolation", "auth", "bootstrap"];
-const ASPECT_WORDS = { danger: "stopped", caution: "waiting for you", clear: "clear", unknown: "outcome unknown", occupied: "in progress", pending: "not started" };
+// Internal values as the operator reads them. The values themselves never change.
+const STEP_WORDS = { pending: "not started", clone_completed: "mid-phase", committed: "committed, not merged" };
+const stepWords = (step) => STEP_WORDS[step] || String(step || "").replace(/_/g, " ");
+const OP_STATUS_WORDS = { started: "running", completed: "finished", failed: "failed", unknown: "may or may not have finished", pending: "not started" };
+const FINDING_STATUS_WORDS = { open: "open", still_open: "still open", unverified: "reviewer couldn't tell", resolved: "fixed", superseded: "replaced", operator_accepted: "you accepted it" };
+const TREATMENT_WORDS = { fix: "fix now", debt: "fix later", debate: "debate", human: "needs you", accept_risk: "reviewer suggests accepting the risk" };
+const VERDICT_WORDS = { PASS: "passed it", REMEDIATE: "asked for fixes", DEBATE: "wants a debate", HUMAN_ESCALATION: "wants you to decide" };
+function opWords(kind) {
+  const k = String(kind || "");
+  let m;
+  if (k === "implement") return "implementing";
+  if ((m = k.match(/^remediate-(\d+)$/))) return `fix round ${m[1]}`;
+  if ((m = k.match(/^review-(\d+)$/))) return `review ${m[1]}`;
+  if ((m = k.match(/^document-(\d+)-(\d+)$/))) return `docs pass ${Number(m[2]) + 1}`;
+  if ((m = k.match(/^debate-(\d+)-turn-(\d+)$/))) return `debate ${m[1]}, turn ${m[2]}`;
+  if (k.startsWith("gate") || k.startsWith("doc-gate")) return "tests";
+  return k.replace(/[-_]/g, " ");
+}
+const CONFIG_SOURCE_WORDS = { "trusted snapshot": "pinned copy", "working tree (untrusted)": "working tree, not pinned yet" };
+const configSource = (source) => CONFIG_SOURCE_WORDS[source] || source || "unreadable";
+const EVENT_WORDS = {
+  agent_record_closed: "agent record closed", checkpoint_approved: "checkpoint approved", checkpoint_reissued: "checkpoint set again",
+  clone_completed: "workspace ready", debate_decided: "debate decided", debate_outcome: "debate ended", documentation_gates_failed: "docs checks failed",
+  documentation_remediation: "docs sent back", documentation_scope_violation: "docs writer changed other files", evidence_pruned: "old records removed",
+  evidence_sealed: "records sealed", extra_attempt_consumed: "extra try used", findings_deferred: "findings put off", findings_restored: "findings brought back",
+  human_escalation: "stopped", interactive_debate_consumed: "debate result used", operation_completed: "agent call finished",
+  operation_failed: "agent call failed", operation_reconciled: "unfinished call settled", operation_started: "agent call started", paused: "paused",
+  phase_committed: "phase committed", phase_completed: "phase cleared", phase_failed: "phase failed", phase_rejected: "phase rejected",
+  phase_reopened: "phase reopened", phase_result_refused: "implementer result refused", phase_started: "phase started", request_accepted: "request accepted",
+  request_terminal: "request finished", resumed: "resumed", retry_authorized: "retry allowed", review_format_rejected: "review rejected as malformed",
+  review_reduced: "review decided", stale_run_recovered: "dead run recovered", state_saved: "state saved",
+};
+const eventWords = (type) => EVENT_WORDS[type] || String(type || "").replace(/_/g, " ");
+const ASPECT_WORDS = { danger: "stopped", caution: "waiting for you", clear: "clear", unknown: "may not have finished", occupied: "in progress", pending: "not started" };
 
 // ---------- utilities ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -86,17 +119,18 @@ function buildAspect(m) {
   if (m.state_error || !m.audit.ok) return { aspect: "danger", word: "State unreadable", sub: m.state_error || m.audit.error };
   if (!m.bootstrapped) return { aspect: "pending", word: "Not set up", sub: "finish setup to create the build" };
   const unknown = (m.levers || []).some((l) => l.action === "reconcile-retry");
+  const where = st.current_phase != null ? `phase ${st.current_phase}` : "";
   if (st.status === "running" && m.lock.held) {
-    const current = m.current ? `phase ${m.current.number} · ${m.current.step.replace(/_/g, " ")}` : "";
+    const current = m.current ? `phase ${m.current.number} · ${stepWords(m.current.step)}` : "";
     return { aspect: "occupied", word: "Running", sub: current };
   }
-  if (st.status === "running") return { aspect: "unknown", word: "Run died", sub: "no live process holds the build" };
-  if (unknown) return { aspect: "unknown", word: "Outcome unknown", sub: m.escalation?.code };
-  if (st.pending_approval || m.escalation?.aspect === "caution") return { aspect: "caution", word: "Waiting for you", sub: m.escalation?.code };
-  if (st.status === "human_escalation" || st.status === "failed") return { aspect: "danger", word: "Stopped", sub: m.escalation?.code };
+  if (st.status === "running") return { aspect: "unknown", word: "Run died", sub: "no buildctl process is running it" };
+  if (unknown) return { aspect: "unknown", word: "Unfinished agent call", sub: where };
+  if (st.pending_approval || m.escalation?.aspect === "caution") return { aspect: "caution", word: "Waiting for you", sub: where };
+  if (st.status === "human_escalation" || st.status === "failed") return { aspect: "danger", word: "Stopped", sub: where };
   if (st.status === "paused") return { aspect: "caution", word: "Paused", sub: "no new work starts" };
   if (st.status === "complete") return { aspect: "clear", word: "Complete", sub: `${st.completed_phases.length} phases` };
-  return { aspect: "clear", word: "Idle", sub: `${m.phases.length - st.completed_phases.length} phases to run` };
+  return { aspect: "clear", word: "Ready", sub: `${m.phases.length - st.completed_phases.length} phases to run` };
 }
 
 // ---------- shell ----------
@@ -116,8 +150,8 @@ function renderBar(m) {
     ${m.demo ? `<div><dd><span class="demo-flag" title="Synthetic state written by buildctl-ui --demo">DEMO BUILD</span></dd></div>` : ""}
     <div><dt>Spend today</dt><dd>${money(spent)} <span class="muted">of ${money(limit)}</span></dd>
       <span class="meter ${ratio > 0.95 ? "over" : ratio > 0.75 ? "hot" : ""}" role="img" aria-label="${Math.round(ratio * 100)} percent of the daily limit"><i data-w="${ratio}"></i></span></div>
-    <div class="opt"><dt>Sandbox</dt><dd>${sig(isoAspect, iso.fresh ? "verified" : "not verified")} ${iso.verified_at ? esc(ago(iso.verified_at)) : "never verified"}</dd></div>
-    <div class="opt"><dt>Trust</dt><dd>${sig(m.trust.ok ? "clear" : "danger", m.trust.ok ? "trusted" : "not trusted")} ${m.trust.ok ? `<code>${esc(short(m.trust.governance_sha, 8))}</code>` : "not trusted"}</dd></div>
+    <div class="opt"><dt>Sandbox</dt><dd>${sig(isoAspect, iso.fresh ? "checked" : "not checked")} ${iso.verified_at ? esc(ago(iso.verified_at)) : "never checked"}</dd></div>
+    <div class="opt"><dt>Pinned</dt><dd>${sig(m.trust.ok ? "clear" : "danger", m.trust.ok ? "pinned" : "not pinned")} ${m.trust.ok ? `<code>${esc(short(m.trust.governance_sha, 8))}</code>` : "not pinned"}</dd></div>
     <div><dt>Lock</dt><dd>${m.lock.held ? sig("occupied", "held") : ""}${esc(lock)}</dd></div>`;
   for (const i of document.querySelectorAll(".meter i")) i.style.width = `${Number(i.dataset.w) * 100}%`;
 
@@ -125,12 +159,12 @@ function renderBar(m) {
   flag.hidden = !m.escalation;
   const waiting = m.escalation?.aspect === "caution";
   flag.className = `rail-flag ${waiting ? "caution" : ""}`;
-  flag.setAttribute("aria-label", m.escalation ? `${waiting ? "waiting for you" : "stopped"}: ${m.escalation.code}` : "");
+  flag.setAttribute("aria-label", m.escalation ? `${waiting ? "waiting for you" : "stopped"}: ${m.escalation.meaning}` : "");
   const drafts = $("#drafts-flag");
   drafts.hidden = !m.drafts_waiting;
   drafts.setAttribute("aria-label", m.drafts_waiting ? `${m.drafts_waiting} drafts waiting for you` : "");
   const root = m.control_root.split("/").filter(Boolean);
-  $("#rail-foot").innerHTML = `<span title="${esc(m.control_root)}">State in <code>…/${esc(root.slice(-2).join("/"))}</code></span><br>Generation ${m.state.generation}`;
+  $("#rail-foot").innerHTML = `<span title="${esc(m.control_root)}">State in <code>…/${esc(root.slice(-2).join("/"))}</code></span>`;
   for (const link of document.querySelectorAll(".rail a")) {
     if (link.dataset.route === S.route.view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -202,14 +236,14 @@ function renderLine(m) {
     const name = current.name;
     parts.push(`<line class="post" x1="${mid}" y1="34" x2="${mid}" y2="${trackY - (collapse ? 26 : 10)}" stroke-dasharray="2 3"/>`);
     parts.push(`<text class="here" x="${anchorX}" y="14" text-anchor="middle">${current.number} · ${esc(name)}</text>`);
-    parts.push(`<text class="here-sub" x="${anchorX}" y="28" text-anchor="middle">${esc(ASPECT_WORDS[current.aspect])} · attempt ${current.attempts}${op ? ` · ${esc(op.kind)}` : ""}</text>`);
+    parts.push(`<text class="here-sub" x="${anchorX}" y="28" text-anchor="middle">${esc(ASPECT_WORDS[current.aspect])} · attempt ${current.attempts}${op ? ` · ${esc(opWords(op.kind))}` : ""}</text>`);
   }
-  return `<figure class="line" aria-label="Phase line: ${m.state.completed_phases.length} of ${phases.length} phases clear">
+  return `<figure class="line" aria-label="Progress: ${m.state.completed_phases.length} of ${phases.length} phases clear">
     <svg viewBox="0 0 ${W} 160" width="${W}" height="160">${parts.join("")}</svg>
     <figcaption class="line-legend">
       <span>${sig("clear")} clear</span><span>${sig("occupied")} in progress</span><span>${sig("caution")} waiting for you</span>
-      <span>${sig("danger")} stopped, or a checkpoint at danger</span><span>${sig("unknown")} outcome unknown</span>
-      <span>Signals stand before checkpoint phases. Squares on the line are milestones.</span>
+      <span>${sig("danger")} stopped, or a checkpoint not yet approved</span><span>${sig("unknown")} may not have finished</span>
+      <span>A post before a phase is a checkpoint. Squares on the line are milestones.</span>
     </figcaption></figure>`;
 }
 
@@ -222,13 +256,13 @@ function currentOperation(m) {
 }
 
 // ---------- levers ----------
-function renderLevers(levers, { emptyText = "No levers apply here." } = {}) {
+function renderLevers(levers, { emptyText = "No actions apply here." } = {}) {
   if (!levers.length) return `<div class="interlock"><p class="empty">${esc(emptyText)}</p></div>`;
   return `<div class="interlock">${levers.map(renderLever).join("")}</div>`;
 }
 
 function buttonLabel(lever) {
-  return { approve: "Review and sign", decide: "Decide…", grant: "Authorize…", "reconcile-accept": "Accept…", "reconcile-retry": "Authorize retry…", trust: "Pin this commit…" }[lever.action] || lever.label;
+  return { approve: "Review and approve…", decide: "Decide…", grant: "Allow…", "reconcile-accept": "Keep output…", "reconcile-retry": "Run again…", trust: "Pin this commit…" }[lever.action] || lever.label;
 }
 
 function renderLever(lever) {
@@ -242,13 +276,13 @@ function renderLever(lever) {
       ${busy ? "Running…" : esc(buttonLabel(lever))}</button>`;
   const conds = lever.conditions.length ? `<ul class="conds">${lever.conditions.map((c) => {
     const aspect = c.held === true ? "clear" : c.held === false ? "danger" : "unknown";
-    const word = c.held === true ? "held" : c.held === false ? "blocked" : "checked at call time";
+    const word = c.held === true ? "yes" : c.held === false ? "no" : "checked when the agent starts";
     return `<li class="${c.held === false ? "blocked" : ""}">${sig(aspect, word)}<span>${esc(c.label)}</span><span class="detail">${esc(c.detail || "")}</span></li>`;
   }).join("")}</ul>` : "";
-  const note = locked ? `<p class="lock-note" id="lock-${esc(key)}">${ico("lock")}Locked by ${blocked.length === 1 ? "one condition" : `${blocked.length} conditions`}: ${esc(blocked.map((c) => c.label.toLowerCase()).join("; "))}.</p>` : "";
-  const tags = [lever.spends ? `<span class="tag">paid</span>` : "", lever.detached ? `<span class="tag">runs detached</span>` : ""].join(" ");
+  const note = locked ? `<p class="lock-note" id="lock-${esc(key)}">${ico("lock")}Not available until ${blocked.length === 1 ? "this is true" : "these are true"}: ${esc(blocked.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join("; "))}.</p>` : "";
+  const tags = [lever.spends ? `<span class="tag">paid</span>` : "", lever.detached ? `<span class="tag">keeps running in the background</span>` : ""].join(" ");
   return `<article class="lever ${locked ? "locked" : ""}" id="lever-${esc(key)}">
-    <div class="lever-plate"><b aria-label="Lever ${leverNumber(lever)}">${pad(leverNumber(lever))}</b>${locked ? ico("lock") : ""}</div>
+    <div class="lever-plate"><b aria-label="Action ${leverNumber(lever)}">${pad(leverNumber(lever))}</b>${locked ? ico("lock") : ""}</div>
     <div class="lever-body">
       <div class="lever-head"><div><h3>${esc(lever.label)} ${tags}</h3><p>${esc(lever.summary)}</p></div>${button}</div>
       ${conds}${note}${S.open[key] && lever.enabled ? (lever.action === "decide" ? renderDecision(key) : renderCeremony(lever, key)) : ""}${renderResult(key)}
@@ -263,15 +297,15 @@ function renderCeremony(lever, key) {
     ? `<mark>${esc(want)}</mark>${esc(value.slice(want.length))}` : `<mark>${esc(value)}</mark>`;
   const typed = S.typed[key] || "";
   const match = typed.trim().toLowerCase() === want.toLowerCase();
-  const what = { tree_hash: "Tree hash under review", sha: "Commit to pin", phase: "Phase", operation: "Operation" }[c.kind] || "Evidence";
-  const sign = { approve: "Sign and approve", grant: "Sign the grant", trust: "Sign and pin", "reconcile-accept": "Accept output", "reconcile-retry": "Authorize retry" }[lever.action] || "Confirm";
+  const what = { tree_hash: "Tree hash you are approving", sha: "Commit to pin", phase: "Phase", operation: "Agent call" }[c.kind] || "What you are confirming";
+  const sign = { approve: "Approve", grant: "Allow one extra try", trust: "Pin this commit", "reconcile-accept": "Keep output", "reconcile-retry": "Run again" }[lever.action] || "Confirm";
   return `<div class="ceremony" role="group" aria-label="Confirm ${esc(lever.label)}">
     <div><div class="muted">${esc(what)}</div><div class="evidence">${evidence}</div></div>
     <div class="ceremony-row">
       <div class="field"><label for="typed-${esc(key)}">${esc(c.prompt)}</label>
         <input id="typed-${esc(key)}" data-typed="${esc(key)}" value="${esc(typed)}" autocomplete="off" spellcheck="false"
           aria-invalid="${typed && !match ? "true" : "false"}" aria-describedby="hint-${esc(key)}">
-        <span class="hint" id="hint-${esc(key)}">${typed && !match ? "Does not match the evidence yet." : "The console sends the nonce it showed you, so a stale approval is refused."}</span></div>
+        <span class="hint" id="hint-${esc(key)}">${typed && !match ? "Doesn't match yet." : "If anything changes before you confirm, buildctl refuses it."}</span></div>
       <button class="btn sign" data-sign="${esc(key)}" ${match ? "" : "disabled"}>${esc(sign)}</button>
       <button class="btn quiet" data-cancel="${esc(key)}">Cancel</button>
     </div></div>`;
@@ -292,7 +326,7 @@ function renderDecision(key) {
     </fieldset>
     <div class="field"><label for="typed-decide-text">${own ? "Your ruling" : "A note for the record (optional)"}</label>
       <textarea id="typed-decide-text" data-typed="decide-text" rows="4" spellcheck="true">${esc(text)}</textarea>
-      <span class="hint">It becomes an ADR marked "Decided by: operator". The console sends the nonce it showed you, so a decision against a build that has moved is refused.</span></div>
+      <span class="hint">It's saved as a decision record marked "Decided by: operator". If the build moves on before you confirm, buildctl refuses it.</span></div>
     <div class="ceremony-row">
       <button class="btn sign" data-sign="${esc(key)}" ${decisionReady() ? "" : "disabled"}>Record my decision</button>
       <button class="btn quiet" data-cancel="${esc(key)}">Cancel</button>
@@ -301,15 +335,15 @@ function renderDecision(key) {
 
 function debatePanel(d) {
   const proposal = (p) => p ? `<div class="proposal"><span class="muted">Proposes</span> ${esc(p.decision)}
-    <ul>${(p.finding_dispositions || []).map((f) => `<li><code>${esc(short(f.finding_id))}</code> ${esc(f.disposition)}</li>`).join("")}</ul></div>` : "";
+    <ul>${(p.finding_dispositions || []).map((f) => `<li><code>${esc(short(f.finding_id))}</code> ${esc(String(f.disposition || "").replace(/_/g, " "))}</li>`).join("")}</ul></div>` : "";
   const findings = d.findings.length ? `<h3>Debated findings</h3><ul class="debated">${d.findings.map((f) =>
     `<li><b>${esc(f.severity)}</b> <code>${esc(f.path)}</code> ${esc(f.claim)}<br><span class="muted">Asks for:</span> ${esc(f.required_change)}</li>`).join("")}</ul>` : "";
   const turns = d.turns.map((t) => `<li class="turn ${esc(t.side)}"><div class="turn-head"><b>Turn ${t.turn}</b> ${esc(SIDES[t.side] || t.side)}${t.accepted ? ` <span class="tag">accepted the proposal</span>` : ""}</div>
     <p class="argument">${esc(t.argument)}</p>${proposal(t.proposal)}</li>`).join("");
-  const state = d.awaiting_decision ? "The agents did not agree. Your decision is waiting in the levers."
+  const state = d.awaiting_decision ? "The agents didn't agree. Decide under What you can do."
     : d.answer ? `You decided: ${esc((ANSWERS.find((a) => a.id === d.answer) || {}).label || d.answer)}.` : "";
   return `<div class="panel-pad">${state ? `<p>${state}</p>` : ""}${findings}<h3>Debate ${d.number}</h3><ol class="turns">${turns}</ol>
-    <p class="muted">Agent text, shown as written. Each turn is also in What agents did.</p></div>`;
+    <p class="muted">The agents' own words. Each turn is also under What agents did.</p></div>`;
 }
 
 function renderResult(key, { stamp: withStamp = true } = {}) {
@@ -355,9 +389,9 @@ async function pull(key) {
 function receipt() {
   const r = S.signed;
   if (!r) return "";
-  return `<section class="receipt" role="status" aria-label="Your last signature">
+  return `<section class="receipt" role="status" aria-label="What you last signed">
     <div class="stamp fresh" role="img" aria-label="Signed by you">SIGNED <span>${esc(r.at)}</span></div>
-    <div><b>${esc(r.label)}</b> <span class="muted">${esc(r.summary)}</span><br><code>${esc(r.command)}</code> ran and the kernel recorded it in the audit chain.</div>
+    <div><b>${esc(r.label)}</b> <span class="muted">${esc(r.summary)}</span><br><code>${esc(r.command)}</code> ran, and buildctl wrote it to the history log.</div>
     <button class="btn quiet" data-dismiss-receipt>Dismiss</button></section>`;
 }
 
@@ -370,13 +404,13 @@ function stopBlock(m, compact) {
   return `<section class="stop ${cls}" aria-labelledby="stop-code">
     ${sig(a.aspect, a.word, "lg")}
     <div>
-      <h2 class="stop-code" id="stop-code">${esc(e.code)}</h2>
-      <p class="stop-meaning">${esc(e.meaning)}</p>
-      <p class="stop-remedy"><b>What to do:</b> ${esc(e.remedy)} <a href="/docs/#${encodeURIComponent(e.code)}" target="_blank" rel="noopener">${esc(e.code)} in the manual</a></p>
+      <h2 class="stop-meaning" id="stop-code">${esc(e.meaning)}</h2>
+      <p class="stop-remedy"><b>What to do:</b> ${esc(e.remedy)}</p>
       ${!compact && e.detail && e.code !== "CHECKPOINT_REQUIRED" ? `<p class="stop-detail"><span class="muted">Detail</span> ${esc(e.detail)}</p>` : ""}
-      ${compact ? `<p class="stop-remedy"><a href="#/stop">Open the stop: evidence and levers</a></p>` : ""}
+      <p class="stop-code-line"><span class="muted">Code</span> <code class="stop-code">${esc(e.code)}</code> · <a href="/docs/#${encodeURIComponent(e.code)}" target="_blank" rel="noopener">what it means</a></p>
+      ${compact ? `<p class="stop-remedy"><a href="#/stop">Open the stop: what happened and what you can do</a></p>` : ""}
     </div>
-    ${p ? `<div class="stop-where">Phase <b>${p.number}</b>${esc(p.name)}<br><span class="muted">attempt ${p.attempts} · ${esc(m.state.phase_step.replace(/_/g, " "))}</span></div>` : "<div></div>"}
+    ${p ? `<div class="stop-where">Phase <b>${p.number}</b>${esc(p.name)}<br><span class="muted">attempt ${p.attempts} · ${esc(stepWords(m.state.phase_step))}</span></div>` : "<div></div>"}
   </section>`;
 }
 
@@ -386,7 +420,7 @@ function opCard(m) {
   if (n == null || !op) {
     const last = m.state.completed_phases.at(-1);
     return `<div class="panel"><div class="empty"><p>No phase is in progress.</p>
-      <p>${last != null ? `Phase ${last} was the last to clear.` : "Nothing has run yet."} Start pulls the next phase onto the line.</p></div></div>`;
+      <p>${last != null ? `Phase ${last} was the last to clear.` : "Nothing has run yet."} Start runs the next phase.</p></div></div>`;
   }
   const running = op.status === "started" && m.lock.held;
   const aspect = op.status === "unknown" ? "unknown" : op.status === "failed" ? "danger" : running ? "occupied" : op.status === "completed" ? "clear" : "danger";
@@ -396,20 +430,20 @@ function opCard(m) {
   if (deadline && limit && running) {
     const total = limit * 60000, left = Date.parse(deadline) - Date.now();
     const used = Math.min(1, Math.max(0, 1 - left / total));
-    deadlineBar = `<div class="deadline"><span class="muted">Phase deadline</span>
+    deadlineBar = `<div class="deadline"><span class="muted">Phase time limit</span>
       <div class="bar-track ${left < 0 ? "danger" : ""}" role="img" aria-label="${Math.round(used * 100)} percent of the phase time used"><i data-w="${used}"></i></div>
-      <span class="mono muted">${left > 0 ? `${span(new Date().toISOString(), deadline)} left of ${limit}m` : "deadline passed"}</span></div>`;
+      <span class="mono muted">${left > 0 ? `${span(new Date().toISOString(), deadline)} left of ${limit}m` : "time limit passed"}</span></div>`;
   }
   const documenter = op.id.includes(":document-") && m.documentation?.documenter;
   return `<div class="panel op">
-    <div class="op-head">${sig(aspect, op.status)}<h3>${running ? "In flight" : op.status === "unknown" ? "Outcome unknown" : "Last call"}: ${esc(op.kind)}</h3></div>
+    <div class="op-head">${sig(aspect, OP_STATUS_WORDS[op.status] || op.status)}<h3>${running ? "Running now" : op.status === "unknown" ? "May or may not have finished" : "Last agent call"}: ${esc(opWords(op.kind))}</h3></div>
     ${stepTrack(phaseByNumber(n), { vertical: true })}
-    <dl>${documenter ? `<dt>Role</dt><dd>documenter · ${esc([documenter.model_family, documenter.prompt_lineage].filter(Boolean).join(" · "))}</dd>` : ""}
-      <dt>Operation</dt><dd><code>${esc(op.id)}</code></dd>
-      <dt>Status</dt><dd>${esc(op.status)}${op.detail_code ? ` · <code>${esc(op.detail_code)}</code>` : ""}</dd>
+    <dl>${documenter ? `<dt>Role</dt><dd>docs writer · ${esc([documenter.model_family, documenter.prompt_lineage].filter(Boolean).join(" · "))}</dd>` : ""}
+      <dt>Call</dt><dd><code>${esc(op.id)}</code></dd>
+      <dt>Status</dt><dd>${esc(OP_STATUS_WORDS[op.status] || op.status)}${op.detail_code ? ` · <code>${esc(op.detail_code)}</code>` : ""}</dd>
       <dt>Started</dt><dd>${op.started_at ? `${esc(clock(op.started_at))} · <span data-since="${esc(op.started_at)}" ${op.completed_at ? `data-until="${esc(op.completed_at)}"` : ""}>${esc(span(op.started_at, op.completed_at))}</span>` : "not started"}</dd>
       ${op.output_digest ? `<dt>Output</dt><dd><code>${esc(short(op.output_digest, 16))}</code></dd>` : ""}
-    </dl>${activityStrip(m, op)}${deadlineBar || (deadline && !running ? `<p class="muted">Nothing is in flight. A retry starts a new attempt with a fresh ${limit}-minute deadline.</p>` : "")}</div>`;
+    </dl>${activityStrip(m, op)}${deadlineBar || (deadline && !running ? `<p class="muted">Nothing is running. A retry starts a new try with a fresh ${limit}-minute time limit.</p>` : "")}</div>`;
 }
 
 function costList(m) {
@@ -426,7 +460,7 @@ function costList(m) {
 
 function jobsList(m) {
   if (!m.jobs.length) return "";
-  return `<section class="section"><h2>Commands from this console</h2><div class="panel"><ul class="jobs">
+  return `<section class="section"><h2>Commands you ran here</h2><div class="panel"><ul class="jobs">
     ${m.jobs.slice().reverse().map((j) => `<li><code>${esc(j.command)}</code>
       <span class="st ${j.returncode ? "bad" : ""}">${j.detached ? `pid ${j.pid} · ` : ""}${j.returncode == null ? "running" : `exit ${j.returncode}`}</span></li>`).join("")}
   </ul></div></section>`;
@@ -463,7 +497,7 @@ function usageText(usage) {
 }
 
 function activityStrip(m, op) {
-  if (!m.evidence?.recording) return `<p class="muted">Recording off. No activity feed for this build.</p>`;
+  if (!m.evidence?.recording) return `<p class="muted">Recording is off, so there's no activity feed for this build.</p>`;
   const record = currentRecord(m, op);
   if (!record) return "";
   const open = record.state === "open";
@@ -490,14 +524,14 @@ function flagsNote(m) {
 function receiptsNote(m) {
   const e = m.evidence;
   if (!e?.count) return "";
-  return `<p class="muted panel-pad source">${e.count} ${e.count === 1 ? "receipt" : "receipts"} on the evidence branch${e.pushed ? ", pushed." : ". Receipts not pushed."}</p>`;
+  return `<p class="muted panel-pad source">${e.count} sealed ${e.count === 1 ? "record" : "records"} on the evidence branch${e.pushed ? ", pushed." : ", not pushed."}</p>`;
 }
 
 function activityPanel(m, number, flags) {
-  if (!m.evidence?.recording) return `<p class="empty">Recording is off for this build, so there is no feed and no receipts. Turning it on takes a change to <code>evidence.recording</code> in <code>build.yaml</code> and a re-trust.</p>`;
+  if (!m.evidence?.recording) return `<p class="empty">Recording is off for this build, so there is no feed and no receipts. To turn it on, set <code>evidence.recording</code> in <code>build.yaml</code>, commit, and pin the new commit.</p>`;
   const rows = S.activity?.phase === number ? S.activity.rows : [];
   const head = `${receiptsNote(m)}${flags?.length ? `<div class="panel-pad">${flagsList(flags)}</div>` : ""}`;
-  if (!rows.length) return `${head}<p class="empty">Nothing recorded for this phase. Its records may have been pruned, or no agent has started.</p>`;
+  if (!rows.length) return `${head}<p class="empty">Nothing recorded for this phase. Its records may have been cleaned up, or no agent has started.</p>`;
   const selected = S.recordRow;
   return `${head}${S.activity.truncated ? `<p class="muted panel-pad source">Showing the most recent rows.</p>` : ""}${selected ? `<pre class="file record-row" aria-label="Full record for this row">${esc(selected.text)}</pre>` : `<p class="muted panel-pad source">Choose a row to read the full record for it.</p>`}<div class="table-wrap flush feed-wrap"><table class="feed"><thead><tr><th>Time</th><th>Agent</th><th>Did</th><th>What</th><th class="num">Exit</th><th>Source</th></tr></thead><tbody>
     ${rows.slice().reverse().map((r) => `<tr class="row-link" tabindex="0" data-record="${esc(r.record)}" data-seq="${r.seq}" aria-selected="${selected?.record === r.record && selected?.seq === r.seq}">
@@ -507,7 +541,7 @@ function activityPanel(m, number, flags) {
 }
 
 // ---------- the step track: one phase attempt, drawn like the phase line ----------
-const DOC_MODE_WORDS = { required: "documentation required", optional: "documentation optional", off: "documentation off for this phase" };
+const DOC_MODE_WORDS = { required: "docs required", optional: "docs optional", off: "docs off for this phase" };
 function stepTrack(p, { vertical = false, note = "" } = {}) {
   const t = p?.track;
   if (!t || !t.steps?.length) return "";
@@ -538,48 +572,48 @@ function changeRow(number, path, d, { aspect = "clear", kind = "", reflects = ""
   const key = `${number}:${path}`;
   const lines = d?.available ? `+${d.added}${d.removed ? ` −${d.removed}` : ""}` : "";
   return `<details class="change" data-doc-open="${esc(key)}" ${S.docOpen[key] ? "open" : ""}>
-    <summary>${sig(aspect, aspect === "danger" ? "outside the documentation paths" : "inside the documentation paths")}<span class="path">${esc(path)}</span>
+    <summary>${sig(aspect, aspect === "danger" ? "outside the docs folders" : "inside the docs folders")}<span class="path">${esc(path)}</span>
       <span class="kind">${esc(kind)}</span><span class="reflects">${esc(reflects)}</span><span class="lines">${esc(lines)}</span></summary>
     ${diffBlock(path, d)}</details>`;
 }
 
 const GATE_NAMES = { links: "Links", changelog: "Changelog", forbidden_phrases: "Forbidden phrases" };
 function docGates(gate, mode) {
-  if (!gate) return `<p class="empty">The documentation gates have not run.</p>`;
+  if (!gate) return `<p class="empty">The docs checks haven't run.</p>`;
   const failures = Object.fromEntries((gate.documentation?.failures || []).map((f) => [f.gate, f.problems || []]));
   const recorded = mode === "optional";
-  const row = (name, ok, why) => `<div class="gate-row${ok ? "" : " failed"}">${sig(ok ? "clear" : "danger", ok ? "passed" : recorded ? "failed, recorded" : "failed")}<span>${esc(name)}</span><span class="why">${esc(why)}${!ok && recorded ? " · recorded, did not stop" : ""}</span></div>`;
+  const row = (name, ok, why) => `<div class="gate-row${ok ? "" : " failed"}">${sig(ok ? "clear" : "danger", ok ? "passed" : recorded ? "failed, recorded" : "failed")}<span>${esc(name)}</span><span class="why">${esc(why)}${!ok && recorded ? " · noted, didn't stop the phase" : ""}</span></div>`;
   const acceptance = gate.acceptance || {};
   const failedCommands = (acceptance.details || []).filter((d) => d.passed === false);
   return [
-    row("Acceptance re-run", acceptance.passed !== false, acceptance.passed === false ? failedCommands.map((d) => d.output || JSON.stringify(d.target)).join(" · ") : "the phase's acceptance commands pass with the new docs"),
+    row("Tests again", acceptance.passed !== false, acceptance.passed === false ? failedCommands.map((d) => d.output || JSON.stringify(d.target)).join(" · ") : "the phase's tests still pass with the new docs"),
     ...Object.entries(GATE_NAMES).map(([id, name]) => row(name, !failures[id], failures[id] ? failures[id].join(" · ") : { links: "every relative link and anchor resolves", changelog: "a user-visible change has a new entry, or none was needed", forbidden_phrases: "no documentation file gained a forbidden phrase" }[id])),
   ].join("");
 }
 
 function docsPanel(m, number) {
   const d = S.docs?.phase === number ? S.docs : null;
-  if (!d) return `<p class="empty">Reading the documentation record…</p>`;
+  if (!d) return `<p class="empty">Reading the docs record…</p>`;
   const sum = d.summary || {};
   const result = d.results.at(-1), gate = d.gates.at(-1);
   const passes = d.results.length;
   const label = (file) => (file || "").replace(/^DOC_(GATE_)?RESULT-|\.json$/g, "");
   const stale = Boolean(result && gate && label(result.file) !== label(gate.file));
-  const facts = [["Mode", sum.mode], ["Documenter", [sum.documenter?.vendor, sum.documenter?.model_family, sum.documenter?.prompt_lineage].filter(Boolean).join(" · ")],
+  const facts = [["Mode", sum.mode], ["Docs writer", [sum.documenter?.vendor, sum.documenter?.model_family, sum.documenter?.prompt_lineage].filter(Boolean).join(" · ")],
     ["Reviewer", [sum.reviewer?.vendor, sum.reviewer?.model_family].filter(Boolean).join(" · ")],
     ["Passes", passes ? `${passes}${passes > 1 ? ` · ${passes - 1} send-back${passes > 2 ? "s" : ""}` : " · no send-backs"}` : "none yet"],
     ...(result ? [["User-visible", result.user_visible ? "yes" : "no"]] : [])];
-  const out = d.out_of_scope.length ? `<h3 class="docs-sub">Outside the documentation paths <small>documentation.paths: ${esc((sum.paths || []).join(", "))}</small></h3>
-    ${d.out_of_scope.map((path) => changeRow(number, path, d.diffs[path], { aspect: "danger", kind: (result?.changes || []).some((c) => c.path === path) ? "reported" : "not reported", reflects: "outside the documentation paths" })).join("")}` : "";
+  const out = d.out_of_scope.length ? `<h3 class="docs-sub">Outside the docs folders <small>documentation.paths: ${esc((sum.paths || []).join(", "))}</small></h3>
+    ${d.out_of_scope.map((path) => changeRow(number, path, d.diffs[path], { aspect: "danger", kind: (result?.changes || []).some((c) => c.path === path) ? "reported" : "not reported", reflects: "outside the docs folders" })).join("")}` : "";
   const changes = result?.changes || [];
   const listed = changes.filter((c) => !d.out_of_scope.includes(c.path));
   return `<dl class="docs-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v || "")}</dd></div>`).join("")}</dl>
     ${out}
-    ${result ? `<p class="docs-summary">${inline(result.summary || "")}<small>The documenter's own account, from <code>${esc(result.file)}</code>. Treat it like implementer claims: the changes below are what happened.${result.status === "no_change" ? ` It changed nothing: ${esc(result.reason)}` : ""}</small></p>` : `<p class="empty">The documenter has not reported yet.</p>`}
+    ${result ? `<p class="docs-summary">${inline(result.summary || "")}<small>What the docs writer says it did (<span class="mono">${esc(result.file)}</span>). The changes below are what it actually did.${result.status === "no_change" ? ` It changed nothing: ${esc(result.reason)}` : ""}</small></p>` : `<p class="empty">The docs writer hasn't reported yet.</p>`}
     ${listed.length ? `<h3 class="docs-sub">${d.out_of_scope.length ? "Reported changes" : "Changes"} <small>${listed.length} file${listed.length > 1 ? "s" : ""} · choose one to read its change</small></h3>
       ${listed.map((c) => changeRow(number, c.path, d.diffs[c.path], { kind: KIND_LABELS[c.kind] || c.kind, reflects: c.reflects })).join("")}` : ""}
-    <h3 class="docs-sub">Documentation gates <small>${gate ? `from <code>${esc(gate.file)}</code>` : ""}${sum.mode === "optional" ? " · optional: failures go to the reviewer and do not stop the phase" : ""}</small></h3>
-    ${stale ? `<p class="note">These results are from pass ${d.gates.length}, which sent the documenter back. Pass ${passes} stopped before its gates ran.</p>` : ""}
+    <h3 class="docs-sub">Docs checks <small>${gate ? `<span class="mono">${esc(gate.file)}</span>` : ""}${sum.mode === "optional" ? " · optional: failures go to the reviewer and don't stop the phase" : ""}</small></h3>
+    ${stale ? `<p class="note">These results are from pass ${d.gates.length}, which sent the docs writer back. Pass ${passes} stopped before its checks ran.</p>` : ""}
     ${docGates(gate, sum.mode)}`;
 }
 
@@ -588,12 +622,12 @@ function viewLine(m) {
   const primary = m.levers.filter((l) => PRIMARY.includes(l.action));
   const shown = primary.filter((l) => l.enabled || ["start", "recover"].includes(l.action))
     .sort((a, b) => Number(b.enabled) - Number(a.enabled));
-  return `<div class="view-head"><h1>Line</h1><p>${done} of ${m.phases.length} phases clear${m.state.started_at ? ` · started ${esc(ago(m.state.started_at))}` : ""}</p></div>
+  return `<div class="view-head"><h1>Progress</h1><p>${done} of ${m.phases.length} phases clear${m.state.started_at ? ` · started ${esc(ago(m.state.started_at))}` : ""}</p></div>
     ${receipt()}${m.escalation ? stopBlock(m, true) : ""}
     <div class="section">${renderLine(m)}</div>
     <div class="cols section">
-      <section><h2 class="h2">Next move <small>Interlocking: a lever unlocks only when every condition holds.</small></h2>${renderLevers(shown)}</section>
-      <aside><h2 class="h2">Current call</h2>${opCard(m)}
+      <section><h2 class="h2">What you can do <small>Each action unlocks only when everything under it is true.</small></h2>${renderLevers(shown)}</section>
+      <aside><h2 class="h2">Current agent call</h2>${opCard(m)}
         <h2 class="h2 gap">Spend by phase</h2>${costList(m)}${jobsList(m)}</aside>
     </div>`;
 }
@@ -606,20 +640,20 @@ function findingsPanel(m) {
   const list = items.length ? items : register;
   const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
   list.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
-  return `${review ? `<p class="muted panel-pad source">From <code>${esc(review.file)}</code>, verdict <code>${esc(review.verdict)}</code>. ${register.length} open in the register across phases.</p>` : ""}
+  return `${review ? `<p class="muted panel-pad source">The reviewer ${esc(VERDICT_WORDS[review.verdict] || review.verdict)}. ${register.length} finding${register.length === 1 ? "" : "s"} open across all phases. <span class="mono">${esc(review.file)}</span></p>` : ""}
     ${list.map((f) => `<article class="finding">
       <div><span class="sev sev-${esc(f.severity)}">${esc(f.severity)}</span></div>
       <div><h3>${esc(f.claim)}</h3>
-        <p class="where">${esc(f.path)}${f.line ? `:${f.line}` : ""} · ${esc(f.kind)} · ${esc(f.claim_key)}</p>
+        <p class="where">${esc(f.path)}${f.line ? `:${f.line}` : ""} · ${esc(f.kind)}</p>
         <dl>${f.rationale ? `<dt>Why</dt><dd>${esc(f.rationale)}</dd>` : ""}${f.required_change ? `<dt>Change</dt><dd>${esc(f.required_change)}</dd>` : ""}
-          <dt>Status</dt><dd>${esc(f.status || "open")} · ${esc(f.treatment || "")}${(f.occurrences || 1) > 1 ? ` · seen ${f.occurrences} times` : ""}</dd></dl></div>
+          <dt>Status</dt><dd>${esc(FINDING_STATUS_WORDS[f.status || "open"] || f.status)}${f.treatment ? ` · ${esc(TREATMENT_WORDS[f.treatment] || f.treatment)}` : ""}${(f.occurrences || 1) > 1 ? ` · raised ${f.occurrences} times` : ""}</dd></dl></div>
     </article>`).join("")}`;
 }
 
 function gatesPanel(m) {
   const gates = m.current?.gates || [];
-  if (!gates.length) return `<p class="empty">No gate has run for this attempt.</p>`;
-  return `<div class="table-wrap flush"><table><thead><tr><th>Lap</th><th>Check</th><th class="num">Exit</th><th class="num">Seconds</th></tr></thead><tbody>
+  if (!gates.length) return `<p class="empty">No tests have run for this try.</p>`;
+  return `<div class="table-wrap flush"><table><thead><tr><th>Run</th><th>Command</th><th class="num">Exit</th><th class="num">Seconds</th></tr></thead><tbody>
     ${gates.flatMap((g) => (Array.isArray(g.details) ? g.details : []).map((d) => `<tr>
       <td class="mono">${esc(g.file.replace("GATE_RESULT-", "").replace(".json", ""))}</td>
       <td class="mono">${esc(Array.isArray(d.command) ? d.command.join(" ") : JSON.stringify(d))}</td>
@@ -629,7 +663,7 @@ function gatesPanel(m) {
 }
 
 function artifactsPanel(m, files) {
-  if (!files?.length) return `<p class="empty">No artifacts for this phase.</p>`;
+  if (!files?.length) return `<p class="empty">The agents haven't written any files for this phase.</p>`;
   return `<div class="split"><div class="table-wrap flush"><table><thead><tr><th>File</th><th class="num">Bytes</th></tr></thead><tbody>
     ${files.map((f) => `<tr class="row-link" tabindex="0" data-artifact="${esc(f.path)}" aria-selected="${S.artifact?.path === f.path}"><td class="mono">${esc(f.name)}</td><td class="num mono">${f.bytes.toLocaleString()}</td></tr>`).join("")}
   </tbody></table></div><pre class="file" aria-label="File contents">${S.artifact ? esc(S.artifact.text) : "Choose a file to read it here."}</pre></div>`;
@@ -638,20 +672,19 @@ function artifactsPanel(m, files) {
 function approvalPanel(m) {
   const a = m.state.pending_approval;
   const p = phaseByNumber(a.phase);
-  return `<div class="panel-pad"><p>You are signing <b>${esc(a.checkpoint)}</b> for phase ${a.phase}${p ? `, ${esc(p.name)}` : ""}. The approval binds to exactly this scope:</p>
+  return `<div class="panel-pad"><p>You are approving <b>${esc(a.checkpoint)}</b> for phase ${a.phase}${p ? `, ${esc(p.name)}` : ""}. The approval covers exactly this:</p>
     <dl class="kv"><dt>Checkpoint</dt><dd>${esc(a.checkpoint)}</dd><dt>Phase attempt</dt><dd>${a.phase_attempt}</dd>
-      <dt>Tree hash</dt><dd>${esc(a.tree_hash)}</dd><dt>Governance commit</dt><dd>${esc(a.governance_sha)}</dd>
-      <dt>Issued at generation</dt><dd>${a.state_generation + 1}</dd><dt>Repository HEAD</dt><dd>${esc(m.repo.head_sha)}</dd></dl>
-    <p class="muted spaced">Read the phase prompt and the governed files at that commit before signing. If the tree changes, this approval is refused.</p></div>`;
+      <dt>Tree hash</dt><dd>${esc(a.tree_hash)}</dd><dt>Pinned commit</dt><dd>${esc(a.governance_sha)}</dd><dt>Repository HEAD</dt><dd>${esc(m.repo.head_sha)}</dd></dl>
+    <p class="muted spaced">Read the phase prompt and the pinned files at that commit first. If the files change, buildctl refuses this approval.</p></div>`;
 }
 
 function operationsPanel(ops) {
-  if (!ops?.length) return `<p class="empty">No agent calls recorded.</p>`;
+  if (!ops?.length) return `<p class="empty">No agent calls yet.</p>`;
   ops = ops.slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)));
-  return `<div class="table-wrap flush"><table><thead><tr><th><span class="announce">Status</span></th><th>Operation</th><th>Status</th><th>Started</th><th class="num">Took</th><th>Output</th></tr></thead><tbody>
+  return `<div class="table-wrap flush"><table><thead><tr><th><span class="announce">Status</span></th><th>Call</th><th>Status</th><th>Started</th><th class="num">Took</th><th>Output</th></tr></thead><tbody>
     ${ops.map((o) => {
       const aspect = { completed: "clear", started: "occupied", unknown: "unknown", failed: "danger" }[o.status] || "pending";
-      return `<tr><td>${sig(aspect, o.status)}</td><td class="mono">${esc(o.kind)}</td><td>${esc(o.status)}${o.detail_code ? ` <code>${esc(o.detail_code)}</code>` : ""}</td>
+      return `<tr><td>${sig(aspect, OP_STATUS_WORDS[o.status] || o.status)}</td><td>${esc(opWords(o.kind))}</td><td>${esc(OP_STATUS_WORDS[o.status] || o.status)}${o.detail_code ? ` <code>${esc(o.detail_code)}</code>` : ""}</td>
         <td class="mono">${o.started_at ? esc(clock(o.started_at)) : ""}</td><td class="num mono">${o.started_at ? esc(span(o.started_at, o.completed_at)) : ""}</td>
         <td class="mono">${esc(short(o.output_digest, 12))}</td></tr>`;
     }).join("")}</tbody></table></div>`;
@@ -669,12 +702,12 @@ function viewStop(m) {
     const a = buildAspect(m);
     return `<div class="view-head"><h1>Stop</h1></div>${receipt()}<div class="panel"><div class="empty">
       <p>${sig(a.aspect, a.word)} Nothing is stopped. The build is ${esc(a.word.toLowerCase())}.</p>
-      <p>When buildctl stops, this page explains the code, shows the evidence, and offers only the levers the kernel will accept.</p></div></div>`;
+      <p>When buildctl stops, this page says why, shows what happened, and offers only the actions buildctl will accept.</p></div></div>`;
   }
   const n = m.state.current_phase;
   const p = n != null ? phaseByNumber(n) : null;
   const entries = [];
-  if (m.state.pending_approval) entries.push({ id: "approval", label: "What you are signing", render: () => approvalPanel(m) + flagsNote(m) });
+  if (m.state.pending_approval) entries.push({ id: "approval", label: "What you are approving", render: () => approvalPanel(m) + flagsNote(m) });
   const debate = m.current?.debate;
   if (debate?.awaiting_decision) entries.push({ id: "debate-turns", label: "Debate", count: debate.turns.length, render: () => debatePanel(debate) });
   const docCode = /^DOC(UMENTATION)?_/.test(m.escalation.code);
@@ -686,16 +719,16 @@ function viewStop(m) {
     entries.push({ id: "docs", label: "Docs", count: p.doc_passes, render: () => docsPanel(m, n) });
   entries.push({ id: "activity", label: "What agents did", count: m.current?.evidence_flags?.length || null, render: () => activityPanel(m, n, m.current?.evidence_flags) });
   entries.push({ id: "operations", label: "Agent calls", count: p?.operations.length || 0, render: () => operationsPanel(p?.operations) });
-  entries.push({ id: "gates", label: "Gates", render: () => gatesPanel(m) });
-  entries.push({ id: "artifacts", label: "Artifacts", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
+  entries.push({ id: "gates", label: "Tests", render: () => gatesPanel(m) });
+  entries.push({ id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
   if (m.current?.debate_request) entries.push({ id: "debate", label: "Debate request", render: () => `<p class="panel-pad">Run the debate, write the result to the path the request names, then retry.<br><code>${esc(m.current.debate_request)}</code></p>` });
   const levers = m.levers.filter((l) => STOP_LEVERS.includes(l.action));
-  return `<div class="view-head"><h1>Stop</h1><p>Generation ${m.state.generation} · ${esc(ago(m.state.updated_at))}</p></div>
+  return `<div class="view-head"><h1>Stop</h1><p>${esc(ago(m.state.updated_at))}</p></div>
     ${stopBlock(m, false)}
     ${p && p.track?.steps.some((st) => st.aspect !== "pending" || st.skipped) ? `<div class="section">${stepTrack(p)}</div>` : ""}
     <div class="cols section">
-      <section><h2 class="h2">Evidence</h2>${tabs("stop", entries)}</section>
-      <aside><h2 class="h2">Levers <small>Only what the kernel will accept.</small></h2>${renderLevers(levers, { emptyText: "No lever applies. Fix the cause outside buildctl, then come back." })}</aside>
+      <section><h2 class="h2">What happened</h2>${tabs("stop", entries)}</section>
+      <aside><h2 class="h2">What you can do <small>Only what buildctl will accept right now.</small></h2>${renderLevers(levers, { emptyText: "Nothing to do here. Fix the cause outside buildctl, then come back." })}</aside>
     </div>`;
 }
 
@@ -708,7 +741,7 @@ function viewPhases(m) {
       <td class="num mono" data-cell="rem-${p.number}">${p.remediations || ""}</td><td class="num mono" data-cell="deb-${p.number}">${p.debates || ""}</td>
       ${docs ? `<td class="num mono${p.documentation === "off" ? " muted" : ""}" data-cell="doc-${p.number}">${p.documentation === "off" ? "off" : p.doc_passes || ""}</td>` : ""}
       <td class="num mono" data-cell="cost-${p.number}">${p.cost_usd ? money(p.cost_usd) : ""}</td><td class="mono">${esc(p.merge_policy)}</td></tr>`).join("");
-  const table = `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th><span class="announce">Aspect</span></th><th>Phase</th><th class="num">Attempts</th><th class="num">Reviews</th><th class="num">Fixes</th><th class="num">Debates</th>${docs ? `<th class="num" title="Documenter passes">Docs</th>` : ""}<th class="num">Cost</th><th>Merge</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const table = `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th><span class="announce">State</span></th><th>Phase</th><th class="num">Attempts</th><th class="num">Reviews</th><th class="num">Fixes</th><th class="num">Debates</th>${docs ? `<th class="num" title="Docs writer passes">Docs</th>` : ""}<th class="num">Cost</th><th>Merge</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   let detail = "";
   if (selected) {
     const isCurrent = selected.number === m.state.current_phase;
@@ -716,18 +749,18 @@ function viewPhases(m) {
     detail = `<section class="section" aria-labelledby="phase-title"><div class="view-head"><h2 id="phase-title" class="stop-code">${sig(selected.aspect, ASPECT_WORDS[selected.aspect], "lg")} ${selected.number} · ${esc(selected.name)}</h2>
         <p>${esc(ASPECT_WORDS[selected.aspect])}${selected.cost_usd ? ` · ${money(selected.cost_usd)}` : ""}</p></div>
       <dl class="kv panel panel-pad"><dt>Attempts</dt><dd>${selected.attempts} of ${limits.max_phase_attempts ?? "?"}</dd>
-        <dt>Semantic reviews</dt><dd>${selected.reviews} of ${limits.max_semantic_review_attempts ?? "?"}</dd>
-        <dt>Remediation laps</dt><dd>${selected.remediations}</dd><dt>Debates</dt><dd>${selected.debates} of ${limits.max_debate_rounds ?? "?"}</dd>
+        <dt>Reviews</dt><dd>${selected.reviews} of ${limits.max_semantic_review_attempts ?? "?"}</dd>
+        <dt>Fix rounds</dt><dd>${selected.remediations}</dd><dt>Debates</dt><dd>${selected.debates} of ${limits.max_debate_rounds ?? "?"}</dd>
         <dt>Merge</dt><dd>${esc(selected.merge_policy)}${selected.checkpoint ? " · needs approval before it starts" : ""}</dd></dl>
       ${selected.track?.steps.some((st) => st.aspect !== "pending") ? `<div class="section">${stepTrack(selected)}</div>` : ""}
       <div class="section">${tabs("phase", [
         ...(selected.documentation && selected.documentation !== "off" && selected.doc_passes ? [{ id: "docs", label: "Docs", count: selected.doc_passes, render: () => docsPanel(m, selected.number) }] : []),
         { id: "activity", label: "What agents did", render: () => activityPanel(m, selected.number, isCurrent ? m.current?.evidence_flags : null) },
         { id: "operations", label: "Agent calls", count: selected.operations.length, render: () => operationsPanel(selected.operations) },
-        ...(isCurrent ? [{ id: "findings", label: "Findings", render: () => findingsPanel(m) }, { id: "artifacts", label: "Artifacts", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
+        ...(isCurrent ? [{ id: "findings", label: "Findings", render: () => findingsPanel(m) }, { id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
       ])}</div></section>`;
   }
-  return `<div class="view-head"><h1>Phases</h1><p>${m.phases.length} in build.yaml (${esc(m.config.source || "unreadable")})</p></div>${detail}<div class="section">${table}</div>`;
+  return `<div class="view-head"><h1>Phases</h1><p>${m.phases.length} in build.yaml (${esc(configSource(m.config.source))})</p></div>${detail}<div class="section">${table}</div>`;
 }
 
 // ---------- plan: the roadmap in the operator's words ----------
@@ -740,14 +773,14 @@ function planNeeds(m) {
     const a = buildAspect(m);
     const note = e.code === "CHECKPOINT_REQUIRED" && n != null ? notes.before?.[n] : null;
     items.push({ aspect: a.aspect === "caution" ? "caution" : a.aspect === "unknown" ? "unknown" : "danger",
-      text: note ? `Checkpoint before phase ${n}: ${note}` : `${e.code}: ${e.meaning}`,
+      text: note ? `Checkpoint before phase ${n}: ${note}` : e.meaning,
       link: "#/stop", linkText: e.code === "CHECKPOINT_REQUIRED" ? "Open the stop to approve" : "Open the stop" });
   }
   if (m.bootstrapped && m.trust && m.trust.ok === false)
-    items.push({ aspect: "caution", text: `Trust needs renewing: ${m.trust.error || "the trust anchor no longer matches"}`, link: "#/setup", linkText: "Open setup" });
+    items.push({ aspect: "caution", text: `The pinned commit needs pinning again: ${m.trust.error || "this buildctl and the pinned commit no longer match"}`, link: "#/setup", linkText: "Open setup" });
   // Drafts never hold up the build, so they come last; the rail flag can scroll out of view on a narrow screen.
   if (m.drafts_waiting)
-    items.push({ aspect: "caution", text: `${m.drafts_waiting === 1 ? "1 release draft waits" : `${m.drafts_waiting} release drafts wait`} for your signature or discard. The build does not wait on them.`, link: "#/drafts", linkText: "Open drafts" });
+    items.push({ aspect: "caution", text: `${m.drafts_waiting === 1 ? "1 release draft waits" : `${m.drafts_waiting} release drafts wait`} for you to approve or discard. The build doesn't wait on them.`, link: "#/drafts", linkText: "Open drafts" });
   return items;
 }
 
@@ -758,7 +791,7 @@ function planSentence(m) {
   if (a.aspect === "occupied") return `Running phase ${n}. ${done} of ${total} phases clear.`;
   if (a.word === "Waiting for you") {
     const approval = st.pending_approval;
-    if (approval && approval.checkpoint === "mvp_completion") return `Waiting for your sign-off after phase ${approval.phase}, the MVP milestone. ${done} of ${total} phases clear.`;
+    if (approval && approval.checkpoint === "mvp_completion") return `Waiting for your OK after phase ${approval.phase}, the MVP milestone. ${done} of ${total} phases clear.`;
     if (approval && approval.checkpoint.startsWith("merge-")) return `Waiting for your approval to merge phase ${approval.phase}. ${done} of ${total} phases clear.`;
     return n != null ? `Waiting for you before phase ${n}. ${done} of ${total} phases clear.` : `Waiting for you. ${done} of ${total} phases clear.`;
   }
@@ -837,9 +870,9 @@ function viewPlan(m) {
 // shows it and names the next command. It never finalizes: that stays a terminal act.
 function draftAspect(d) {
   const toFix = d.failures.length + d.findings.length;
-  if (d.passes) return { aspect: "clear", word: "Ready to finalize", sub: "the gate passes" };
+  if (d.passes) return { aspect: "clear", word: "Ready to finalize", sub: "the check passes" };
   if (d.questions.length) return { aspect: "caution", word: "Waiting for you", sub: `${d.questions.length} call${d.questions.length === 1 ? "" : "s"} open` };
-  if (toFix) return { aspect: "danger", word: "Gate failing", sub: `${toFix} to fix` };
+  if (toFix) return { aspect: "danger", word: "Check failing", sub: `${toFix} to fix` };
   return { aspect: "unknown", word: "Not checked", sub: "buildctl-discover check gave no verdict" };
 }
 
@@ -849,7 +882,7 @@ function renderDraftBar(m) {
   $("#bar-repo").innerHTML = `<strong>${esc(repoName)}</strong><span>draft · session ${esc(d.session)}</span>`;
   $("#bar-aspect").innerHTML = `${sig(a.aspect, a.word, "lg")}<span><b>${esc(a.word)}</b><br><span class="mono">${esc(a.sub || "")}</span></span>`;
   $("#bar-facts").innerHTML = `
-    <div><dd><span class="demo-flag" title="A buildctl-discover proposal. Nothing here is governed until it is finalized and trusted.">DRAFT</span></dd></div>
+    <div><dd><span class="demo-flag" title="A buildctl-discover proposal. Nothing here counts until it's finalized and pinned.">DRAFT</span></dd></div>
     <div><dt>Digest</dt><dd><code>${esc(short(d.digest, 12))}</code></dd></div>
     <div class="opt"><dt>Phases</dt><dd>${m.phases.length}</dd></div>
     <div class="opt"><dt>Calls open</dt><dd>${d.questions.length}</dd></div>`;
@@ -865,9 +898,9 @@ function renderDraftBar(m) {
 
 function draftNext(d) {
   const base = `buildctl-discover --session ${d.session}`;
-  if (d.passes) return { say: "The gate passes. Finalizing writes the roadmap into the repository; trust it afterwards.", cmd: `${base} finalize --confirm ${short(d.digest, 12)}` };
+  if (d.passes) return { say: "The check passes. Finalizing writes the roadmap into the repository. Pin the commit afterwards.", cmd: `${base} finalize --confirm ${short(d.digest, 12)}` };
   if (d.questions.length) return { say: "Answer the open calls through the interviewer, then check again.", cmd: `${base} check` };
-  return { say: "The interviewer fixes what the gate lists, or you accept a finding as a risk, then check again.", cmd: `${base} check` };
+  return { say: "The interviewer fixes what the check lists, or you accept a finding as a risk. Then check again.", cmd: `${base} check` };
 }
 
 function viewDraft(m) {
@@ -904,7 +937,7 @@ function viewDraft(m) {
     <section class="section" aria-labelledby="draft-steps"><h2 class="h2" id="draft-steps">Phases <small>From the proposal's docs/ROADMAP.md. Nothing has run.</small></h2>
       <ol class="plan-list panel">${rows.join("") || `<li class="plan-row"><p class="empty">No phases proposed yet.</p></li>`}</ol></section>
     <div class="cols section">
-      <section aria-labelledby="draft-findings"><h2 class="h2" id="draft-findings">Open review findings <small>${findings.length} the gate counts against the draft</small></h2>
+      <section aria-labelledby="draft-findings"><h2 class="h2" id="draft-findings">Open review findings <small>${findings.length} the check counts against the draft</small></h2>
         ${findings.length ? `<ul class="plan-risks panel">${findings.map((f) => `<li><span class="sev sev-${esc(f.severity)}">${esc(f.severity)}</span>
           <div><p><span class="mono muted">${esc(f.id)}</span> ${inline(f.text)}</p><p class="muted">On ${esc(f.target)}</p></div></li>`).join("")}</ul>`
           : `<p class="empty panel">No open findings.</p>`}
@@ -965,7 +998,7 @@ function draftChecks(d) {
   rows.push(`<li>${sig(d.voice && !/plain/.test(d.voice) ? "clear" : "pending", "voice file")}<span>Voice</span><span class="detail">${esc(d.voice || "none, written plain")}</span></li>`);
   for (const item of d.contract) rows.push(`<li class="blocked">${sig("danger", "failed")}<span>Shape of the draft</span><span class="detail">${esc(item)}</span></li>`);
   if (d.lint.length) for (const item of d.lint) rows.push(`<li class="blocked">${sig("danger", "failed")}<span>Voice rules</span><span class="detail">${esc(item)}</span></li>`);
-  else rows.push(`<li>${sig("clear", "held")}<span>Voice rules</span><span class="detail">no banned phrases, within the word limit</span></li>`);
+  else rows.push(`<li>${sig("clear", "yes")}<span>Voice rules</span><span class="detail">no banned phrases, within the word limit</span></li>`);
   return `<ul class="conds draft-checks">${rows.join("")}</ul>`;
 }
 
@@ -986,17 +1019,17 @@ function draftSign(d) {
   const match = typed.trim().toLowerCase() === want;
   const unbacked = d.claims.filter((c) => c.why);
   const failing = unbacked.length || d.lint.length || d.contract.length
-    ? `<p class="ceremony-warn">${sig("danger", "failed a check")} You are signing a draft that failed ${unbacked.length + d.lint.length + d.contract.length === 1 ? "a check" : "checks"}:</p>
+    ? `<p class="ceremony-warn">${sig("danger", "failed a check")} You are approving a draft that failed ${unbacked.length + d.lint.length + d.contract.length === 1 ? "a check" : "checks"}:</p>
        <ul class="ceremony-list">${unbacked.map((c) => `<li>Claim ${c.n}: ${inline(c.text)} <span class="muted">${esc(c.why)}</span></li>`).join("")}${[...d.lint, ...d.contract].map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : "";
   return `<div class="ceremony" role="group" aria-label="Sign ${esc(d.title)}">
-    <p class="ceremony-caption"><b>What you are signing.</b> The checks proved each claim cites a source that exists. They did not prove the source supports the claim, or that every sentence is in the ledger. That read is yours.</p>
+    <p class="ceremony-caption"><b>What you are approving.</b> The checks proved each claim cites a source that exists. They didn't prove the source backs the claim, or that every sentence is in the claims list. That read is yours.</p>
     ${failing}
     <div><div class="muted">Digest of this draft</div><div class="evidence"><mark>${esc(want)}</mark>${esc(d.digest.slice(DRAFT_SIGN))}</div></div>
     <div class="ceremony-row">
       <div class="field"><label for="typed-${esc(key)}">Type the first ${DRAFT_SIGN} characters of the digest</label>
         <input id="typed-${esc(key)}" data-typed="${esc(key)}" data-want="${esc(want)}" value="${esc(typed)}" autocomplete="off" spellcheck="false"
           aria-invalid="${typed && !match ? "true" : "false"}" aria-describedby="hint-${esc(key)}">
-        <span class="hint" id="hint-${esc(key)}">${typed && !match ? "Does not match the digest yet." : "If the draft changes before you sign, the console refuses."}</span></div>
+        <span class="hint" id="hint-${esc(key)}">${typed && !match ? "Doesn't match the digest yet." : "If the draft changes before you sign, the console refuses."}</span></div>
       <button class="btn sign" data-draft-sign="${esc(d.id)}" ${match && !busy ? "" : "disabled"}>${busy ? "Signing…" : "Sign and approve"}</button>
       <button class="btn quiet" data-draft-cancel="${esc(d.id)}">Cancel</button>
     </div>${renderResult(key)}</div>`;
@@ -1019,7 +1052,7 @@ function draftPanel(d, run) {
   const words = (d.body.match(/[\w'-]+/g) || []).length;
   return `<div class="draft-grid">
     <div class="draft-head">${head}</div>
-    <aside class="draft-ledger" aria-label="Claims ledger">${ledger}</aside>
+    <aside class="draft-ledger" aria-label="Claims">${ledger}</aside>
     <article class="draft-page" aria-label="${esc(d.title)}">
       <p class="draft-meta">${sig(aspect, word)} ${esc(word)} · ${esc(d.kind)} · ${d.attempts || 1} ${d.attempts > 1 ? "attempts" : "attempt"} · ${words} words · ${money(d.cost)}</p>
       <div class="prose"><h3 class="prose-title">${esc(d.heading || d.title)}</h3>${markdown(d.body.replace(/^#\s[^\n]*\n/, ""))}</div>
@@ -1031,8 +1064,8 @@ function draftLever(lever) {
   const key = "drafts-make";
   const locked = !lever.enabled;
   const blocked = lever.conditions.filter((c) => !c.held);
-  const conds = `<ul class="conds">${lever.conditions.map((c) => `<li class="${c.held ? "" : "blocked"}">${sig(c.held ? "clear" : "danger", c.held ? "held" : "blocked")}<span>${esc(c.label)}</span><span class="detail">${esc(c.detail || "")}</span></li>`).join("")}</ul>`;
-  const note = locked ? `<p class="lock-note" id="lock-${key}">${ico("lock")}Locked by ${blocked.length === 1 ? "one condition" : `${blocked.length} conditions`}: ${esc(blocked.map((c) => c.label.toLowerCase()).join("; "))}.</p>` : "";
+  const conds = `<ul class="conds">${lever.conditions.map((c) => `<li class="${c.held ? "" : "blocked"}">${sig(c.held ? "clear" : "danger", c.held ? "yes" : "no")}<span>${esc(c.label)}</span><span class="detail">${esc(c.detail || "")}</span></li>`).join("")}</ul>`;
+  const note = locked ? `<p class="lock-note" id="lock-${key}">${ico("lock")}Not available until ${blocked.length === 1 ? "this is true" : "these are true"}: ${esc(blocked.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join("; "))}.</p>` : "";
   const kinds = lever.kinds.map((k) => ({ "release-notes": "release notes", positioning: "positioning", "launch-post": "launch post", "demo-script": "demo script", social: "social post" }[k]));
   const milestone = S.draftMilestone && lever.milestones.includes(S.draftMilestone) ? S.draftMilestone : lever.milestones[lever.milestones.length - 1];
   let ceremony = "";
@@ -1041,18 +1074,18 @@ function draftLever(lever) {
     const match = typed.trim().toLowerCase() === (milestone || "").toLowerCase();
     const pick = lever.milestones.length > 1 ? `<div class="field"><label for="draft-milestone">Milestone</label><select id="draft-milestone" data-draft-milestone>
       ${lever.milestones.map((name) => `<option ${name === milestone ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></div>` : "";
-    ceremony = `<div class="ceremony" role="group" aria-label="Authorize a paid drafts run">
-      <p class="ceremony-caption"><b>What you are authorizing.</b> ${kinds.length} writer calls at about ${money(lever.estimate / kinds.length / 2)} each, booked against today's cap. Each draft may be rewritten once, so the run books at most ${money(lever.estimate)}.</p>
+    ceremony = `<div class="ceremony" role="group" aria-label="Start a paid drafts run">
+      <p class="ceremony-caption"><b>What you are paying for.</b> ${kinds.length} writer calls at about ${money(lever.estimate / kinds.length / 2)} each, booked against today's cap. Each draft may be rewritten once, so the run books at most ${money(lever.estimate)}.</p>
       ${pick}<div><div class="muted">Milestone</div><div class="evidence"><mark>${esc(milestone)}</mark></div></div>
       <div class="ceremony-row"><div class="field"><label for="typed-${key}">Type the milestone's name</label>
         <input id="typed-${key}" data-typed="${key}" data-want="${esc(milestone)}" value="${esc(typed)}" autocomplete="off" spellcheck="false" aria-invalid="${typed && !match ? "true" : "false"}" aria-describedby="hint-${key}">
-        <span class="hint" id="hint-${key}">The run starts detached and keeps going if you close the console.</span></div>
+        <span class="hint" id="hint-${key}">The run keeps going if you close the console.</span></div>
       <button class="btn sign" data-draft-make ${match && !S.busy[key] ? "" : "disabled"}>${S.busy[key] ? "Starting…" : "Sign and write"}</button>
       <button class="btn quiet" data-draft-cancel="make">Cancel</button></div></div>`;
   }
   return `<div class="interlock"><article class="lever ${locked ? "locked" : ""}" id="lever-${key}">
     <div class="lever-plate">${locked ? ico("lock") : ""}</div>
-    <div class="lever-body"><div class="lever-head"><div><h3>Write drafts <span class="tag">paid</span> <span class="tag">runs detached</span></h3>
+    <div class="lever-body"><div class="lever-head"><div><h3>Write drafts <span class="tag">paid</span> <span class="tag">keeps running in the background</span></h3>
       <p>${esc(kinds.join(", "))}, from one completed milestone. Up to ${money(lever.estimate)}: ${kinds.length} drafts at ${money(lever.estimate / kinds.length / 2)}, each may be rewritten once.</p></div>
       <button class="btn quiet" data-draft-open="make" ${locked ? `disabled aria-describedby="lock-${key}"` : ""} aria-expanded="${S.open[key] ? "true" : "false"}">Write drafts…</button></div>
       ${conds}${note}${ceremony}${renderResult(key)}</div></article></div>`;
@@ -1077,7 +1110,7 @@ function viewDrafts(m) {
   const runs = v.runs.length > 1 ? `<label class="drafts-run">Run <select data-draft-run>${v.runs.map((r) => `<option value="${esc(r.id)}" ${r.id === run.id ? "selected" : ""}>${esc(day(r.at))} ${esc(clock(r.at))} · ${esc(r.label)} · ${r.drafts.length} drafts · ${money(r.cost)}</option>`).join("")}</select></label>`
     : `<p class="drafts-run mono">${esc(day(run.at))} ${esc(clock(run.at))} · ${run.drafts.length} drafts · ${money(run.cost)}</p>`;
   const gone = discarded.length ? `<p class="drafts-discarded">${discarded.length} discarded: ${discarded.map((d) => `<button class="linkish" data-tab="drafts" data-tab-id="${esc(d.id)}">${esc(d.title)}</button>`).join(", ")}</p>` : "";
-  const banner = selected.state === "discarded" ? `<p class="draft-gone">You discarded this draft${selected.decided_at ? ` ${esc(ago(selected.decided_at))}` : ""}. It stays in the run; approving it would still need your signature.</p>` : "";
+  const banner = selected.state === "discarded" ? `<p class="draft-gone">You discarded this draft${selected.decided_at ? ` ${esc(ago(selected.decided_at))}` : ""}. It stays in the run. Approving it would still need your signature.</p>` : "";
   return `<div class="view-head"><h1>Release drafts</h1><p>Milestone ${esc(run.label)} · written from <span class="mono">${esc(short(run.until, 7))}</span> · nothing here is published</p>${runs}</div>
     <div class="tabs drafts-tabs" role="tablist" aria-label="Drafts in this run">${shown.map(tab).join("")}${skipped}</div>${gone}
     <div class="tab-panel" role="tabpanel" id="panel-drafts">${banner}${draftPanel(selected, run)}</div>${lever}`;
@@ -1125,20 +1158,20 @@ function viewLedger(m) {
     const detail = human ? `<span class="stamp" role="img" aria-label="Signed by a person">SIGNED <span>${esc(e.payload.scope?.checkpoint || "")}</span></span>`
       : esc(Object.entries(payload).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join("  ")).slice(0, 220);
     return `${header}<tr><td class="num mono">${e.sequence}</td><td class="mono">${esc(clock(e.timestamp))}</td>
-      <td><span class="event-name ev-${esc(e.event_type)}">${esc(e.event_type)}</span></td><td class="num mono">${esc(phaseOf(e))}</td><td class="mono">${detail}</td></tr>`;
+      <td><span class="event-name ev-${esc(e.event_type)}" title="${esc(e.event_type)}">${esc(eventWords(e.event_type))}</span></td><td class="num mono">${esc(phaseOf(e))}</td><td class="mono">${detail}</td></tr>`;
   }).join("");
-  return `<div class="view-head"><h1>Ledger</h1><p>Every state change, hash-chained.</p></div>
-    <div class="chain">${sig(m.audit.ok ? "clear" : "danger", m.audit.ok ? "chain intact" : "chain broken")}
-      <b>${m.audit.ok ? "Chain intact" : "Chain broken"}</b><span>${m.audit.sequence} events</span><span class="mono">head ${esc(short(m.audit.head, 16))}</span>
+  return `<div class="view-head"><h1>History</h1><p>Every change to the build, in a log that shows if anyone edits it.</p></div>
+    <div class="chain">${sig(m.audit.ok ? "clear" : "danger", m.audit.ok ? "history log intact" : "history log damaged")}
+      <b>${m.audit.ok ? "History log intact" : "History log damaged"}</b><span>${m.audit.sequence} events</span><span class="mono" title="Hash of the latest entry">latest ${esc(short(m.audit.head, 16))}</span>
       ${m.audit.error ? `<span class="stop-detail">${esc(m.audit.error)}</span>` : ""}</div>
     <div class="filters">
       <div class="field"><label for="f-phase">Phase</label><select id="f-phase" data-filter="phase"><option value="">All phases</option>
         ${m.phases.map((p) => `<option value="${p.number}" ${S.ledger.phase === String(p.number) ? "selected" : ""}>${p.number} · ${esc(p.name)}</option>`).join("")}</select></div>
       <div class="field"><label for="f-event">Event</label><select id="f-event" data-filter="event"><option value="">All events</option>
-        ${types.map((t) => `<option ${S.ledger.event === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+        ${types.map((t) => `<option value="${esc(t)}" ${S.ledger.event === t ? "selected" : ""}>${esc(eventWords(t))}</option>`).join("")}</select></div>
       <p class="muted">${shown.length < events.length ? `Showing ${shown.length} of ${events.length}, newest first.` : `${events.length} events, newest first.`}</p>
     </div>
-    ${shown.length ? `<div class="table-wrap"><table><thead><tr><th class="num">Seq</th><th>Time</th><th>Event</th><th class="num">Phase</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    ${shown.length ? `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>Time</th><th>Event</th><th class="num">Phase</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="panel"><p class="empty">No events match these filters.</p></div>`}`;
 }
 
@@ -1146,15 +1179,15 @@ function docSettings(m) {
   const d = m.documentation;
   if (!d) return "";
   const who = (r) => [r?.vendor, r?.model_family, r?.prompt_lineage].filter(Boolean).join(" · ");
-  return `<h2 class="h2 gap">Documentation <small>from build.yaml, ${esc(m.config.source || "")}</small></h2>
+  return `<h2 class="h2 gap">Docs <small>from build.yaml, ${esc(configSource(m.config.source))}</small></h2>
     <dl class="kv panel panel-pad"><dt>Mode</dt><dd>${esc(d.mode)}</dd><dt>Paths</dt><dd>${esc(d.paths.join(" · "))}</dd>
-      ${d.governed_inside.length ? `<dt>Governed inside</dt><dd>${esc(d.governed_inside.join(" · "))} (read-only to every agent)</dd>` : ""}
+      ${d.governed_inside.length ? `<dt>Pinned files inside</dt><dd>${esc(d.governed_inside.join(" · "))} (no agent can edit them)</dd>` : ""}
       ${d.changelog ? `<dt>Changelog</dt><dd>${esc(d.changelog)} · under "${esc(d.unreleased_heading)}"</dd>` : ""}
-      ${d.forbidden_phrases.length ? `<dt>Forbidden</dt><dd>${esc(d.forbidden_phrases.join(" · "))}</dd>` : ""}
-      <dt>Send-backs</dt><dd>up to ${d.max_attempts} per attempt</dd>
-      <dt>Documenter</dt><dd>${esc(who(d.documenter))}${d.documenter?.derived_from ? " (the implementer's family)" : ""}</dd>
+      ${d.forbidden_phrases.length ? `<dt>Banned phrases</dt><dd>${esc(d.forbidden_phrases.join(" · "))}</dd>` : ""}
+      <dt>Send-backs</dt><dd>up to ${d.max_attempts} per try</dd>
+      <dt>Docs writer</dt><dd>${esc(who(d.documenter))}${d.documenter?.derived_from ? " (the implementer's family)" : ""}</dd>
       <dt>Brief</dt><dd>${esc(d.brief)}</dd></dl>
-    ${d.warnings.map((w) => `<p class="note panel">Warning: ${esc(w)}. Set <code>roles.documenter</code> to another model family and re-trust.</p>`).join("")}`;
+    ${d.warnings.map((w) => `<p class="note panel">Warning: ${esc(w)}. Set <code>roles.documenter</code> to another model family, commit, and pin the new commit.</p>`).join("")}`;
 }
 
 // A long nested path keeps its root and its last folder: ~/.claude/skills/…/aristotle-first-principles.
@@ -1174,20 +1207,20 @@ function skillsSection(m) {
   if (!k) return `<section class="section"><h2 class="h2">Skills</h2><div class="panel"><p class="empty">Reading installed skills…</p></div></section>`;
   if (!k.supported) return `<section class="section"><h2 class="h2">Skills</h2><p class="note panel">${esc(k.reason)}</p></section>`;
   const msg = S.skillMsg ? `<p class="skill-msg panel${S.skillMsg.ok ? "" : " is-error"}" role="status">${sig(S.skillMsg.ok ? "clear" : "danger")}<span>${esc(S.skillMsg.text)}</span></p>` : "";
-  const changes = k.changes?.length ? `<p class="skill-pending panel">${sig("caution", "waiting for you")}<span><b>Not in the build yet.</b> Changed in your working tree: ${k.changes.map((c) => `<code>${esc(c)}</code>`).join(" ")}. Commit them, then pin the commit with <b>Trust this commit</b>. A run uses only what is trusted.</span></p>` : "";
+  const changes = k.changes?.length ? `<p class="skill-pending panel">${sig("caution", "waiting for you")}<span><b>Not in the build yet.</b> Changed in your working tree: ${k.changes.map((c) => `<code>${esc(c)}</code>`).join(" ")}. Commit them, then pin the commit with <b>Pin this commit</b>. A run uses only what's pinned.</span></p>` : "";
   const problems = (k.problems || []).map((p) => `<p class="note panel">${sig("danger")} ${esc(p)}</p>`).join("");
   const stateAspect = { "in sync": "clear", "source changed": "caution", "edited in repository": "caution", "source missing": "danger", "repository only": "pending" };
   const declared = k.declared.length ? `<div class="table-wrap"><table class="skills"><caption class="announce">Skills in this build</caption>
-    <thead><tr><th>Skill</th><th>Who gets it</th><th>Installed copy</th><th>Trust</th><th><span class="announce">Actions</span></th></tr></thead><tbody>
+    <thead><tr><th>Skill</th><th>Who gets it</th><th>Installed copy</th><th>Pinned</th><th><span class="announce">Actions</span></th></tr></thead><tbody>
     ${k.declared.map((d) => {
       const busy = S.skillBusy === d.name;
       const phases = d.phases.length ? `<span class="skill-meta">plus phase ${d.phases.map((p) => `${p.number} (${p.roles.join(", ")})`).join(", ")}</span>` : "";
       return `<tr><td><b class="mono">${esc(d.name)}</b><span class="skill-desc">${esc(d.description || (d.present ? "" : "SKILL.md missing"))}</span><span class="skill-meta mono">${esc(d.path)}/</span></td>
         <td><div class="skill-roles">${skillRoleBoxes(d.roles, { data: `data-skill-role="${esc(d.name)}" data-role`, disabled: busy, shell: d.shell_on_load, documenter: k.documenter })}</div>
-          ${k.documenter === "derived" ? `<span class="skill-meta">The documenter takes the implementer's skills.</span>` : ""}${phases}</td>
+          ${k.documenter === "derived" ? `<span class="skill-meta">The docs writer gets the implementer's skills.</span>` : ""}${phases}</td>
         <td>${sig(stateAspect[d.state] || "pending")} <span class="skill-state">${esc(d.state)}</span>${d.source ? `<span class="skill-meta mono">${esc(d.source)}</span>` : ""}
           ${d.state === "source changed" ? `<button class="btn quiet sm" data-skill-act="sync" data-name="${esc(d.name)}" ${busy ? "disabled" : ""}>Copy in again</button>` : ""}</td>
-        <td>${d.trusted ? `${sig("clear")} <span class="skill-state">trusted</span>` : `${sig("caution", "waiting for you")} <span class="skill-state">not trusted yet</span>`}</td>
+        <td>${d.trusted ? `${sig("clear")} <span class="skill-state">pinned</span>` : `${sig("caution", "waiting for you")} <span class="skill-state">not pinned yet</span>`}</td>
         <td class="num"><button class="btn quiet sm" data-skill-act="remove" data-name="${esc(d.name)}" ${busy ? "disabled" : ""}>Remove</button></td></tr>`;
     }).join("")}</tbody></table></div>` : `<div class="panel"><p class="empty">No skills in this build yet. Add one from the installed list below.</p></div>`;
   const filter = S.skillFilter.trim().toLowerCase();
@@ -1236,27 +1269,27 @@ function viewSetup(m) {
   const kernelMatch = t.kernel && t.running_kernel && t.kernel.digest === t.running_kernel.digest;
   const steps = [
     { aspect: m.config.error ? "danger" : m.config.source?.startsWith("trusted") ? "clear" : "caution", name: "build.yaml",
-      what: m.config.error ? esc(m.config.error) : `Valid, read from the ${esc(m.config.source)}. Edit it in your editor and commit; trust pins the commit.` },
-    { aspect: t.ok ? "clear" : "danger", name: "Trust anchor",
-      what: t.ok ? `Pinned to <code>${esc(short(t.governance_sha, 12))}</code>, ${t.governed_files.length} governed files, kernel ${esc(t.running_kernel.version)} <code>${esc(short(t.running_kernel.digest, 12))}</code>.` : esc(t.error || "Not initialized.") },
+      what: m.config.error ? esc(m.config.error) : `Valid, read from the ${esc(configSource(m.config.source))}. Edit it in your editor, commit, then pin the commit.` },
+    { aspect: t.ok ? "clear" : "danger", name: "Pinned commit",
+      what: t.ok ? `Pinned to <code>${esc(short(t.governance_sha, 12))}</code>, ${t.governed_files.length} pinned files, buildctl ${esc(t.running_kernel.version)} <code>${esc(short(t.running_kernel.digest, 12))}</code>.` : esc(t.error || "Nothing pinned yet.") },
     { aspect: iso.fresh ? "clear" : iso.verified_at ? "caution" : "danger", name: "Sandbox",
-      what: iso.fresh ? `Verified ${esc(ago(iso.verified_at))}. Expires 24 hours after verification.` : esc(iso.error || "Not verified.") },
+      what: iso.fresh ? `Checked ${esc(ago(iso.verified_at))}. A check lasts 24 hours.` : esc(iso.error || "Not checked.") },
     { aspect: "unknown", name: "Agent logins", what: "Checked when each agent call starts. Run the check below to confirm now." },
-    { aspect: m.bootstrapped ? "clear" : "pending", name: "Build state", what: m.bootstrapped ? `Created. Generation ${m.state.generation}.` : "Not created yet. Bootstrap after trust and sandbox hold." },
+    { aspect: m.bootstrapped ? "clear" : "pending", name: "Build", what: m.bootstrapped ? "Created." : "Not created yet. Create it once the commit is pinned and the sandbox check passes." },
   ];
   const diff = S.trustDiff;
   const diffBlock = diff && diff.from && diff.to && diff.from !== diff.to
-    ? `<div class="table-wrap"><table><caption class="announce">Changes since the trusted commit</caption><thead><tr><th>File changed since ${esc(short(diff.from, 8))}</th><th class="num">Added</th><th class="num">Removed</th></tr></thead><tbody>
+    ? `<div class="table-wrap"><table><caption class="announce">Changes since the pinned commit</caption><thead><tr><th>File changed since ${esc(short(diff.from, 8))}</th><th class="num">Added</th><th class="num">Removed</th></tr></thead><tbody>
       ${diff.files.map((f) => `<tr><td class="mono">${esc(f.path)}</td><td class="num mono">${esc(f.added)}</td><td class="num mono">${esc(f.removed)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">No file changes; only the commit differs.</td></tr>`}</tbody></table></div>`
-    : `<p class="muted">${t.ok ? "HEAD is the trusted commit. Nothing to review." : "No trusted commit yet, so every governed file at HEAD is new to buildctl."}</p>`;
+    : `<p class="muted">${t.ok ? "HEAD is the pinned commit. Nothing to review." : "Nothing is pinned yet, so every pinned file at HEAD is new to buildctl."}</p>`;
   return `<div class="view-head"><h1>Setup</h1><p>Readiness, in the order buildctl checks it.</p></div>
     <ol class="ready">${steps.map((s) => `<li>${sig(s.aspect)}<b>${esc(s.name)}</b><span class="what">${s.what}</span></li>`).join("")}</ol>
     <div class="cols section">
-      <section><h2 class="h2">Levers</h2>${renderLevers(m.levers.filter((l) => SETUP_LEVERS.includes(l.action)))}</section>
+      <section><h2 class="h2">What you can do</h2>${renderLevers(m.levers.filter((l) => SETUP_LEVERS.includes(l.action)))}</section>
       <aside><h2 class="h2">Before you pin HEAD</h2>${diffBlock}
         ${docSettings(m)}
-        ${t.ok ? `<h2 class="h2 gap">Pinned executables</h2><dl class="kv panel panel-pad">${Object.entries(t.executables || {}).map(([role, e]) => `<dt>${esc(role)}</dt><dd>${esc(e.path)}<br>${esc(short(e.sha256, 24))}</dd>`).join("")}
-          <dt>kernel</dt><dd>${kernelMatch ? "matches the running buildctl" : "differs from the running buildctl"}</dd></dl>` : ""}</aside>
+        ${t.ok ? `<h2 class="h2 gap">Pinned programs</h2><dl class="kv panel panel-pad">${Object.entries(t.executables || {}).map(([role, e]) => `<dt>${esc(role)}</dt><dd>${esc(e.path)}<br>${esc(short(e.sha256, 24))}</dd>`).join("")}
+          <dt>buildctl</dt><dd>${kernelMatch ? "matches the one running now" : "differs from the one running now"}</dd></dl>` : ""}</aside>
     </div>
     ${skillsSection(m)}`;
 }
@@ -1477,7 +1510,7 @@ document.addEventListener("input", (event) => {
   if (button) button.disabled = !match;
   event.target.setAttribute("aria-invalid", event.target.value && !match ? "true" : "false");
   const hint = $(`#hint-${CSS.escape(key)}`);
-  if (hint) hint.textContent = event.target.value && !match ? "Does not match the evidence yet." : match ? "Matches. Signing records your approval in the audit chain." : "The console sends the nonce it showed you, so a stale approval is refused.";
+  if (hint) hint.textContent = event.target.value && !match ? "Doesn't match yet." : match ? "Matches. Confirming writes it to the history log." : "If anything changes before you confirm, buildctl refuses it.";
 });
 
 document.addEventListener("change", (event) => {

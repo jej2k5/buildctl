@@ -80,7 +80,7 @@ def failed_phase_one_state(workspace: str) -> BuildState:
     return BuildState(status="human_escalation", current_phase=1, phase_step="clone_completed",
                       completed_phases=[0], phase_attempts={"1": 1}, deadline_at=expired(),
                       workspace=workspace, escalation_code="PHASE_DEADLINE_EXCEEDED",
-                      escalation_detail="wall-clock phase deadline expired",
+                      escalation_detail="the phase ran past its time limit",
                       governance_sha="gov-sha", snapshot_digest="snap-digest",
                       consecutive_failures=1,
                       operations={"phase-1:implement:1": Operation("phase-1:implement:1", "implement",
@@ -277,7 +277,7 @@ class RetrySafetyTests(unittest.TestCase):
             state = failed_phase_one_state(str(root / "stale"))
             state.pending_approval = ApprovalRequirement("phase-1", 1, 1, "tree", "gov", 0, "nonce")
             store = StateStore(root); store.save(state)
-            with self.assertRaisesRegex(RuntimeError, "non-checkpoint escalation"):
+            with self.assertRaisesRegex(RuntimeError, "stopped on a failure"):
                 supervisor_for(root).retry()
             self.assertEqual(store.load().current_phase, 1, "a refused retry must not mutate state")
 
@@ -287,7 +287,7 @@ class RetrySafetyTests(unittest.TestCase):
             state = failed_phase_one_state(str(root / "stale"))
             state.operations["phase-1:review:1"] = Operation("phase-1:review:1", "review", 1, status="unknown")
             store = StateStore(root); store.save(state)
-            with self.assertRaisesRegex(RuntimeError, "requires reconcile"):
+            with self.assertRaisesRegex(RuntimeError, "settle it with reconcile"):
                 supervisor_for(root).retry()
             self.assertEqual(store.load().current_phase, 1)
 
@@ -309,7 +309,7 @@ class RetrySafetyTests(unittest.TestCase):
             state.extra_attempt_grant = ExtraAttemptGrant(1, "PHASE_ATTEMPTS_EXHAUSTED",
                                                           state.generation - 1, "real-nonce")
             store = StateStore(root); store.save(state)
-            with self.assertRaisesRegex(RuntimeError, "scope or nonce"):
+            with self.assertRaisesRegex(RuntimeError, "doesn't match this stop"):
                 supervisor_for(root).retry(True, "wrong-nonce")
 
     def test_an_authorized_grant_survives_the_phase_reset(self):

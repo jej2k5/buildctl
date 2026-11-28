@@ -130,14 +130,14 @@ def lever(control_root: Path, model: dict[str, Any], root: Path | None = None) -
         {"label": "buildctl-drafts is installed", "held": installed(),
          "detail": "" if installed() else "pip install -e drafts/ in the console's Python"},
         # Drafts read the trusted snapshot without the running-kernel check, as buildctl-drafts does.
-        {"label": "Build is trusted", "held": trusted,
+        {"label": "The build has a pinned commit", "held": trusted,
          "detail": (trust.get("snapshot_digest") or "")[:12] if trust.get("ok")
-         else "kernel changed since trust init; drafts still read the snapshot" if trusted
+         else "buildctl changed since the commit was pinned; drafts still read the pinned copy" if trusted
          else (trust.get("error") or "run buildctl trust init")},
         {"label": "Sandbox checked in the last 24 hours", "held": bool(isolation.get("fresh")),
          "detail": isolation.get("error") or (f"{isolation['age_hours']:.0f}h ago" if isolation.get("age_hours") is not None else "")},
         {"label": "A milestone is complete", "held": bool(reached),
-         "detail": ", ".join(reached) if reached else "no milestone's phase has finished"},
+         "detail": ", ".join(reached) if reached else "no milestone is finished yet"},
         {"label": "Fits today's cap", "held": budget.get("ok", False) and need <= left,
          "detail": f"up to ${need:.2f} needed · ${max(left, 0):.2f} left of ${limit:.2f} "
                    f"(build ${build:.2f}, drafts ${drafts:.2f})"},

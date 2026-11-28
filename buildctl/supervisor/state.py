@@ -275,6 +275,6 @@ class StateStore:
                 unknown = True
         state.status = "human_escalation"
         state.escalation_code = "STALE_RUN_UNKNOWN_OPERATION" if unknown else "STALE_RUN"
-        state.escalation_detail = "reconcile unknown operations before retry" if unknown else "explicit retry required"
+        state.escalation_detail = "settle the unfinished agent calls before retrying" if unknown else "run retry to go on"
         self.event(state, "stale_run_recovered", unknown_operations=unknown)
         return True

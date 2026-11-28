@@ -1,8 +1,8 @@
 {
-  "title": "A checkpoint: review the evidence and sign",
+  "title": "A checkpoint: look at what it asks, then approve",
   "steps": [
-    {"name": "The line waits at a checkpoint", "open": "#/line", "expect": "Waiting for you", "hold": 2.5},
-    {"name": "The stop holds the approval", "open": "#/stop", "expect": "CHECKPOINT_REQUIRED", "hold": 2.5},
-    {"name": "Signing asks for the tree hash you reviewed", "click": "Review and sign", "expect": "Tree hash under review", "hold": 3.5}
+    {"name": "Progress waits at a checkpoint", "open": "#/line", "expect": "Waiting for you", "hold": 2.5},
+    {"name": "The stop holds the approval", "open": "#/stop", "expect": "It needs your OK before it starts.", "hold": 2.5},
+    {"name": "Approving asks for the tree hash you looked at", "click": "Review and approve…", "expect": "Tree hash you are approving", "hold": 3.5}
   ]
 }
