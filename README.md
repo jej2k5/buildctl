@@ -22,7 +22,7 @@ buildctl sits between you and the agents. It:
 - stops at a daily spending limit;
 - waits for your signature where the plan says to, and logs everything.
 
-**[One real build, start to finish](https://jej2k5.github.io/buildctl/#end-to-end)**: a one-page request became a checked, reviewed and documented app in 8 minutes for $16. The walkthrough covers everything that happened, including what went wrong.
+**[One real build, start to finish](https://jej2k5.github.io/buildctl/#end-to-end)**: a one-page request became a checked, reviewed and documented app in 7 minutes for $12. The walkthrough covers everything that happened, including what went wrong on the first try.
 
 ![The app a real build produced: splitbill's page splitting $84.50 three ways at 18%, $33.24, $33.24 and $33.23.](ui/buildctl_ui/web/docs/media/e2e-product.gif)
 
