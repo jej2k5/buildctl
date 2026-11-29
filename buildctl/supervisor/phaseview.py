@@ -20,14 +20,17 @@ from .governance import governance_documents
 from .levers import WAITING_CODES
 from .safety import ensure_safe_relative
 
-STEP_NAMES = ("Implement", "Gates", "Docs", "Review", "Commit")
+STEP_NAMES = ("Implement", "Tests", "Docs", "Review", "Commit")
 # Stops that belong to one step whatever ran last.
 STOP_STEPS = {"DOC_SCOPE_VIOLATION": "Docs", "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "Docs",
               "REVIEW_BLOCKED": "Review", "UNREVIEWABLE_DELTA": "Review",
               "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED": "Review", "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED": "Review",
               "DELTA_CHANGED_AFTER_REVIEW": "Commit"}
-STOP_WORDS = {"DOC_SCOPE_VIOLATION": "stopped: edited files outside the docs",
+STOP_WORDS = {"DOC_SCOPE_VIOLATION": "stopped: changed files outside the docs",
               "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "stopped: send-back limit"}
+# The reviewer's verdict as the step track says it.
+VERDICT_WORDS = {"PASS": "passed", "REMEDIATE": "asked for fixes", "DEBATE": "wants a debate",
+                 "HUMAN_ESCALATION": "wants you"}
 DIFF_LINE_LIMIT = 400
 
 
@@ -37,7 +40,7 @@ def step_of(operation_id: str) -> str | None:
     if kind.startswith(("document-", "doc-gate-")):
         return "Docs"
     if kind.startswith("gate"):
-        return "Gates"
+        return "Tests"
     if kind.startswith("review-"):
         return "Review"
     if kind.startswith(("implement", "remediate-", "adr-")):
@@ -168,7 +171,7 @@ def _step_meta(name: str, items: list[dict[str, Any]], folder: Path, config: dic
     if not items:
         return ""
     if aspect == "occupied":
-        running = "in flight"
+        running = "running"
     else:
         running = ""
     if name == "Implement":
@@ -177,13 +180,13 @@ def _step_meta(name: str, items: list[dict[str, Any]], folder: Path, config: dic
         if fixes:
             parts.append(f"{fixes} fix{'es' if fixes > 1 else ''}")
         return " · ".join(parts)
-    if name == "Gates":
+    if name == "Tests":
         laps = len(items)
-        return " · ".join([running or _duration(_seconds(items[-1]))] + ([f"{laps} laps"] if laps > 1 else []))
+        return " · ".join([running or _duration(_seconds(items[-1]))] + ([f"{laps} runs"] if laps > 1 else []))
     if name == "Review":
         reviews = len(items)
         files = _outputs(items, ":review-")
-        verdict = _json(files[-1]).get("verdict") if files and not running else None
+        verdict = VERDICT_WORDS.get(_json(files[-1]).get("verdict")) if files and not running else None
         return " · ".join([running or _duration(_seconds(items[-1]))] + ([verdict] if verdict else [])
                           + ([f"{reviews} reviews"] if reviews > 1 else []))
     # Docs: the documenter's passes and what its gates said.

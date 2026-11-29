@@ -72,7 +72,7 @@ class KernelPinningTests(unittest.TestCase):
         store = TrustStore(self.repo, self.control); store.initialize(self.sha, self.sha)
         upgraded = {"version": "9.9.9", "digest": "0" * 64}
         with mock.patch.object(trust_module, "kernel_identity", return_value=upgraded):
-            with self.assertRaisesRegex(TrustError, r"kernel changed since trust init .* 000000000000"):
+            with self.assertRaisesRegex(TrustError, r"changed since the commit was pinned .* 000000000000"):
                 store.load()
 
     def test_re_trusting_accepts_the_new_kernel(self):
@@ -86,7 +86,7 @@ class KernelPinningTests(unittest.TestCase):
         store = TrustStore(self.repo, self.control); store.initialize(self.sha, self.sha)
         anchor = json.loads(store.anchor_path.read_text()); del anchor["kernel"]
         store.anchor_path.write_text(json.dumps(anchor))
-        with self.assertRaisesRegex(TrustError, "predates kernel pinning"):
+        with self.assertRaisesRegex(TrustError, "older buildctl"):
             store.load()
 
     def test_the_trusted_config_path_enforces_the_pin(self):

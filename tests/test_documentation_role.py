@@ -174,6 +174,21 @@ class GateTests(unittest.TestCase):
         self.base["README.md"] = "A seamless, production-ready tool.\n"
         self.assertTrue(self.gates(changed=("CHANGELOG.md", "README.md"))["passed"], "already there is not gained")
 
+    def test_an_em_dash_is_forbidden_by_default_and_can_be_allowed(self):
+        (self.workspace / "README.md").write_text("Replay \u2014 resend a window of events.\n")
+        failures = self.gates(changed=("CHANGELOG.md", "README.md"))["failures"]
+        self.assertEqual(failures[0]["gate"], "forbidden_phrases")
+        self.assertEqual(failures[0]["problems"], ["README.md: an em dash"])
+        self.base["README.md"] = "Old \u2014 text.\n"
+        self.assertTrue(self.gates(changed=("CHANGELOG.md", "README.md"))["passed"], "an em dash already there is not gained")
+        self.base.pop("README.md")
+        self.config = {"documentation": dict(DOCS, forbid_em_dash=False)}
+        self.assertTrue(self.gates(changed=("CHANGELOG.md", "README.md"))["passed"], "the operator can allow it")
+
+    def test_forbid_em_dash_must_be_a_boolean(self):
+        problems = documentation.validate_section({"documentation": dict(DOCS, forbid_em_dash="no")}, self.workspace)
+        self.assertIn("documentation.forbid_em_dash must be true or false", problems)
+
     def test_binary_files_under_documentation_paths_are_left_alone(self):
         (self.workspace / "docs/shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe production-ready")
         self.assertTrue(self.gates(changed=("CHANGELOG.md", "docs/shot.png"))["passed"])
@@ -398,7 +413,7 @@ class ReviewPromptTests(unittest.TestCase):
         text = self.prompt({"mode": "required", "result": UPDATED, "gates": {"passed": True}})
         binding = text.split("TRUSTED DELTA BINDING\n", 1)[1].split("\n", 1)[0]
         rules = json.loads(binding)["documentation_rules"]
-        self.assertEqual(rules["forbidden_phrases"], ["--exclude"])
+        self.assertEqual(rules["forbidden_phrases"], ["--exclude", "\u2014"], "the em dash is forbidden by default")
         self.assertEqual((rules["changelog"], rules["mode"]), ("CHANGELOG.md", "required"))
         self.assertIn("`treatment` set to `human`", text)
 
@@ -481,7 +496,7 @@ class RunPhaseTests(LoopHarness):
         supervisor._gate_operation = lambda *args, **kwargs: {"passed": True, "details": []}
         supervisor._advance_preconditions = lambda state, phase: (True, True)
         supervisor.git.apply_and_commit = committed
-        reductions = [Transition("REMEDIATE", "R5", "high fixable finding"), Transition("ADVANCE", "R7", "clear")]
+        reductions = [Transition("REMEDIATE", "R5", "a serious finding the implementer can fix"), Transition("ADVANCE", "R7", "clear")]
         with mock.patch("buildctl.buildctl.CodexAdapter", Codex), mock.patch("buildctl.buildctl.ClaudeAdapter", Claude), \
                 mock.patch("buildctl.buildctl.DebateAdapter"), mock.patch("buildctl.buildctl.RoleRunner"), \
                 mock.patch("buildctl.buildctl.IsolationContext"), \

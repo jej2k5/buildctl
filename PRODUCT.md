@@ -29,7 +29,7 @@ The UI exists because today every answer comes back as JSON on stdout and every 
 
 ## Positioning
 
-buildctl isn't a CI dashboard or an agent chat. Its distinctive claim is **governed autonomy**: the human approves only what matters, and everything that crosses into the repository is checked, pinned and recorded in a hash-chained audit log. The UI has to make that governance visible and legible (trust anchors, nonces, reviewed-vs-committed tree hashes, the budget ledger), not hide it behind convenience.
+buildctl isn't a CI dashboard or an agent chat. Its distinctive claim is **governed autonomy**: the human approves only what matters, and everything that crosses into the repository is checked, pinned and recorded in a hash-chained audit log. The UI has to make that governance visible and legible (the pinned commit, reviewed-vs-committed tree hashes, spending against the cap, the history log), not hide it behind convenience, and it does so in plain words.
 
 ## Operating Context
 
@@ -45,7 +45,54 @@ buildctl isn't a CI dashboard or an agent chat. Its distinctive claim is **gover
 - **Local only**: the web server binds to 127.0.0.1 and requires a per-launch token (printed or opened by `buildctl ui`); state-changing requests are rejected without it.
 - A single supervisor lock means only one actor mutates state at a time. The UI must show when the CLI or another session holds the lock, and must not offer actions the state machine will refuse.
 - Secrets: all provider diagnostics are already redacted (`redact`); the UI must not show unredacted agent output beyond what buildctl stores.
-- Terminology to keep exactly: phase, step, attempt, generation, escalation, checkpoint, nonce, grant, reconcile, trust anchor, governed files, isolation conformance, integration branch.
+- **Screen words are plain words** (decided 2026-11-28). Internal names stay exactly as they are in code, JSON, CLI commands and flags, audit events and the reference manual (`docs/08-reference.md`), so nothing breaks. Everything a person reads on screen, in a stop message, or in text an agent writes for the operator uses the plain word. An internal code or field name may appear only as a small secondary label after the plain sentence (`code: UNKNOWN_EXTERNAL_OPERATION`), never as the message itself. See the glossary below.
+
+### Glossary: internal name → screen word
+
+| Internal | On screen |
+|---|---|
+| escalation, `human_escalation` | stop, stopped |
+| escalation code | the plain sentence first; the code after it, small |
+| operation | agent call |
+| reconcile (accept output / retry) | settle an unfinished agent call: keep its output, or run it again |
+| `unknown` operation | an agent call that may or may not have finished |
+| generation | state version (only where it changes a decision; otherwise hide it) |
+| nonce | never shown |
+| delta | the change |
+| governed files, governance files | pinned files (files buildctl locks when you pin a commit) |
+| governance commit | a commit that changes pinned files |
+| trust, trust anchor, trust init | pinned commit; pin this commit |
+| trusted snapshot | pinned copy |
+| isolation conformance, isolation verify | sandbox check |
+| grant, extra-attempt grant | one extra try |
+| ceiling, `*_EXHAUSTED` | limit reached (retry limit, fix-round limit, review limit) |
+| lever | action (the Levers panel is "What you can do") |
+| interlocking, conditions | "Available when …" |
+| kernel | buildctl |
+| gates | tests (the phase's acceptance commands) |
+| remediation, remediate, lap | fix, fix round |
+| verdict `REMEDIATE` / `PASS` / `DEBATE` / `HUMAN_ESCALATION` | reviewer asked for fixes / reviewer passed it / reviewer wants a debate / reviewer wants you |
+| finding status `still_open` / `unverified` / `resolved` | still open / reviewer couldn't tell / fixed |
+| treatment `fix` / `debt` / `debate` / `human` / `accept_risk` | fix now / fix later / debate / needs you / reviewer suggests accepting the risk (a suggestion, not an acceptance) |
+| findings register | open findings |
+| artifacts | files the agents wrote |
+| ledger (cost) | spending; the Ledger view is named History |
+| audit chain, hash-chained | history log (tamper-evident) |
+| bootstrap | create the build |
+| `phase_step` values (`clone_completed` …) | a plain phrase ("workspace ready", "reviewing", "committing") |
+| documenter | docs writer |
+| arbiter | judge |
+| view names | Plan, Progress (was Line), Stop, Phases, History (was Ledger), Setup, Drafts, Manual. Route ids (`#/line`, `#/ledger`) and keys 1–7 stay. |
+| Evidence (Stop view heading) | What happened |
+
+Plain English that needs no change: phase, step, attempt, checkpoint, debate, finding, review, sandbox, milestone, budget, commit, branch.
+
+### Writing rules (screen copy and agent-written text)
+
+- Say what happened, then what to do. One idea per sentence. Short sentences.
+- No em dashes. No marketing or filler words (robust, seamless, comprehensive, leverage, ensure, simply, just, note that, it's worth noting). No hedging stacks.
+- Never show raw snake_case, enum values or JSON file names as the message. Name the thing a person would recognize.
+- Numbers and names are exact. Don't round, don't guess, don't promise a cause the system can't know.
 
 ## Brand Commitments
 

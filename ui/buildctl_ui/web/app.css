@@ -196,8 +196,10 @@ main { grid-area: main; padding: var(--s5) var(--s6) var(--s7); min-width: 0; ou
 }
 .stop.caution { border-color: var(--caution); background: var(--caution-wash); }
 .stop.unknown { border-color: var(--ink-2); background: var(--paper-2); border-style: dashed; }
-.stop-code { font: 600 var(--t-xl)/1.2 var(--mono); letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.stop-meaning { margin-top: var(--s1); font-size: var(--t-lg); }
+.stop-meaning { font: 600 var(--t-xl)/1.25 var(--sans); letter-spacing: -0.01em; max-width: 60ch; text-wrap: balance; }
+.stop-code-line { margin-top: var(--s2); font-size: var(--t-sm); color: var(--ink-2); }
+.stop-code-line .muted { margin-right: var(--s1); }
+.stop-code { font: 500 0.92em var(--mono); overflow-wrap: anywhere; }
 .stop-remedy { margin-top: var(--s2); color: var(--ink-2); }
 .stop-detail { margin-top: var(--s3); padding-top: var(--s2); border-top: 1px solid currentColor; border-top-color: var(--rule-strong); font: var(--t-sm)/1.5 var(--mono); color: var(--ink-2); overflow-wrap: anywhere; max-width: 80ch; }
 .stop-detail .muted { font-family: var(--sans); margin-right: var(--s2); }

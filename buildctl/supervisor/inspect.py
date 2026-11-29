@@ -28,65 +28,65 @@ from .review import NON_BLOCKING_FINDING_STATUSES
 from .state import BuildState, StateStore
 from .trust import TrustError, TrustStore
 
-# What each stop means and what to do, in the README's words.
+# What each stop means and what to do, in plain words. Internal names (reconcile, generation,
+# governance) stay in code and the reference manual; the operator reads these sentences.
 ESCALATIONS: dict[str, tuple[str, str]] = {
-    "CHECKPOINT_REQUIRED": ("A checkpoint, a human-merge phase or the MVP milestone needs you.",
-                            "Review the evidence, then approve."),
-    "PHASE_BLOCKED": ("The implementer reported the phase blocked: a prerequisite is missing. Nothing was "
+    "CHECKPOINT_REQUIRED": ("A checkpoint needs your OK before the build goes on.",
+                            "Look at what it asks you to check, then approve it."),
+    "PHASE_BLOCKED": ("The implementer stopped: something the phase needs is missing. Nothing was "
                       "reviewed or committed.",
-                      "Supply the prerequisite or change the phase prompt in a reviewed governance commit, "
-                      "then retry."),
-    "PHASE_FAILED": ("The implementer reported the attempt failed. Nothing was reviewed or committed.",
-                     "Read the phase result, then retry."),
-    "REVIEW_BLOCKED": ("The reviewer could not clear the phase.",
-                       "Read the findings, adjust the phase prompt or decide, then retry."),
-    "UNREVIEWABLE_DELTA": ("The change has binary or oversized files the reviewer cannot read.",
-                           "Adjust the phase so its output is reviewable, then retry."),
-    "DEBATE_REQUIRES_HUMAN": ("An interactive debate is waiting for you. Its request is written.",
-                              "Run the debate, write the result where the request says, then retry."),
+                      "Add what's missing, or change the phase prompt and pin the new commit with `buildctl trust init`, then retry."),
+    "PHASE_FAILED": ("The implementer gave up on this try. Nothing was reviewed or committed.",
+                     "Read what the implementer said, then retry."),
+    "REVIEW_BLOCKED": ("The reviewer won't pass this phase yet.",
+                       "Read the findings. Change the phase prompt, or decide yourself, then retry."),
+    "UNREVIEWABLE_DELTA": ("The change has binary or very large files the reviewer can't read.",
+                           "Change the phase so it only writes files a reviewer can read, then retry."),
+    "DEBATE_REQUIRES_HUMAN": ("A debate is set up and waiting for you to run it.",
+                              "Run the debate, save the result where the request says, then retry."),
     "DEBATE_UNRESOLVED": ("The debate ended without agreement.",
-                          "Decide the question, adjust the phase prompt, then retry."),
-    "DEBATE_AWAITING_DECISION": ("The agents debated the findings and did not agree. The decision is yours.",
-                                 "Read the debate, then decide: the finding stands, the code stands, or your own "
-                                 "ruling. Decide in the web console or with `buildctl debate decide`."),
-    "UNKNOWN_EXTERNAL_OPERATION": ("An agent call may or may not have finished.",
-                                   "Reconcile: accept its output, or authorize a retry."),
-    "OPERATION_TIMEOUT_UNKNOWN": ("An agent call timed out and its outcome is unknown.",
-                                  "Reconcile: accept its output, or authorize a retry."),
-    "STALE_RUN_UNKNOWN_OPERATION": ("The last run died with agent calls in flight.",
-                                    "Reconcile each unknown call, then retry."),
+                          "Decide the question, change the phase prompt, then retry."),
+    "DEBATE_AWAITING_DECISION": ("The agents argued over the findings and didn't agree. You decide.",
+                                 "Read the debate, then pick one: the finding stands, the code stands, or your own "
+                                 "ruling. Decide in the console or with `buildctl debate decide`."),
+    "UNKNOWN_EXTERNAL_OPERATION": ("An agent call stopped and buildctl can't tell if it finished.",
+                                   "Look at what it left. Keep its output, or run the call again."),
+    "OPERATION_TIMEOUT_UNKNOWN": ("An agent call ran out of time, and buildctl can't tell if it finished.",
+                                  "Look at what it left. Keep its output, or run the call again."),
+    "STALE_RUN_UNKNOWN_OPERATION": ("The last run died while agents were working.",
+                                    "For each unfinished agent call, keep its output or run it again. Then retry."),
     "STALE_RUN": ("The last run died between agent calls.", "Retry."),
     "AUTHENTICATION_REQUIRED": ("An agent CLI is logged out.", "Log in, then retry."),
-    "DAILY_BUDGET_UNAVAILABLE": ("The next agent call would exceed the daily cost limit.",
-                                 "Wait for tomorrow (UTC) or raise the limit and re-trust, then retry."),
-    "ADVANCE_PRECONDITIONS_UNMET": ("The phase passed review, but the budget ledger or a required "
-                                    "approval no longer checks out.", "Fix what it names, then retry."),
+    "DAILY_BUDGET_UNAVAILABLE": ("The next agent call would go over today's spending limit.",
+                                 "Wait until midnight UTC, or raise the limit and pin the new commit. Then retry."),
+    "ADVANCE_PRECONDITIONS_UNMET": ("The phase passed review, but the spending record or a required "
+                                    "approval no longer adds up.", "Fix what the detail names, then retry."),
     "AGENT_OPERATION_FAILED": ("An agent call failed.", "Fix the cause in the detail, then retry."),
-    "PHASE_DEADLINE_EXCEEDED": ("The phase ran past its time limit.", "Retry."),
-    "DELTA_CHANGED_AFTER_REVIEW": ("What would be committed differs from what was reviewed.",
-                                   "Investigate before retrying. This should never happen."),
-    "STALE_DEBATE_RESULT": ("The debate result was written for a different phase or base.",
-                            "Re-run the debate for the current request, then retry."),
-    "DOC_SCOPE_VIOLATION": ("The documenter changed files outside the documentation paths. Nothing was "
+    "PHASE_DEADLINE_EXCEEDED": ("The phase ran past its time limit.", "Retry. The new try gets a fresh time limit."),
+    "DELTA_CHANGED_AFTER_REVIEW": ("What would be committed isn't what the reviewer saw.",
+                                   "Find out why before retrying. This should never happen."),
+    "STALE_DEBATE_RESULT": ("The debate result was written for a different phase or starting commit.",
+                            "Run the debate again for the current request, then retry."),
+    "DOC_SCOPE_VIOLATION": ("The docs writer changed files outside the docs folders. Nothing was "
                             "reviewed or committed.",
-                            "Check the detail for the paths, then retry. If they should count as documentation, "
-                            "add them to documentation.paths and run trust init."),
-    "AGENT_RECORD_INCOMPLETE": ("Part of the phase went unrecorded, so buildctl will not commit it.",
-                                "Fix the cause in the detail, such as a full disk, then retry. A retry starts a fresh attempt."),
-    "UNEXPECTED_FAILURE": ("The supervisor hit an error it does not classify.",
+                            "The detail lists the files. Retry, or if they should count as docs, add them to "
+                            "documentation.paths and pin the new commit."),
+    "AGENT_RECORD_INCOMPLETE": ("Part of the phase wasn't recorded, so buildctl won't commit it.",
+                                "Fix the cause in the detail, such as a full disk, then retry. A retry starts over."),
+    "UNEXPECTED_FAILURE": ("buildctl hit an error it doesn't recognize.",
                            "Read the detail, fix the cause, then retry."),
 }
-CEILING = ("A retry, review or remediation limit was hit, or too many failures in a row.",
-           "Authorize one extra attempt, or fix the cause first.")
+CEILING = ("This phase hit a limit: too many retries, fix rounds or reviews, or too many failures in a row.",
+           "Allow one extra try, or fix the cause first.")
 
 
 def checkpoint_meaning(checkpoint: str) -> str:
     if checkpoint == "mvp_completion":
-        return "The MVP milestone is complete and needs your sign-off before the build goes on."
+        return "The MVP milestone is done. It needs your OK before the build goes on."
     if checkpoint.startswith("merge-phase-"):
-        return f"Phase {checkpoint.removeprefix('merge-phase-')} passed review and is committed. Its merge policy is human, so it waits for you."
+        return f"Phase {checkpoint.removeprefix('merge-phase-')} passed review and is committed. It's set to merge only with your OK."
     if checkpoint.startswith("phase-"):
-        return f"Phase {checkpoint.removeprefix('phase-')} is behind a checkpoint. It needs your approval before it starts."
+        return f"Phase {checkpoint.removeprefix('phase-')} has a checkpoint. It needs your OK before it starts."
     return ESCALATIONS["CHECKPOINT_REQUIRED"][0]
 
 

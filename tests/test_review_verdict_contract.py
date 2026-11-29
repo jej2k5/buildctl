@@ -48,7 +48,7 @@ class ReportedFailureTests(unittest.TestCase):
         transition = reduce("PASS", [finding(severity="HIGH")])
         self.assertEqual(transition.disposition, "HUMAN_ESCALATION")
         self.assertEqual(transition.rule_id, "R1_VERDICT_MISMATCH")
-        self.assertEqual(transition.rationale, "unsafe advisory verdict mismatch")
+        self.assertEqual(transition.rationale, "the reviewer passed the phase while filing a serious finding")
 
     def test_the_reported_shape_reproduces_exactly(self):
         """Two HIGH plus twelve MEDIUM, all open, verdict PASS — the observed report."""

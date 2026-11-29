@@ -214,7 +214,7 @@ class LinuxRefusalTests(unittest.TestCase):
                 require_fresh_conformance(control, backend, "digest")
             upgraded = dict(facts, bwrap_version="0.10.0", bwrap_sha256="c" * 64)
             with mock.patch.object(LinuxBubblewrapBackend, "host_facts", return_value=upgraded):
-                with self.assertRaisesRegex(IsolationError, "stale"):
+                with self.assertRaisesRegex(IsolationError, "out of date"):
                     require_fresh_conformance(control, backend, "digest")
 
 

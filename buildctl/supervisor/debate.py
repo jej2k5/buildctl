@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import AgentError, RoleRunner, TRUSTED_PREAMBLE, load_structured, untrusted
-from .protocol import contract
+from .protocol import contract, writing
 from .safety import redact
 
 
@@ -38,7 +38,7 @@ class DebateAdapter:
                                            "output_contract": json.loads(contract("DEBATE_RESULT")),
                                            "output_path": str(output)}, indent=2) + "\n")
             raise DebateRequiresHuman(request)
-        prompt = TRUSTED_PREAMBLE + "\nResolve only the typed strategic findings."
+        prompt = TRUSTED_PREAMBLE + "\nResolve only the typed strategic findings.\n" + writing()
         prompt += untrusted("strategic_findings", json.dumps(findings, indent=2))
         prompt += untrusted("evidence", json.dumps(evidence, indent=2))
         prompt += "\nPINNED OUTPUT CONTRACT\n" + contract("DEBATE_RESULT")
@@ -92,7 +92,7 @@ def proposal_digest(proposal: dict[str, Any]) -> str:
 def turn_prompt(side: str, findings: list[dict[str, Any]], evidence: dict[str, Any],
                 transcript: list[dict[str, Any]], turn: int, limit: int) -> str:
     prompt = TRUSTED_PREAMBLE + "\nThis is a debate about the strategic review findings below, not a review."
-    prompt += "\n" + SIDE_BRIEF[side]
+    prompt += "\n" + SIDE_BRIEF[side] + "\n" + writing()
     prompt += (f"\nThis is turn {turn} of at most {limit}. Do not edit any file: the workspace is read-only."
                "\nTo settle, put a complete agreement in `proposal`. To accept the other side's last proposal, "
                "set `accept` to its `proposal_sha256` exactly as given. A proposal names every debated finding "

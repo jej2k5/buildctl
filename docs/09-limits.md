@@ -4,16 +4,16 @@
 
 - **Agents never touch your repository, state or budget.** They work in a disposable clone with no remote, and buildctl alone copies their output in.
 - **Only reviewed bytes are committed.** What is committed must match what the reviewer saw, or the phase stops with [DELTA_CHANGED_AFTER_REVIEW](#DELTA_CHANGED_AFTER_REVIEW).
-- **Governed files stay governed.** No phase can change `build.yaml`, prompts, templates or governance documents.
-- **Nothing runs under rules you did not trust.** buildctl reads governed files from its trusted snapshot, so a change in your working tree has no effect until you trust the new commit. A changed buildctl or agent executable stops buildctl until you do.
+- **Pinned files stay pinned.** No phase can change `build.yaml`, prompts, templates or governance documents.
+- **Nothing runs under rules you didn't pin.** buildctl reads pinned files from its pinned copy, so a change in your working tree has no effect until you pin the new commit. A changed buildctl or agent program stops buildctl until you do.
 - **No call spends past the budget.** Each call is reserved against the daily limit before it runs.
-- **A crash is accounted for.** Every step is recorded before and after it runs. An agent call whose outcome is unknown stays unknown until you reconcile it.
+- **A crash is accounted for.** Every step is recorded before and after it runs. An agent call that may or may not have finished stays that way until you settle it: keep its output, or run it again.
 - **Every state change is recorded.** The audit log is hash-chained, so editing or removing an event breaks the chain and buildctl refuses to load the state.
 
 ### What it does not guarantee {#non-guarantees}
 
 - **That the code is correct.** The review is adversarial, not a proof. Your acceptance commands are the only executable check.
-- **A compliance-grade ledger.** The audit chain is tamper-evident, not signed or externally anchored.
+- **A compliance-grade record.** The history log is tamper-evident, not signed or externally anchored.
 - **Your real cost.** The budget counts the estimates in `operation_cost_usd`, not your provider's bill.
 
 ### Current limitations {#limitations}

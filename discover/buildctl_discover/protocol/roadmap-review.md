@@ -16,6 +16,8 @@ Be adversarial. Look for:
 
 Severity: CRITICAL means the roadmap would build the wrong thing or merge unproven work. HIGH means a phase is likely to fail or to pass without proving its objective. MEDIUM and LOW are improvements.
 
+Write `summary` and `detail` for a person: plain words, what is wrong and what to change, one idea per sentence, no em dashes, no filler words.
+
 Target each finding at a phase id (`PH-n`), a decision id (`D-n`), or `general`. Phase ids appear in `docs/ROADMAP.md` order; the mapping is given below.
 
 Reply with exactly one JSON object and nothing else:

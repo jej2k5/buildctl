@@ -1,7 +1,7 @@
 """The terminal UI. Same read model, same levers, same ceremony as the web console.
 
 Signals keep their shapes so they survive a 16-colour terminal: ■ stopped, ◆ waiting for you,
-● clear, ◌ outcome unknown, ▬ in progress, · not started.
+● clear, ◌ may not have finished, ▬ in progress, · not started.
 """
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from textual.theme import Theme
 from textual.widgets import Button, DataTable, Footer, Input, Label, Static, TabbedContent, TabPane
 
 from .actions import Build, Refused
+from .words import (FINDING_STATUS_WORDS, OP_STATUS_WORDS, TREATMENT_WORDS, VERDICT_WORDS, config_source, event_words,
+                    op_words, step_words)
 
 # One colour per aspect, from the web console's dark palette. Shapes still carry the state on
 # terminals that cannot show these colours.
@@ -29,7 +31,7 @@ GLYPH = {"danger": ("■", DANGER), "caution": ("◆", CAUTION), "clear": ("●"
 THEME = Theme(name="interlocking", primary="#46514b", secondary="#2a322e", accent="#a9b4ad", foreground=INK,
               background="#111513", surface="#161b18", panel="#181d1a", warning=CAUTION, error=DANGER,
               success=CLEAR, dark=True)
-WORDS = {"danger": "stopped", "caution": "waiting for you", "clear": "clear", "unknown": "outcome unknown",
+WORDS = {"danger": "stopped", "caution": "waiting for you", "clear": "clear", "unknown": "may not have finished",
          "occupied": "in progress", "pending": "not started"}
 PRIMARY = ("start", "recover", "pause", "resume", "approve", "grant", "retry", "reconcile-accept", "reconcile-retry")
 STOP_LEVERS = ("approve", "grant", "retry", "reconcile-accept", "reconcile-retry", "recover")
@@ -41,8 +43,7 @@ def glyph(aspect: str) -> str:
     return f"[{colour}]{char}[/]"
 
 
-DOC_MODE_WORDS = {"required": "documentation required", "optional": "documentation optional",
-                  "off": "documentation off for this phase"}
+DOC_MODE_WORDS = {"required": "docs required", "optional": "docs optional", "off": "docs off for this phase"}
 
 
 def steps_text(p: dict[str, Any] | None) -> str:
@@ -78,22 +79,22 @@ def build_aspect(m: dict[str, Any]) -> tuple[str, str, str]:
         return "danger", "State unreadable", m["state_error"] or m["audit"]["error"] or ""
     if not m["bootstrapped"]:
         return "pending", "Not set up", "finish setup to create the build"
-    code = (m["escalation"] or {}).get("code", "")
+    where = f"phase {st['current_phase']}" if st.get("current_phase") is not None else ""
     if st["status"] == "running" and m["lock"]["held"]:
-        return "occupied", "Running", f"phase {st['current_phase']} · {st['phase_step'].replace('_', ' ')}"
+        return "occupied", "Running", f"phase {st['current_phase']} · {step_words(st['phase_step'])}"
     if st["status"] == "running":
-        return "unknown", "Run died", "no live process holds the build"
+        return "unknown", "Run died", "no buildctl process is running it"
     if any(lever["action"] == "reconcile-retry" for lever in m["levers"]):
-        return "unknown", "Outcome unknown", code
+        return "unknown", "Unfinished agent call", where
     if st["pending_approval"] or (m["escalation"] or {}).get("aspect") == "caution":
-        return "caution", "Waiting for you", code
+        return "caution", "Waiting for you", where
     if st["status"] in ("human_escalation", "failed"):
-        return "danger", "Stopped", code
+        return "danger", "Stopped", where
     if st["status"] == "paused":
         return "caution", "Paused", "no new work starts"
     if st["status"] == "complete":
         return "clear", "Complete", f"{len(st['completed_phases'])} phases"
-    return "clear", "Idle", f"{len(m['phases']) - len(st['completed_phases'])} phases to run"
+    return "clear", "Ready", f"{len(m['phases']) - len(st['completed_phases'])} phases to run"
 
 
 def lever_key(lever: dict[str, Any]) -> str:
@@ -127,10 +128,10 @@ class Confirm(ModalScreen[str | None]):
             yield Static(f"[b u #c08ae6]{escape(self.want)}[/]{escape(value[len(self.want):])}", id="evidence")
             yield Label(escape(confirm["prompt"]))
             yield Input(placeholder=self.want[:3] + "…", id="typed")
-            yield Static("The console sends the nonce it showed you, so a stale approval is refused.", id="hint",
+            yield Static("If anything changes before you confirm, buildctl refuses it.", id="hint",
                          classes="muted")
             with Horizontal(classes="buttons"):
-                yield Button("Sign", id="sign", variant="primary", disabled=True)
+                yield Button("Confirm", id="sign", variant="primary", disabled=True)
                 yield Button("Cancel", id="cancel")
 
     @on(Input.Changed, "#typed")
@@ -138,8 +139,8 @@ class Confirm(ModalScreen[str | None]):
         match = event.value.strip().lower() == self.want.lower()
         self.query_one("#sign", Button).disabled = not match
         self.query_one("#hint", Static).update(
-            "Matches. Signing records your approval in the audit chain." if match
-            else "Does not match the evidence yet." if event.value else "")
+            "Matches. Confirming writes it to the history log." if match
+            else "Doesn't match yet." if event.value else "")
 
     @on(Input.Submitted, "#typed")
     def submitted(self) -> None:
@@ -156,7 +157,7 @@ class Confirm(ModalScreen[str | None]):
 
 
 class Lever(Vertical):
-    """One lever with its interlocking table."""
+    """One action and the conditions that unlock it."""
 
     def __init__(self, lever: dict[str, Any], index: int):
         super().__init__(classes="lever" + ("" if lever["enabled"] else " locked"))
@@ -164,7 +165,7 @@ class Lever(Vertical):
 
     def compose(self) -> ComposeResult:
         lever = self.lever
-        tags = (" [reverse] paid [/]" if lever["spends"] else "") + (" [reverse] runs detached [/]" if lever["detached"] else "")
+        tags = (" [reverse] paid [/]" if lever["spends"] else "") + (" [reverse] keeps running in the background [/]" if lever["detached"] else "")
         with Horizontal(classes="lever-head"):
             yield Static(f"[b]{lever['number']:02d}[/b]", classes="plate")
             yield Static(f"[b]{escape(lever['label'])}[/b]{tags}\n[dim]{escape(lever['summary'])}[/dim]", classes="lever-title")
@@ -179,9 +180,9 @@ class Lever(Vertical):
                 label = f"[{DANGER}]{label}[/]"
             detail = f"  [dim]{escape(condition['detail'])}[/dim]" if condition["detail"] else ""
             lines.append(f"  {glyph(aspect)} {label}{detail}")
-        blocked = [c["label"].lower() for c in lever["conditions"] if c["held"] is False]
+        blocked = [c["label"][:1].lower() + c["label"][1:] for c in lever["conditions"] if c["held"] is False]
         if blocked:
-            lines.append(f"  [dim]Locked by: {escape('; '.join(blocked))}.[/dim]")
+            lines.append(f"  [dim]Not available until: {escape('; '.join(blocked))}.[/dim]")
         if lines:
             yield Static("\n".join(lines), classes="conds")
 
@@ -218,8 +219,8 @@ class BuildctlTUI(App[None]):
     #result { height: auto; padding: 0 1; }
     """
     BINDINGS = [
-        Binding("1", "tab('plan')", "Plan"), Binding("2", "tab('line')", "Line"), Binding("3", "tab('stop')", "Stop"),
-        Binding("4", "tab('phases')", "Phases"), Binding("5", "tab('ledger')", "Ledger"), Binding("6", "tab('setup')", "Setup"),
+        Binding("1", "tab('plan')", "Plan"), Binding("2", "tab('line')", "Progress"), Binding("3", "tab('stop')", "Stop"),
+        Binding("4", "tab('phases')", "Phases"), Binding("5", "tab('ledger')", "History"), Binding("6", "tab('setup')", "Setup"),
         Binding("r", "refresh", "Refresh"), Binding("q", "quit", "Quit"),
     ]
 
@@ -238,7 +239,7 @@ class BuildctlTUI(App[None]):
         with TabbedContent(initial="plan-tab"):
             with TabPane("Plan", id="plan-tab"):
                 yield VerticalScroll(id="plan-view")
-            with TabPane("Line", id="line-tab"):
+            with TabPane("Progress", id="line-tab"):
                 yield VerticalScroll(id="line-view")
             with TabPane("Stop", id="stop-tab"):
                 yield VerticalScroll(id="stop-view")
@@ -246,7 +247,7 @@ class BuildctlTUI(App[None]):
                 with VerticalScroll():
                     yield DataTable(id="phases", cursor_type="row", zebra_stripes=False)
                     yield Static("", id="phase-detail")
-            with TabPane("Ledger", id="ledger-tab"):
+            with TabPane("History", id="ledger-tab"):
                 with VerticalScroll():
                     yield Static("", id="chain")
                     yield DataTable(id="ledger", cursor_type="row")
@@ -260,7 +261,7 @@ class BuildctlTUI(App[None]):
         phases = self.query_one("#phases", DataTable)
         phases.add_columns("#", " ", "Phase", "Attempts", "Reviews", "Fixes", "Debates", "Cost", "Merge")
         ledger = self.query_one("#ledger", DataTable)
-        ledger.add_columns("Seq", "Time", "Event", "Phase", "Detail")
+        ledger.add_columns("#", "Time", "Event", "Phase", "Detail")
         self.action_refresh()
         self.set_interval(2.0, self.action_refresh)
 
@@ -286,9 +287,9 @@ class BuildctlTUI(App[None]):
             ("[b]╌DEMO╌[/]  " if m.get("demo") else "") +
             f"${m['budget']['spent_today']:.2f} of ${m['budget']['limit']:.2f} today   "
             f"{glyph('clear' if iso['fresh'] else 'caution')} sandbox {ago(iso['verified_at'])}   "
-            f"{glyph('clear' if m['trust']['ok'] else 'danger')} trust {escape((m['trust'].get('governance_sha') or 'none')[:8])}   "
+            f"{glyph('clear' if m['trust']['ok'] else 'danger')} pinned {escape((m['trust'].get('governance_sha') or 'none')[:8])}   "
             f"lock {'pid ' + str(m['lock']['pid']) if m['lock']['held'] else 'free'}")
-        self.sub_title = f"{m['repo']['path']} · generation {m['state']['generation']}"
+        self.sub_title = m['repo']['path']
         self.levers_by_number = {index: lever for index, lever in enumerate(m["levers"])}
         await self.render_line(m)
         await self.render_stop(m)
@@ -365,7 +366,7 @@ class BuildctlTUI(App[None]):
         track = steps_text(current)
         if track:
             widgets.append(Static(track, classes="steps"))
-        widgets.append(Static("Next move  [dim]a lever unlocks only when every condition holds[/dim]", classes="h2"))
+        widgets.append(Static("What you can do  [dim]each action unlocks only when everything under it is true[/dim]", classes="h2"))
         widgets.extend(self.lever_widgets(m, PRIMARY, always=("start", "recover")))
         if self.result:
             widgets.append(Static(self.result, id="result"))
@@ -377,12 +378,12 @@ class BuildctlTUI(App[None]):
         number = m["state"]["current_phase"]
         phase = next((p for p in m["phases"] if p["number"] == number), None)
         where = f"   phase [b]{number}[/b] · {escape(phase['name'])} · attempt {phase['attempts']}" if phase else ""
-        text = (f"{glyph(aspect)} [b]{escape(e['code'])}[/b]{where}\n{escape(e['meaning'])}\n"
-                f"[b]What to do:[/b] {escape(e['remedy'])}")
+        text = (f"{glyph(aspect)} [b]{escape(e['meaning'])}[/b]{where}\n"
+                f"[b]What to do:[/b] {escape(e['remedy'])}\n[dim]code {escape(e['code'])}[/dim]")
         if not compact and e.get("detail"):
             text += f"\n\n[dim]{escape(e['detail'])}[/dim]"
         if compact:
-            text += "\n[dim]Press 2 for the evidence and levers.[/dim]"
+            text += "\n[dim]Press 3 for what happened and what you can do.[/dim]"
         return Static(text, id="stop", classes=aspect)
 
     async def render_stop(self, m: dict[str, Any]) -> None:
@@ -391,7 +392,7 @@ class BuildctlTUI(App[None]):
         if not m["escalation"]:
             _, word, _ = build_aspect(m)
             await view.mount(Static(f"Nothing is stopped. The build is {word.lower()}.\n[dim]When buildctl stops, this tab "
-                                    "explains the code, shows the evidence, and offers only the levers the kernel will accept.[/dim]"))
+                                    "says why, shows what happened, and offers only the actions buildctl will accept.[/dim]"))
             return
         widgets: list[Any] = [self.stop_panel(m, compact=False)]
         current = next((p for p in m["phases"] if p["number"] == m["state"]["current_phase"]), None)
@@ -400,27 +401,30 @@ class BuildctlTUI(App[None]):
             widgets.append(Static(track, classes="steps"))
         approval = m["state"]["pending_approval"]
         if approval:
-            widgets.append(Static("What you are signing", classes="h2"))
+            widgets.append(Static("What you are approving", classes="h2"))
             widgets.append(Static(f"  checkpoint   {escape(approval['checkpoint'])}\n  attempt      {approval['phase_attempt']}\n"
-                                  f"  tree hash    {approval['tree_hash']}\n  governance   {approval['governance_sha']}"))
+                                  f"  tree hash    {approval['tree_hash']}\n  pinned       {approval['governance_sha']}"))
         review = (m["current"] or {}).get("review")
         findings = [f for f in (review["findings"] if review else m["findings"]["open"])
                     if f.get("status") not in ("resolved", "superseded")]
         if findings:
             order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
             findings.sort(key=lambda f: order.get(f["severity"], 9))
-            widgets.append(Static(f"Findings  [dim]{len(findings)} open{' · ' + review['file'] if review else ''}[/dim]", classes="h2"))
+            verdict = f" · the reviewer {VERDICT_WORDS.get(review['verdict'], review['verdict'])}" if review else ""
+            widgets.append(Static(f"Findings  [dim]{len(findings)} open{verdict}[/dim]", classes="h2"))
             colour = {"CRITICAL": f"bold {DANGER}", "HIGH": DANGER, "MEDIUM": CAUTION, "LOW": MUTED}
             lines = []
             for f in findings:
                 lines.append(f"  [{colour.get(f['severity'], 'default')}]{f['severity']:<8}[/] [b]{escape(f['claim'])}[/b]\n"
-                             f"           [dim]{escape(f['path'])}:{f.get('line', '')} · {escape(f['kind'])} · {escape(f.get('status', 'open'))}[/dim]")
+                             f"           [dim]{escape(f['path'])}:{f.get('line', '')} · {escape(f['kind'])} · "
+                             f"{escape(FINDING_STATUS_WORDS.get(f.get('status') or 'open', f.get('status') or 'open'))}"
+                             f"{' · ' + escape(TREATMENT_WORDS.get(f['treatment'], f['treatment'])) if f.get('treatment') else ''}[/dim]")
                 if f.get("required_change"):
                     lines.append(f"           change: {escape(f['required_change'])}")
             widgets.append(Static("\n".join(lines)))
-        widgets.append(Static("Levers  [dim]only what the kernel will accept[/dim]", classes="h2"))
+        widgets.append(Static("What you can do  [dim]only what buildctl will accept right now[/dim]", classes="h2"))
         levers = self.lever_widgets(m, STOP_LEVERS)
-        widgets.extend(levers or [Static("No lever applies. Fix the cause outside buildctl, then come back.")])
+        widgets.extend(levers or [Static("Nothing to do here. Fix the cause outside buildctl, then come back.")])
         if self.result:
             widgets.append(Static(self.result, id="result"))
         await view.mount(*widgets)
@@ -454,17 +458,18 @@ class BuildctlTUI(App[None]):
             lines += [track, ""]
         status_aspect = {"completed": "clear", "started": "occupied", "unknown": "unknown", "failed": "danger"}
         for op in ops:
-            lines.append(f"  {glyph(status_aspect.get(op['status'], 'pending'))} {op['kind']:<14} {op['status']:<10} "
+            lines.append(f"  {glyph(status_aspect.get(op['status'], 'pending'))} {op_words(op['kind']):<16} "
+                         f"{OP_STATUS_WORDS.get(op['status'], op['status']):<10} "
                          f"[dim]{(op.get('output_digest') or '')[:12]}[/dim]")
         if not ops:
-            lines.append("  [dim]No agent calls recorded.[/dim]")
+            lines.append("  [dim]No agent calls yet.[/dim]")
         self.query_one("#phase-detail", Static).update("\n".join(lines))
 
     def render_ledger(self, m: dict[str, Any]) -> None:
         audit = m["audit"]
         self.query_one("#chain", Static).update(
-            f"{glyph('clear' if audit['ok'] else 'danger')} [b]{'Chain intact' if audit['ok'] else 'Chain broken'}[/b]"
-            f"  {audit['sequence']} events  [dim]head {audit['head'][:16]}[/dim]")
+            f"{glyph('clear' if audit['ok'] else 'danger')} [b]{'History log intact' if audit['ok'] else 'History log damaged'}[/b]"
+            f"  {audit['sequence']} events  [dim]latest {audit['head'][:16]}[/dim]")
         table = self.query_one("#ledger", DataTable)
         table.clear()
         for event in reversed(self.build.audit(max(0, audit["sequence"] - 300), 300)):
@@ -474,7 +479,7 @@ class BuildctlTUI(App[None]):
                 detail = Text.from_markup(f"[b #c08ae6 reverse] SIGNED [/] {escape(str(payload.get('scope', {}).get('checkpoint', '')))}")
             else:
                 detail = "  ".join(f"{k}={v}" for k, v in payload.items())[:110]
-            name = Text(event["event_type"], style=f"bold {DANGER}" if event["event_type"] == "human_escalation" else
+            name = Text(event_words(event["event_type"]), style=f"bold {DANGER}" if event["event_type"] == "human_escalation" else
                         CLEAR if event["event_type"] == "phase_completed" else "")
             table.add_row(str(event["sequence"]), event["timestamp"][11:19], name, str(phase), detail)
 
@@ -502,10 +507,10 @@ class BuildctlTUI(App[None]):
             e = m["escalation"]
             note = notes["before"].get(n) if e["code"] == "CHECKPOINT_REQUIRED" else None
             lines.append(f"  {glyph('caution' if aspect == 'caution' else 'danger')} "
-                         + escape(f"Checkpoint before phase {n}: {note}" if note else f"{e['code']}: {e['meaning']}")
+                         + escape(f"Checkpoint before phase {n}: {note}" if note else e["meaning"])
                          + "  [dim]see Stop (3)[/dim]")
         if m.get("bootstrapped") and m.get("trust", {}).get("ok") is False:
-            lines.append(f"  {glyph('caution')} Trust needs renewing  [dim]see Setup (6)[/dim]")
+            lines.append(f"  {glyph('caution')} The commit needs pinning again  [dim]see Setup (6)[/dim]")
         if len(lines) == 1:
             lines.append("  [dim]Nothing waits on you.[/dim]")
         lines.append("")
@@ -546,18 +551,18 @@ class BuildctlTUI(App[None]):
         await view.remove_children()
         t, iso = m["trust"], m["isolation"]
         rows = [
-            ("danger" if m["config"]["error"] else "clear", "build.yaml", m["config"]["error"] or f"valid, from the {m['config']['source']}"),
-            ("clear" if t["ok"] else "danger", "Trust anchor",
-             f"pinned to {t['governance_sha'][:12]}, {len(t['governed_files'])} governed files" if t["ok"] else t["error"] or "not initialized"),
+            ("danger" if m["config"]["error"] else "clear", "build.yaml", m["config"]["error"] or f"valid, from the {config_source(m['config']['source'])}"),
+            ("clear" if t["ok"] else "danger", "Pinned commit",
+             f"pinned to {t['governance_sha'][:12]}, {len(t['governed_files'])} pinned files" if t["ok"] else t["error"] or "nothing pinned yet"),
             ("clear" if iso["fresh"] else "caution" if iso["verified_at"] else "danger", "Sandbox",
-             f"verified {ago(iso['verified_at'])}" if iso["fresh"] else iso["error"] or "not verified"),
+             f"checked {ago(iso['verified_at'])}" if iso["fresh"] else iso["error"] or "not checked"),
             ("unknown", "Agent logins", "checked when each agent call starts"),
-            ("clear" if m["bootstrapped"] else "pending", "Build state",
-             f"created, generation {m['state']['generation']}" if m["bootstrapped"] else "not created yet"),
+            ("clear" if m["bootstrapped"] else "pending", "Build",
+             "created" if m["bootstrapped"] else "not created yet"),
         ]
         text = "\n".join(f"  {glyph(a)} [b]{name:<14}[/b] {escape(str(what))}" for a, name, what in rows)
         widgets: list[Any] = [Static("Readiness  [dim]in the order buildctl checks it[/dim]", classes="h2"), Static(text),
-                              Static("Levers", classes="h2")]
+                              Static("What you can do", classes="h2")]
         widgets.extend(self.lever_widgets(m, SETUP_LEVERS, enabled_first=False))
         await view.mount(*widgets)
 

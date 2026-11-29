@@ -7,7 +7,7 @@ A supervisor for agent-built software. You write a roadmap of phases. buildctl h
 
 buildctl owns the state, the git history and the budget. Agents never touch any of them. They work in a disposable clone with no remote, and their output is checked before a single byte reaches your repository.
 
-**[Read the manual](https://jej2k5.github.io/buildctl/)**: getting started, how it works, every escalation code and how to clear it, the full command and configuration reference, and what buildctl does and does not guarantee. The same manual is in `docs/` and inside the console at `/docs/`.
+**[Read the manual](https://jej2k5.github.io/buildctl/)**: getting started, how it works, every stop code and how to clear it, the full command and configuration reference, and what buildctl does and does not guarantee. The same manual is in `docs/` and inside the console at `/docs/`.
 
 ## Why
 
@@ -61,7 +61,7 @@ buildctl records what each agent does, shows it live in the console and leaves a
 - implementer (`codex`): `--json`
 - reviewer (`claude`): `--output-format stream-json --verbose`
 
-Without them, buildctl refuses to validate, trust or run, with `role implementer command needs --json because recording is on`. To go without recording, add `"evidence": {"recording": "off"}` instead. Either way, `build.yaml` is governed, so commit it and run `trust init` again. A build set up before recording existed needs this once. See [What agents did](https://jej2k5.github.io/buildctl/#evidence) for the full setup, what is recorded and how to check a receipt.
+Without them, buildctl refuses to validate, trust or run, with `role implementer command needs --json because recording is on`. To go without recording, add `"evidence": {"recording": "off"}` instead. Either way, `build.yaml` is a pinned file, so commit it and run `trust init` again to pin the new commit. A build set up before recording existed needs this once. See [What agents did](https://jej2k5.github.io/buildctl/#evidence) for the full setup, what is recorded and how to check a receipt.
 
 ### Debates
 
@@ -69,7 +69,7 @@ When the reviewer raises a design dispute, `"arbiter": {"mode": "debate"}` has C
 
 ### Keeping the docs true
 
-With `"documentation": {"mode": "required", ...}` in `build.yaml`, a documenter updates the README, the docs and the changelog after each phase's gates pass, inside the paths you list. Its own gates check links, the changelog entry and forbidden phrases, and send it back with what failed; the reviewer then reviews the code and the docs together. Editing outside the documentation paths stops the phase at `DOC_SCOPE_VIOLATION`. `optional` mode records documentation failures without stopping. See [Documentation](https://jej2k5.github.io/buildctl/#documentation).
+With `"documentation": {"mode": "required", ...}` in `build.yaml`, a docs writer updates the README, the docs and the changelog after each phase's tests pass, inside the paths you list. Its own checks cover links, the changelog entry and forbidden phrases, and send it back with what failed; the reviewer then reviews the code and the docs together. Editing outside the documentation paths stops the phase at `DOC_SCOPE_VIOLATION`. `optional` mode records documentation failures without stopping. See [Documentation](https://jej2k5.github.io/buildctl/#documentation).
 
 Agents can use skills, the `SKILL.md` folders Claude Code and Codex share. `buildctl skills add ~/.claude/skills/impeccable` copies one into the repository, where `trust init` pins it like the rest of the plan. Each role, or each phase, lists the skills its agent gets, and the reviewer gets only the skills named for it, beside the CLI's own built-in ones. Your personal Claude Code settings, skills and `CLAUDE.md` never reach a build. See [Skills](https://jej2k5.github.io/buildctl/#skills).
 
@@ -77,15 +77,15 @@ Writing `build.yaml` and phase prompts is covered in the manual's [Writing a roa
 
 ## The console
 
-`buildctl-ui` opens a local web console over your build, and `buildctl-ui tui` the same in the terminal. It shows the plan, the phase line, every stop with its evidence and remedy, the phases, the audit ledger and setup, and offers only the actions the kernel will accept, with a typed confirmation where they pin or approve something. `buildctl-ui --demo` shows a synthetic build without spending anything; `--demo` takes a scenario: `blocked` (the default), `checkpoint`, `ceiling`, `unknown`, `running`, `debate`, `docs`, `drafts` or `fresh`.
+`buildctl-ui` opens a local web console over your build, and `buildctl-ui tui` the same in the terminal. It shows the plan, the phase track, every stop with what happened and what to do, the phases, the history log and setup, and offers only the actions buildctl will accept, with a typed confirmation where they pin or approve something. `buildctl-ui --demo` shows a synthetic build without spending anything; `--demo` takes a scenario: `blocked` (the default), `checkpoint`, `ceiling`, `unknown`, `running`, `debate`, `docs`, `drafts` or `fresh`.
 
-![A stop in the console: the plan names what waits on you, the Stop view gives the code, the remedy and the findings, and only the levers the kernel accepts.](ui/buildctl_ui/web/docs/media/stop.gif)
+![A stop in the console: the plan names what waits on you, the Stop view says what happened and what to do, the findings, and only the actions buildctl accepts.](ui/buildctl_ui/web/docs/media/stop.gif)
 
 These recordings come from the console's demo builds, made with `buildctl-drafts`' own recorder (see below).
 
 ## Release drafts
 
-`buildctl-drafts` writes release material for a finished milestone: release notes, positioning, a launch post, a demo script and a social post in your own voice. Every factual claim must cite a source that exists in the milestone (a commit, an exact quote from a file or the changelog, or an open finding), and plain code checks each one. Nothing is ever posted: you read each draft beside its claims ledger, then sign or discard it in the terminal or in the console's Drafts view. Writer calls count against the build's daily cap.
+`buildctl-drafts` writes release material for a finished milestone: release notes, positioning, a launch post, a demo script and a social post in your own voice. Every factual claim must cite a source that exists in the milestone (a commit, an exact quote from a file or the changelog, or an open finding), and plain code checks each one. Nothing is ever posted: you read each draft beside its list of claims, then sign or discard it in the terminal or in the console's Drafts view. Writer calls count against the build's daily cap.
 
 ```sh
 buildctl-drafts make --milestone mvp
@@ -101,11 +101,11 @@ buildctl-drafts record --milestone mvp     # record the committed demo scenario;
 
 ## Discovery
 
-`buildctl-discover` drafts the roadmap for you. Anyone with the requirements talks to an agent they already use (Claude Code, Codex, Gemini CLI, Claude Desktop); the agent records each decision, proposes phases with acceptance contracts, and asks for a roadmap review, all through MCP tools. The proposal files are rendered from that record, never written by hand. You, the operator, finalize it into the working tree, then commit and trust it as usual. Discovery never commits and never trusts.
+`buildctl-discover` drafts the roadmap for you. Anyone with the requirements talks to an agent they already use (Claude Code, Codex, Gemini CLI, Claude Desktop); the agent records each decision, proposes phases with acceptance contracts, and asks for a roadmap review, all through MCP tools. The proposal files are rendered from that record, never written by hand. You, the operator, finalize it into the working tree, then commit and pin it as usual. Discovery never commits and never pins.
 
 ```sh
 buildctl-discover start                    # in the repository; you are the operator
-buildctl-discover check                    # the gate: buildctl validate plus discovery's rules
+buildctl-discover check                    # the check: buildctl validate plus discovery's rules
 buildctl-discover status                   # shows the proposal digest
 buildctl-discover finalize --confirm <first 8+ characters of the digest>
 ```
@@ -129,7 +129,7 @@ PYTHONPATH=.:drafts python3 -m unittest discover -s drafts/draftstests -t drafts
 python3 docs/build.py                                            # after editing docs/*.md
 ```
 
-The kernel suite needs only the standard library. Tests that need the real `codex` CLI, `pytest` or Google Chrome skip when those are absent. `tests/fixtures/target/` is a complete configuration for Relay, a fictional webhook delivery service, used to check that a full configuration validates and to drive the console's demo builds.
+The core test suite needs only the standard library. Tests that need the real `codex` CLI, `pytest` or Google Chrome skip when those are absent. `tests/fixtures/target/` is a complete configuration for Relay, a fictional webhook delivery service, used to check that a full configuration validates and to drive the console's demo builds.
 
 ## License
 

@@ -303,27 +303,27 @@ def reduce_review(*, report: dict[str, Any] | None, findings: list[dict[str, Any
                   coverage_valid: bool, policy: dict[str, Any], attempts: dict[str, int],
                   budget_available: bool, approvals_valid: bool) -> Transition:
     if report is None or not coverage_valid:
-        return Transition("HUMAN_ESCALATION", "R1", "review missing, malformed, or incompletely covered")
+        return Transition("HUMAN_ESCALATION", "R1", "the review was missing, unreadable, or skipped files")
     if not mechanical_passed:
         if attempts["remediation"] < policy["max_remediation_attempts"]:
-            return Transition("REMEDIATE", "R2", "mechanical gates failed")
-        return Transition("HUMAN_ESCALATION", "R2_EXHAUSTED", "mechanical remediation exhausted")
+            return Transition("REMEDIATE", "R2", "the phase's tests failed")
+        return Transition("HUMAN_ESCALATION", "R2_EXHAUSTED", "the tests still fail after the last fix round")
     open_findings = [item for item in findings
                      if item.get("status", "open") not in NON_BLOCKING_FINDING_STATUSES]
     if any(item["severity"] == "CRITICAL" for item in open_findings):
-        derived = Transition("HUMAN_ESCALATION", "R3", "critical finding")
+        derived = Transition("HUMAN_ESCALATION", "R3", "the reviewer found a critical problem")
     elif any(is_strategic_finding(item) for item in open_findings):
         derived = Transition("DEBATE" if policy["debate_enabled"] and attempts["debate"] < policy["max_debate_attempts"] else "HUMAN_ESCALATION",
-                             "R4", "strategic or contested finding")
+                             "R4", "a serious finding about the design, or one the agents dispute")
     elif any(item["severity"] == "HIGH" for item in open_findings):
         derived = Transition("REMEDIATE" if attempts["remediation"] < policy["max_remediation_attempts"] else "HUMAN_ESCALATION",
-                             "R5", "high fixable finding")
+                             "R5", "a serious finding the implementer can fix")
     elif budget_available and approvals_valid:
-        derived = Transition("ADVANCE", "R7", "all machine and semantic predicates clear")
+        derived = Transition("ADVANCE", "R7", "tests and review both pass")
     else:
-        derived = Transition("HUMAN_ESCALATION", "R7_FAIL_CLOSED", "advance conjunction incomplete")
+        derived = Transition("HUMAN_ESCALATION", "R7_FAIL_CLOSED", "the spending record or a required approval doesn't check out")
     if report["verdict"] == "PASS" and derived.disposition != "ADVANCE":
-        return Transition("HUMAN_ESCALATION", "R1_VERDICT_MISMATCH", "unsafe advisory verdict mismatch")
+        return Transition("HUMAN_ESCALATION", "R1_VERDICT_MISMATCH", "the reviewer passed the phase while filing a serious finding")
     if report["verdict"] != "PASS" and derived.disposition == "ADVANCE":
-        return Transition("HUMAN_ESCALATION", "R1_UNEXPLAINED_HOLD", "restrictive verdict lacks a blocking finding")
+        return Transition("HUMAN_ESCALATION", "R1_UNEXPLAINED_HOLD", "the reviewer held the phase without filing a serious finding")
     return derived

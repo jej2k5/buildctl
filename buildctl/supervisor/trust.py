@@ -171,18 +171,18 @@ class TrustStore:
         try:
             anchor = json.loads(self.anchor_path.read_text())
         except (OSError, ValueError) as exc:
-            raise TrustError("factory trust is not initialized; run trust init with an exact commit SHA") from exc
+            raise TrustError("no commit is pinned yet; run buildctl trust init --to <sha> --confirm <sha>") from exc
         for path, expected in anchor["manifest"].items():
             candidate = self.snapshot / path
             try:
                 actual = sha256_bytes(candidate.read_bytes())
             except OSError as exc:
-                raise TrustError(f"trusted snapshot missing: {path}") from exc
+                raise TrustError(f"the pinned copy of {path} is missing") from exc
             if actual != expected:
-                raise TrustError(f"trusted snapshot integrity failure: {path}")
+                raise TrustError(f"the pinned copy of {path} was changed after pinning")
         digest = sha256_bytes(json.dumps(anchor["manifest"], sort_keys=True).encode())
         if digest != anchor["snapshot_digest"]:
-            raise TrustError("trusted manifest digest mismatch")
+            raise TrustError("the pinned copy doesn't match its own manifest")
         self._verify_kernel(anchor)
         return anchor
 
@@ -196,12 +196,12 @@ class TrustStore:
         """
         pinned = anchor.get("kernel")
         if not isinstance(pinned, dict) or not isinstance(pinned.get("digest"), str):
-            raise TrustError("trust anchor predates kernel pinning; re-run trust init with an exact commit SHA")
+            raise TrustError("the pin was made by an older buildctl; pin the commit again with buildctl trust init")
         current = kernel_identity()
         if current["digest"] != pinned["digest"]:
-            raise TrustError(f"supervisor kernel changed since trust init (trusted {pinned.get('version')} "
+            raise TrustError(f"buildctl changed since the commit was pinned (pinned with {pinned.get('version')} "
                              f"{pinned['digest'][:12]}, running {current['version']} {current['digest'][:12]}); "
-                             "re-run trust init to accept it")
+                             "pin the commit again with buildctl trust init to accept it")
 
     def config(self) -> dict[str, Any]:
         self.load()

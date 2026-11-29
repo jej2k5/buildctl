@@ -6,7 +6,7 @@ from typing import Any
 
 from .agents import RoleRunner, TRUSTED_PREAMBLE, untrusted
 from .documentation import REVIEW_CRITERIA, SKIPPED_NOTE, review_rules
-from .protocol import context_documents, contract, prompt as protocol_prompt
+from .protocol import context_documents, contract, prompt as protocol_prompt, writing
 from .review import (CLEAN_COVERAGE_DISPOSITION, COVERAGE_DISPOSITIONS, COVERAGE_RECORD_KEYS,
                      DELETED_COVERAGE_DISPOSITION, FINDING_COVERAGE_DISPOSITION,
                      REVIEW_PROTOCOL_VERSION)
@@ -22,7 +22,8 @@ class ClaudeAdapter:
             raise RuntimeError("incompatible pinned reviewer protocol")
         policy = protocol_prompt(config, "review", self.snapshot)
         architecture = context_documents(config, self.snapshot)
-        prompt = TRUSTED_PREAMBLE + "\n" + policy + "\nReview actual evidence; implementer claims are supplementary."
+        prompt = (TRUSTED_PREAMBLE + "\n" + policy + "\nReview actual evidence; implementer claims are supplementary.\n"
+                  + writing())
         documentation = evidence.get("documentation")
         if documentation is not None:
             # Kernel-owned, so the criteria arrive even when the repository overrides review.md.

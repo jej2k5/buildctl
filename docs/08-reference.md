@@ -70,6 +70,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `documentation.changelog` | Optional. The changelog file, inside the documentation paths. A user-visible change needs a new entry under the unreleased heading. |
 | `documentation.unreleased_heading` | The changelog heading new entries go under. Default `Unreleased`. |
 | `documentation.forbidden_phrases` | Phrases a documentation file may not gain, matched without case, for example `production-ready`. |
+| `documentation.forbid_em_dash` | `true` by default: a docs pass that adds an em dash is sent back. Em dashes already in a file don't count. Set `false` to allow them. |
 | `documentation.max_attempts` | Times the documenter may be sent back in one attempt before [DOCUMENTATION_ATTEMPTS_EXHAUSTED](#DOCUMENTATION_ATTEMPTS_EXHAUSTED). Default 3. |
 | `documentation.brief` | Optional governed file with the docs' structure and voice, given to the documenter. Default `prompts/documentation.md` when it exists. |
 | `roles.documenter` | Optional, and only when documentation is on. Same keys as the other roles. Left out, the documenter runs as the implementer with the lineage `documentation-v1`. `buildctl validate` warns when it shares the reviewer's model family. |
@@ -118,3 +119,37 @@ Accepted with no terminal record means the command is still running, or was inte
 | `phases` | The ordered list of phases, each with `number`, `name` and `prompt`. |
 | `phases[].acceptance` | Per-phase overrides of any `phase_defaults` key. |
 | `phases[].documentation` | `false` skips the documentation step for that phase, for test-only or tooling changes. Default `true`. |
+
+### Words on screen {#screen-words}
+
+The console, stop messages and agent-written summaries use plain words. Commands, flags, `build.yaml` keys, JSON fields and history log events keep their internal names, listed in this reference. This table maps one to the other.
+
+| Internal name | On screen |
+|---|---|
+| escalation, `human_escalation` | stop, stopped |
+| escalation code | a plain sentence, with the code after it |
+| operation | agent call |
+| `reconcile --action accept-output` / `authorize-retry` | keep its output / run it again |
+| operation with status `unknown` | an agent call that may or may not have finished |
+| generation | state version |
+| nonce | one-time code (filled in by the console) |
+| delta | the change |
+| governed files | pinned files |
+| `trust init`, trust anchor | pin this commit, the pinned commit |
+| trusted snapshot | pinned copy |
+| isolation conformance, `isolation verify` | sandbox check, check the sandbox |
+| extra-attempt grant, `--authorize-extra-attempt` | one extra try |
+| ceiling, `*_EXHAUSTED` | limit reached |
+| lever | action |
+| gates | tests |
+| remediation, lap | fix, fix round |
+| verdict `PASS` / `REMEDIATE` / `DEBATE` / `HUMAN_ESCALATION` | passed / asked for fixes / wants a debate / wants you |
+| finding status `still_open` / `unverified` / `resolved` | still open / not checked / fixed |
+| treatment `fix` / `debt` / `debate` / `human` / `accept_risk` | fix now / fix later / debate / needs you / risk accepted |
+| artifacts | files the agents wrote |
+| cost ledger | spending record |
+| audit chain, `audit.jsonl` | history log |
+| `bootstrap` | create the build |
+| documenter | docs writer |
+| arbiter | judge |
+| Line view, Ledger view | Progress, History |

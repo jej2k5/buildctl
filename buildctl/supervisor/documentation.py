@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 from .agents import AgentError, RoleRunner, TRUSTED_PREAMBLE, untrusted
 from .governance import governance_documents, is_governance_path
-from .protocol import PROTOCOL_ROOT, contract
+from .protocol import PROTOCOL_ROOT, contract, writing
 from .safety import ensure_safe_relative
 
 
@@ -29,7 +29,12 @@ DERIVED_LINEAGE = "documentation-v1"
 CHANGE_KINDS = ("added", "updated", "removed", "fixed_stale")
 DOC_RESULT_KEYS = {"status", "summary", "user_visible", "changes", "reason"}
 CHANGE_KEYS = {"path", "reflects", "kind"}
-SECTION_KEYS = {"mode", "paths", "changelog", "unreleased_heading", "forbidden_phrases", "max_attempts", "brief"}
+SECTION_KEYS = {"mode", "paths", "changelog", "unreleased_heading", "forbidden_phrases", "forbid_em_dash",
+                "max_attempts", "brief"}
+# Forbidden in every documentation pass unless `documentation.forbid_em_dash` is false. The writing
+# rules ask agents for no em dashes; this gate is what enforces it. Filler words are left to the
+# operator's own list: the gate matches substrings, so "just" would also catch "adjust".
+EM_DASH = "\u2014"
 
 
 # --- configuration ---------------------------------------------------------------------------
@@ -115,6 +120,8 @@ def validate_section(config: dict[str, Any], root: Path) -> list[str]:
     heading = value.get("unreleased_heading", "Unreleased")
     if not isinstance(heading, str) or not heading.strip():
         problems.append("documentation.unreleased_heading must be a non-empty string")
+    if not isinstance(value.get("forbid_em_dash", True), bool):
+        problems.append("documentation.forbid_em_dash must be true or false")
     phrases = value.get("forbidden_phrases", [])
     if not isinstance(phrases, list) or not all(isinstance(item, str) and item.strip() for item in phrases):
         problems.append("documentation.forbidden_phrases must be a list of non-empty strings")
@@ -290,6 +297,14 @@ def unreleased_entries(text: str, heading: str) -> list[str]:
     return []
 
 
+def forbidden_phrases(settings: dict[str, Any]) -> list[str]:
+    """The operator's forbidden phrases, plus the em dash unless the operator allows it."""
+    phrases = [str(item) for item in settings.get("forbidden_phrases", []) if str(item).strip()]
+    if settings.get("forbid_em_dash", True) and EM_DASH not in phrases:
+        phrases.append(EM_DASH)
+    return phrases
+
+
 def run_gates(workspace: Path, config: dict[str, Any], result: dict[str, Any], changed: list[str],
               base_text: Callable[[str], str | None]) -> dict[str, Any]:
     """Links, changelog and forbidden phrases. `changed` is the phase's whole delta so far;
@@ -309,7 +324,7 @@ def run_gates(workspace: Path, config: dict[str, Any], result: dict[str, Any], c
         if changelog not in changed or not entries or set(entries) <= set(before):
             failures.append({"gate": "changelog", "problems": [
                 f"a user-visible change needs a new entry under \"{heading}\" in {changelog}"]})
-    phrases = [item for item in settings.get("forbidden_phrases", []) if item.strip()]
+    phrases = forbidden_phrases(settings)
     gained = []
     for path in sorted(changed):
         target = workspace / path
@@ -322,7 +337,7 @@ def run_gates(workspace: Path, config: dict[str, Any], result: dict[str, Any], c
         was_text = (base_text(path) or "").lower()
         for phrase in phrases:
             if now_text.count(phrase.lower()) > was_text.count(phrase.lower()):
-                gained.append(f"{path}: \"{phrase}\"")
+                gained.append(f"{path}: an em dash" if phrase == EM_DASH else f"{path}: \"{phrase}\"")
     if gained:
         failures.append({"gate": "forbidden_phrases", "problems": gained})
     return {"passed": not failures, "failures": failures}
@@ -346,8 +361,8 @@ class DocumenterAdapter:
                  "read_only_governed_files": sorted({*governance_documents(config), "AGENTS.md", "CLAUDE.md",
                                                      "build.yaml", "prompts/", "templates/"}),
                  "unreleased_heading": settings.get("unreleased_heading", "Unreleased"),
-                 "forbidden_phrases": settings.get("forbidden_phrases", [])}
-        result = TRUSTED_PREAMBLE + "\n" + (PROTOCOL_ROOT / "prompts" / "documentation.md").read_text()
+                 "forbidden_phrases": forbidden_phrases(settings)}
+        result = TRUSTED_PREAMBLE + "\n" + (PROTOCOL_ROOT / "prompts" / "documentation.md").read_text() + "\n" + writing()
         result += "\nTRUSTED DOCUMENTATION RULES\n" + json.dumps(rules, indent=2, sort_keys=True) + "\n"
         brief = self.brief()
         if brief:
@@ -385,7 +400,7 @@ def review_rules(config: dict[str, Any]) -> dict[str, Any]:
     settings = section(config)
     return {"paths": list(patterns(config)), "changelog": settings.get("changelog"),
             "unreleased_heading": settings.get("unreleased_heading", "Unreleased"),
-            "forbidden_phrases": [item for item in settings.get("forbidden_phrases", []) if str(item).strip()],
+            "forbidden_phrases": forbidden_phrases(settings),
             "mode": mode(config)}
 
 

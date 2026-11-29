@@ -152,7 +152,7 @@ class Build:
         root = (self.control_root / "artifacts").resolve()
         target = Path(path).resolve()
         if root not in target.parents:
-            raise Refused("only files under the build's artifacts directory can be read", 403)
+            raise Refused("only files the agents wrote for this build can be read", 403)
         return target.read_text(errors="replace")[:limit]
 
     def documentation(self, phase: int) -> dict[str, Any]:
@@ -183,19 +183,19 @@ class Build:
                 raise Refused("buildctl-drafts is not installed in the console's Python")
             known = {item["id"]: item for run in drafts_view.view(self.control_root, {})["runs"] for item in run["drafts"]}
             if draft not in known:
-                raise Refused("no such draft; reload and try again", 404)
+                raise Refused("that draft isn't there anymore. Reload and try again.", 404)
             if action == "approve":
                 current = known[draft]["digest"]
                 if digest != current:
-                    raise Refused("the draft changed since you read it; reload and read it again")
+                    raise Refused("the draft changed since you read it. Reload and read it again.")
                 if confirm.strip().lower() != current[:drafts_view.DIGEST_PREFIX]:
-                    raise Refused("the confirmation does not match the draft's digest", 422)
+                    raise Refused("what you typed doesn't match the draft's digest", 422)
             return self._run_drafts([action, draft], detached=False)
         if action != "make":
             raise Refused(f"unknown drafts action {action}", 400)
         lever = drafts_view.lever(self.control_root, inspect(self.repo, self.control_root))
         if not lever["enabled"]:
-            raise Refused("locked: " + "; ".join(item["label"] for item in lever["conditions"] if not item["held"]))
+            raise Refused("not available yet: " + "; ".join(item["label"] for item in lever["conditions"] if not item["held"]))
         milestone = confirm.strip().lower()
         if milestone not in lever["milestones"]:
             raise Refused("type the name of a completed milestone: " + ", ".join(lever["milestones"]), 422)
@@ -239,19 +239,19 @@ class Build:
         candidates = [lever for lever in model["levers"] if lever["action"] == action
                       and (operation is None or operation in lever["argv"])]
         if not candidates:
-            raise Refused(f"{action} is not available in the current state")
+            raise Refused(f"{action} isn't available right now")
         lever = candidates[0]
         if model["state"]["generation"] != generation:
-            raise Refused("the build changed since you looked; review the new state and try again")
+            raise Refused("the build changed since you looked. Check the new state and try again.")
         if not lever["enabled"]:
             blocked = [item["label"] for item in lever["conditions"] if item["held"] is False]
-            raise Refused("locked: " + "; ".join(blocked))
+            raise Refused("not available yet: " + "; ".join(blocked))
         expected = lever["confirm"]
         if expected:
             value = str(expected["value"])
             want = value[:expected["length"]] if expected["length"] else value
             if confirm.strip().lower() != want.lower():
-                raise Refused("the confirmation does not match the evidence", 422)
+                raise Refused("what you typed doesn't match", 422)
         argv = list(lever["argv"])
         if action == "decide":
             # The ruling is the operator's, so it travels with the pull rather than in the lever.

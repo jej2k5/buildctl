@@ -22,7 +22,7 @@ class HostAuthUnsupported(RuntimeError):
 
 def _run(argv: list[str], runner: Callable[..., Any], provider: str, remediation: str) -> Any:
     try:
-        return runner(argv, text=True, capture_output=True, timeout=15)
+        return runner(argv, text=True, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise AuthenticationRequired(provider, remediation) from exc
 

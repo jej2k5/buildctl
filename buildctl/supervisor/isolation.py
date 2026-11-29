@@ -362,7 +362,7 @@ def production_backend() -> IsolationBackend:
     for backend in (MacOSSandboxBackend(), LinuxBubblewrapBackend()):
         if backend.available():
             return backend
-    raise IsolationError("no conformant IsolationBackend is available; autonomous execution is blocked")
+    raise IsolationError("no working sandbox is available on this machine, so buildctl won't run agents")
 
 
 def isolation_policy_hash(backend: IsolationBackend, snapshot_digest: str) -> str:
@@ -393,13 +393,13 @@ def require_fresh_conformance(control_root: Path, backend: IsolationBackend, sna
         value = json.loads(path.read_text())
         verified = datetime.fromisoformat(value["verified_at"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise IsolationError("production isolation has not been verified; run buildctl isolation verify") from exc
+        raise IsolationError("the sandbox hasn't been checked on this machine; run buildctl isolation verify") from exc
     expected = conformance_record(control_root, backend, snapshot_digest)
     for key in ("os", "host", "backend", "policy_hash", "snapshot_digest", "status"):
         if value.get(key) != expected[key]:
-            raise IsolationError("production isolation conformance is stale or has the wrong policy binding")
+            raise IsolationError("the sandbox check is out of date or was made for other settings; run buildctl isolation verify")
     if datetime.now(timezone.utc) - verified > timedelta(hours=max_age_hours):
-        raise IsolationError("production isolation conformance result is stale")
+        raise IsolationError(f"the sandbox check is more than {max_age_hours:g} hours old; run buildctl isolation verify")
 
 
 def verify_backend(backend: IsolationBackend, control_root: Path, authoritative_repo: Path,

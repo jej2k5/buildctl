@@ -104,6 +104,26 @@ def can_reject(state: BuildState) -> bool:
     return state.phase_step == "committed" and state.current_phase is not None and is_stopped(state)
 
 
+# How a build status reads on screen. The status values themselves never change.
+STATUS_WORDS = {"idle": "ready", "running": "running", "paused": "paused", "human_escalation": "stopped",
+                "failed": "failed", "complete": "finished"}
+
+
+# How a limit reads on screen. The codes themselves never change.
+LIMIT_WORDS = {"PHASE_ATTEMPTS_EXHAUSTED": "try limit", "REMEDIATION_ATTEMPTS_EXHAUSTED": "fix-round limit",
+               "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED": "review limit",
+               "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED": "limit on unreadable reviews",
+               "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "docs send-back limit"}
+
+
+def limit_words(code: str | None) -> str:
+    return LIMIT_WORDS.get(code or "", (code or "").replace("_", " ").lower())
+
+
+def status_words(state: BuildState) -> str:
+    return f"the build is {STATUS_WORDS.get(state.status, state.status)}"
+
+
 def _condition(identifier: str, label: str, held: bool | None, detail: str = "") -> dict[str, Any]:
     # held is None when the kernel only learns the answer at call time (agent CLI login).
     return {"id": identifier, "label": label, "held": held, "detail": detail}
@@ -131,39 +151,39 @@ def levers(state: BuildState, facts: dict[str, Any]) -> list[dict[str, Any]]:
     unknown = unknown_operations(state)
     result: list[dict[str, Any]] = []
 
-    trust_condition = _condition("trust", "Trust anchor matches the kernel and snapshot", trusted,
+    trust_condition = _condition("trust", "This buildctl and the pinned commit match", trusted,
                                  facts.get("trust_detail", ""))
-    isolation_condition = _condition("isolation", "Sandbox verified in the last 24 hours", fresh,
+    isolation_condition = _condition("isolation", "Sandbox checked in the last 24 hours", fresh,
                                      facts.get("isolation_detail", ""))
-    lock_condition = _condition("lock", "No other buildctl process holds the state lock", lock_free,
+    lock_condition = _condition("lock", "No other buildctl command is running", lock_free,
                                 facts.get("lock_detail", ""))
 
     stale_run = state.status == "running" and lock_free
     run_conditions = [
         trust_condition, isolation_condition, lock_condition,
-        _condition("status", "Build is idle", state.status not in UNRUNNABLE_STATUSES or stale_run,
-                   f"status is {state.status}"),
+        _condition("status", "The build is ready to run", state.status not in UNRUNNABLE_STATUSES or stale_run,
+                   status_words(state)),
         _condition("remaining", "Phases remain to run", bool(facts["remaining_phases"]),
                    f"{len(facts['remaining_phases'])} remaining"),
-        _condition("budget", "Daily budget has room for the next call", budget_ok, facts.get("budget_detail", "")),
+        _condition("budget", "Today's budget covers the next call", budget_ok, facts.get("budget_detail", "")),
         _condition("auth", "Both agent CLIs are logged in", None, "checked when each agent call starts"),
     ]
     if stale_run:
-        result.append(_lever("recover", "Recover stale run", ["start"], run_conditions[:3],
-                             detached=True, summary="The last run died while holding the build. Starting "
-                             "again marks its in-flight calls unknown and stops for you to reconcile."))
+        result.append(_lever("recover", "Recover the dead run", ["start"], run_conditions[:3],
+                             detached=True, summary="The last run died while it held the build. Starting "
+                             "again marks its unfinished agent calls and stops so you can settle each one."))
     else:
         result.append(_lever("start", "Start", ["start"], run_conditions, detached=True, spends=True,
-                             summary="Run every incomplete phase in order. Runs detached; closing the "
-                             "console does not stop it."))
+                             summary="Run every unfinished phase in order. It keeps "
+                             "running if you close the console."))
 
     # Pause takes the state lock like every command, so it cannot interrupt a run in progress.
     result.append(_lever("pause", "Pause", ["pause"], [
-        lock_condition, _condition("status", "Build is running or idle", can_pause(state), f"status is {state.status}")],
-        summary="Stop starting new work. A call already in flight finishes."))
+        lock_condition, _condition("status", "The build is running or ready", can_pause(state), status_words(state))],
+        summary="Stop starting new work. An agent call already running finishes."))
     result.append(_lever("resume", "Resume", ["resume"], [
-        lock_condition, _condition("status", "Build is paused", can_resume(state), f"status is {state.status}")],
-        summary="Allow new work again."))
+        lock_condition, _condition("status", "The build is paused", can_resume(state), status_words(state))],
+        summary="Let new work start again."))
 
     requirement = state.pending_approval
     if requirement:
@@ -171,13 +191,13 @@ def levers(state: BuildState, facts: dict[str, Any]) -> list[dict[str, Any]]:
         result.append(_lever("approve", "Approve checkpoint", ["approve", "--nonce", requirement.nonce], [
             lock_condition,
             _condition("pending", "A checkpoint is waiting", True, requirement.checkpoint),
-            _condition("current", "Approval matches the current state generation", approval_is_current(state),
-                       f"issued at generation {requirement.state_generation + 1}, now {decision_generation(state)}"),
-            _condition("tree", "Repository tree is the one under review", approval_scope_holds(state, tree),
+            _condition("current", "Nothing has changed since the checkpoint was set", approval_is_current(state),
+                       f"set at state version {requirement.state_generation + 1}, now {decision_generation(state)}"),
+            _condition("tree", "The files are the ones you're approving", approval_scope_holds(state, tree),
                        f"expected {requirement.tree_hash[:12]}, found {(tree or 'unknown')[:12]}"),
         ], confirm={"kind": "tree_hash", "value": requirement.tree_hash, "length": 7,
-                    "prompt": "Type the first 7 characters of the tree hash you reviewed"},
-            summary=f"Sign {requirement.checkpoint} for phase {requirement.phase}, attempt {requirement.phase_attempt}."))
+                    "prompt": "Type the first 7 characters of the tree hash you looked at"},
+            summary=f"Approve {requirement.checkpoint} for phase {requirement.phase}, attempt {requirement.phase_attempt}."))
 
     debate = state.pending_debate
     if debate and is_awaiting_decision(state):
@@ -186,83 +206,83 @@ def levers(state: BuildState, facts: dict[str, Any]) -> list[dict[str, Any]]:
             lock_condition,
             _condition("waiting", "A debate is waiting for your decision", True,
                        f"phase {debate.phase}, debate {debate.debate}"),
-            _condition("current", "Decision matches the debate as it stopped", decision_is_current(state),
-                       f"stopped at generation {debate.state_generation + 1}, now {decision_generation(state)}"),
+            _condition("current", "Nothing has changed since the debate stopped", decision_is_current(state),
+                       f"stopped at state version {debate.state_generation + 1}, now {decision_generation(state)}"),
         ], summary=f"The agents did not agree on {len(debate.finding_ids)} finding(s) in phase {debate.phase}. "
-                   "Rule on them; the same attempt resumes with your answer."))
+                   "Rule on them. The same try picks up with your answer."))
 
     stopped = is_stopped(state) and not requirement
     if is_ceiling(state):
         grant = state.extra_attempt_grant
         result.append(_lever(
-            "grant", "Authorize one extra attempt",
+            "grant", "Allow one extra try",
             ["retry", "--authorize-extra-attempt", "--nonce", grant.nonce if grant else ""], [
                 lock_condition,
-                _condition("stopped", "Build is stopped at a ceiling", stopped, state.escalation_code or ""),
-                _condition("reconciled", "No operation awaits reconciliation", not unknown,
-                           f"{len(unknown)} unknown" if unknown else ""),
-                _condition("grant", "Grant names this phase and this ceiling", grant_matches(state),
-                           f"phase {grant.phase}, {grant.ceiling_code}" if grant else "no grant issued"),
+                _condition("stopped", "The phase hit a limit", stopped, limit_words(state.escalation_code)),
+                _condition("reconciled", "No agent call is left unfinished", not unknown,
+                           f"{len(unknown)} unfinished" if unknown else ""),
+                _condition("grant", "The extra try is for this phase and this limit", grant_matches(state),
+                           f"phase {grant.phase}, {limit_words(grant.ceiling_code)}" if grant else "no extra try offered"),
             ], confirm={"kind": "phase", "value": str(state.current_phase), "length": None,
-                        "prompt": "Type the phase number to buy exactly one more pass"},
-            spends=True, summary="Buy exactly one more pass past the ceiling. The grant is spent on use."))
+                        "prompt": "Type the phase number to pay for one more try"},
+            spends=True, summary="Pay for one more try past the limit. It's used up when that try starts."))
     elif requirement and is_stopped(state) and checkpoint_is_stale(state, facts.get("tree_hash")):
         result.append(_lever("retry", "Reissue checkpoint", ["retry"], [
             lock_condition,
-            _condition("stale", "The repository moved since this checkpoint was issued", True,
-                       f"issued on {requirement.tree_hash[:12]}, now {(facts.get('tree_hash') or 'unknown')[:12]}"),
-        ], summary="Bind the checkpoint to the repository as it is now, with a new nonce. Then review "
+            _condition("stale", "The files changed after this checkpoint was set", True,
+                       f"set on {requirement.tree_hash[:12]}, now {(facts.get('tree_hash') or 'unknown')[:12]}"),
+        ], summary="Point the checkpoint at the files as they are now. Then look at "
                    "what changed and approve."))
     else:
         result.append(_lever("retry", "Retry", ["retry"], [
             lock_condition,
-            _condition("stopped", "Build stopped on an ordinary failure", stopped,
-                       "a checkpoint needs approval, not retry" if requirement else f"status is {state.status}"),
-            _condition("reconciled", "No operation awaits reconciliation", not unknown,
-                       f"{len(unknown)} unknown" if unknown else ""),
-        ], summary="Start a fresh attempt of the stopped phase."))
+            _condition("stopped", "The build stopped on something a retry can fix", stopped,
+                       "a checkpoint needs approval, not a retry" if requirement else status_words(state)),
+            _condition("reconciled", "No agent call is left unfinished", not unknown,
+                       f"{len(unknown)} unfinished" if unknown else ""),
+        ], summary="Start a fresh try of the stopped phase."))
     if can_reject(state):
         number = state.current_phase
         result.append(_lever("reject", "Reject phase", ["reject", "--phase", str(number), "--confirm", str(number)], [
             lock_condition,
-            _condition("committed", "The phase is committed and has not merged", True,
+            _condition("committed", "The phase is committed but not merged", True,
                        state.active_branch or f"build/phase-{number}"),
         ], confirm={"kind": "phase", "value": str(number), "length": None,
-                    "prompt": "Type the phase number to discard its commit and start a fresh attempt"},
-            spends=True, summary="Discard this phase's commit without merging it. The branch is kept under a "
-                                 "-rejected name, and the next run builds a fresh attempt from the integration branch."))
+                    "prompt": "Type the phase number to throw away its commit and start a fresh try"},
+            spends=True, summary="Throw away this phase's commit without merging it. The branch is kept with a "
+                                 "-rejected name, and the next run starts a fresh try from the build's branch."))
 
     for operation_id in unknown:
         operation = state.operations[operation_id]
         output = facts.get("operation_outputs", {}).get(operation_id, False)
-        base = [lock_condition, _condition("unknown", "Outcome is unknown", True, operation_id)]
-        result.append(_lever("reconcile-accept", "Accept output", ["reconcile", "--operation", operation_id,
+        base = [lock_condition, _condition("unknown", "It may or may not have finished", True, operation_id)]
+        result.append(_lever("reconcile-accept", "Keep its output", ["reconcile", "--operation", operation_id,
                                                                     "--action", "accept-output"],
                              base + [_condition("output", "The call left an output file", bool(output),
                                                 "found" if output else "no output on disk")],
                              confirm={"kind": "operation", "value": operation.kind, "length": None,
-                                      "prompt": f"Type {operation.kind} to accept this output as the call's result"},
-                             summary=f"Treat {operation_id} as completed with the output it left."))
-        result.append(_lever("reconcile-retry", "Authorize retry", ["reconcile", "--operation", operation_id,
+                                      "prompt": f"Type {operation.kind} to keep this output as the call's result"},
+                             summary="Treat this agent call as finished, using the output it left."))
+        result.append(_lever("reconcile-retry", "Run it again", ["reconcile", "--operation", operation_id,
                                                                      "--action", "authorize-retry"], base,
                              confirm={"kind": "operation", "value": operation.kind, "length": None,
-                                      "prompt": f"Type {operation.kind} to discard it and pay for a new call"},
-                             spends=True, summary=f"Mark {operation_id} failed so the next run calls the agent again."))
+                                      "prompt": f"Type {operation.kind} to throw it away and pay for a new call"},
+                             spends=True, summary="Mark this agent call failed so the next run calls the agent again."))
 
     head = facts.get("head_sha") or ""
-    result.append(_lever("trust", "Trust this commit", ["trust", "init", "--to", head, "--confirm", head], [
+    result.append(_lever("trust", "Pin this commit", ["trust", "init", "--to", head, "--confirm", head], [
         lock_condition,
-        _condition("idle", "Build is not running", state.status != "running", f"status is {state.status}"),
+        _condition("idle", "The build isn't running", state.status != "running", status_words(state)),
         _condition("commit", "Repository has a commit to pin", bool(head), head[:12]),
     ], confirm={"kind": "sha", "value": head, "length": 12,
                 "prompt": "Type the first 12 characters of the commit you reviewed"},
-        summary="Pin the governed files at HEAD, this buildctl and both agent executables."))
-    result.append(_lever("isolation", "Verify sandbox", ["isolation", "verify"], [trust_condition, lock_condition],
-                         summary="Probe the sandbox on this machine and record the result. Spends nothing."))
+        summary="Pin build.yaml, the phase prompts and the other pinned files at HEAD, plus this buildctl and both agent programs."))
+    result.append(_lever("isolation", "Check the sandbox", ["isolation", "verify"], [trust_condition, lock_condition],
+                         summary="Test the sandbox on this machine and save the result. Spends nothing."))
     result.append(_lever("auth", "Check agent logins", ["auth", "check"], [],
                          summary="Confirm codex and claude are logged in. Spends nothing."))
-    result.append(_lever("bootstrap", "Bootstrap", ["bootstrap"], [
+    result.append(_lever("bootstrap", "Create the build", ["bootstrap"], [
         trust_condition, isolation_condition, lock_condition,
-        _condition("absent", "No build state yet", not bootstrapped, "state exists" if bootstrapped else "")],
-        summary="Create the build state."))
+        _condition("absent", "The build doesn't exist yet", not bootstrapped, "it already exists" if bootstrapped else "")],
+        summary="Create the build's state so phases can run."))
     return result

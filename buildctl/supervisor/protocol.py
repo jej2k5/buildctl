@@ -31,6 +31,12 @@ def contract(name: str) -> str:
     return (PROTOCOL_ROOT / "templates" / f"{name}.json").read_text()
 
 
+def writing() -> str:
+    """How agents write the free text a person reads. Kernel-owned and appended to every agent
+    prompt, so a repository override of review.md or remediation.md cannot drop it."""
+    return (PROTOCOL_ROOT / "prompts" / "writing.md").read_text()
+
+
 REVIEW_POLICY_HEADING = "## Project review policy"
 
 

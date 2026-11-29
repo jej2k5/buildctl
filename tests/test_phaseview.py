@@ -29,7 +29,7 @@ class StepTrackTests(unittest.TestCase):
     def test_operations_map_to_steps_by_id(self):
         self.assertEqual([step_of(f"phase-1:{kind}:1") for kind in
                           ("implement", "remediate-2", "adr-implement-1", "gate-3", "document-2-1", "doc-gate-2-1", "review-4")],
-                         ["Implement", "Implement", "Implement", "Gates", "Docs", "Docs", "Review"])
+                         ["Implement", "Implement", "Implement", "Tests", "Docs", "Docs", "Review"])
         self.assertIsNone(step_of("phase-1:debate-1-turn-2:1"))
 
     def test_the_documenter_in_flight_is_occupied_and_counts_its_pass(self):
@@ -38,7 +38,7 @@ class StepTrackTests(unittest.TestCase):
                op("document-1-0", start="2026-11-25T10:02:00+00:00"), op("doc-gate-1-0", start="2026-11-25T10:03:00+00:00"),
                op("document-1-1", "started", start="2026-11-25T10:04:00+00:00")]
         steps = self.steps(state, ops)
-        self.assertEqual([steps[n]["aspect"] for n in ("Implement", "Gates", "Docs", "Review", "Commit")],
+        self.assertEqual([steps[n]["aspect"] for n in ("Implement", "Tests", "Docs", "Review", "Commit")],
                          ["clear", "clear", "occupied", "pending", "pending"])
         self.assertEqual(steps["Docs"]["meta"], "pass 2 of 4 · 1 send-back")
         self.assertEqual(self.steps(state, ops, lock=False)["Docs"]["aspect"], "unknown", "started without the lock")
@@ -64,7 +64,7 @@ class StepTrackTests(unittest.TestCase):
         steps = self.steps(state, [op("implement", "started", phase=2)], number=2)
         self.assertEqual((steps["Docs"]["meta"], steps["Docs"].get("skipped")), ("off for this phase", True))
         plain = phase_steps(state, 2, [], {"phases": [{"number": 2}]}, True, self.control)
-        self.assertEqual([step["name"] for step in plain["steps"]], ["Implement", "Gates", "Review", "Commit"])
+        self.assertEqual([step["name"] for step in plain["steps"]], ["Implement", "Tests", "Review", "Commit"])
         self.assertIsNone(plain["documentation"])
 
     def test_a_remediation_after_review_moves_the_track_back_to_implement(self):
@@ -78,7 +78,7 @@ class StepTrackTests(unittest.TestCase):
     def test_only_the_latest_attempt_counts(self):
         state = BuildState(current_phase=1, phase_attempts={"1": 2}, status="running")
         steps = self.steps(state, [op("implement", attempt=1), op("gate-1", attempt=1), op("implement", "started", attempt=2)])
-        self.assertEqual(steps["Gates"]["aspect"], "pending")
+        self.assertEqual(steps["Tests"]["aspect"], "pending")
 
     def test_a_committed_phase_is_clear_to_the_end(self):
         state = BuildState(completed_phases=[1], phase_attempts={"1": 1},
@@ -111,7 +111,7 @@ class LatestAttemptTests(unittest.TestCase):
             ops = [op("implement", attempt=2), op("review-3", attempt=2, start="2026-11-25T10:05:00+00:00",
                                                     output=str(folder / "REVIEW_RESULT-3.json"))]
             steps = {s["name"]: s for s in phase_steps(state, 1, ops, CONFIG, True, control)["steps"]}
-            self.assertIn("PASS", steps["Review"]["meta"])
+            self.assertIn("passed", steps["Review"]["meta"])
 
     def test_a_documenter_path_outside_the_repository_is_never_read(self):
         from buildctl.supervisor.phaseview import _diff

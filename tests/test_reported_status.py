@@ -64,7 +64,7 @@ class ReportedStatusTests(Harness):
         self.assertIn("phase_result_refused", [entry["event"] for entry in saved.history])
         self.assertTrue(levers.is_waiting(saved))
         self.assertEqual(explain("PHASE_BLOCKED")["aspect"], "caution")
-        self.assertIn("prerequisite", explain("PHASE_BLOCKED")["meaning"])
+        self.assertIn("missing", explain("PHASE_BLOCKED")["meaning"])
 
     def test_blocked_results_never_reach_the_failure_ceiling(self):
         state = self.state(consecutive_failures=2)
@@ -122,7 +122,7 @@ class ReopenTests(Harness):
 
     def test_reopen_refuses_unless_idle(self):
         self.state(current_phase=None, completed_phases=[0, 1], status="human_escalation")
-        with self.assertRaisesRegex(RuntimeError, "idle"):
+        with self.assertRaisesRegex(RuntimeError, "ready or finished"):
             self.supervisor.reopen(1)
 
     def test_the_command_requires_confirmation(self):

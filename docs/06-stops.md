@@ -1,10 +1,12 @@
 ## When it stops {#stops}
 
-buildctl stops with an escalation code whenever it cannot continue safely. `buildctl status` and the console's Stop view show the code and, where relevant, the nonce the fix needs. Each code below says what happened and what clears it.
+buildctl stops whenever it can't go on safely. `buildctl status` and the console's Stop view say what happened in a plain sentence, with a stop code after it. Each code below says what happened and what clears it.
 
-`retry`, `approve`, `reconcile` and `debate decide` only re-arm the build: they clear the stop and leave it idle. Nothing runs until you then run `buildctl start` (or `run` or `phase`), or pull Start in the console.
+Some commands take `--nonce <n>`. The nonce is a one-time code buildctl checks so an approval or decision can't be applied to a build that has moved on. `buildctl status` prints it. The console fills it in for you, so you never type it there.
 
-The signal shapes match the console. A diamond is a wait buildctl planned for: nothing failed. A square is a stop: something failed, or a limit was hit and needs your grant. A dashed circle is an outcome nobody knows yet.
+`retry`, `approve`, `reconcile` and `debate decide` only get the build ready again: they clear the stop and leave it idle. Nothing runs until you run `buildctl start` (or `run` or `phase`), or press Start in the console.
+
+The shapes match the console. A diamond is a wait buildctl planned for: nothing failed. A square is a stop: something failed, or a limit was reached and needs your OK for one extra try. A dashed circle is an agent call nobody knows the outcome of yet.
 
 {.stop-index}
 
@@ -12,69 +14,69 @@ The signal shapes match the console. A diamond is a wait buildctl planned for: n
 
 #### CHECKPOINT_REQUIRED {#CHECKPOINT_REQUIRED signal=caution}
 
-A phase in `checkpoints.before_phases`, a `merge_policy: human` merge, or the MVP milestone needs your approval.
+A checkpoint needs your OK before the build goes on. It is one of: a phase listed in `checkpoints.before_phases`, a phase with `merge_policy: human` waiting to merge, or the MVP milestone.
 
-**Clear it:** review the evidence, then approve. `buildctl approve --nonce <n>`, with the nonce from `status`. In the console, the Approve lever asks you to type the first 7 characters of the tree hash you reviewed. An approval made against state that has since moved is refused.
+**Clear it:** look at what the checkpoint asks you to check, then approve. `buildctl approve --nonce <n>`, with the nonce from `status`. In the console, Approve checkpoint asks you to type the first 7 characters of the tree hash you looked at. If the build has moved on since the checkpoint was set, buildctl refuses the approval.
 
-**If you committed while it waited:** the checkpoint is bound to the tree it was issued on, so approve refuses it. Run `buildctl retry`: it reissues the same checkpoint for the repository as it is now, with a new nonce, and you approve that. Nothing else changes, and no attempt is spent. A before-phase checkpoint also takes the current trust anchor, so a re-trust at a checkpoint asks for a fresh signature.
+**If you committed while it waited:** the checkpoint covers the files as they were when it was set, so approve refuses it. Run `buildctl retry`. It sets the same checkpoint again for the files as they are now, and you approve that. Nothing else changes, and no attempt is used. A before-phase checkpoint also takes the current pinned commit, so pinning a new commit at a checkpoint asks for a fresh approval.
 
-**If a phase waiting to merge should not land:** `buildctl reject --phase <n> --confirm <n>` discards its commit without merging and the next run builds a fresh attempt from the integration branch. Use it when the work is wrong, or when the integration branch moved and the fast-forward merge refuses.
+**If a phase waiting to merge should not land:** `buildctl reject --phase <n> --confirm <n>` throws away its commit without merging. The next run starts a fresh attempt from the build's branch. Use it when the work is wrong, or when the build's branch moved and the fast-forward merge refuses.
 
-The phase's clock, base commit and trust anchor are set when work starts, after a before-phase checkpoint clears, so a long wait at a checkpoint costs no phase time.
+A phase's clock, starting commit and pinned commit are set when work starts, after a before-phase checkpoint clears. A long wait at a checkpoint costs no phase time.
 
 #### DEBATE_REQUIRES_HUMAN {#DEBATE_REQUIRES_HUMAN signal=caution}
 
-With `roles.arbiter.mode: interactive`, the review routed the phase to a debate, and the debate is yours to run. buildctl wrote `DEBATE_REQUEST.json`: the strategic findings, the evidence digest, the exact output format and the `output_path` to write the result to. The status detail is the request's path, in the phase's `artifacts/phase-N/` directory.
+A debate is set up and waiting for you to run it. This happens with `roles.arbiter.mode: interactive`, when the review sends the phase to a debate. buildctl wrote `DEBATE_REQUEST.json`: the findings to settle, the evidence digest, the exact output format and the `output_path` to write the result to. The stop detail is the request's path, in the phase's `artifacts/phase-N/` directory.
 
-**Clear it:** run the debate (for example with `agent-debate`), write the result to the request's `output_path`, then `buildctl retry`. A result that agrees becomes an ADR in `decisions/` and is implemented. One that does not stops at [DEBATE_UNRESOLVED](#DEBATE_UNRESOLVED).
+**Clear it:** run the debate (for example with `agent-debate`), write the result to the request's `output_path`, then `buildctl retry`. A result that agrees becomes an ADR in `decisions/` and is built. One that doesn't stops at [DEBATE_UNRESOLVED](#DEBATE_UNRESOLVED).
 
-This stop is a wait, not a failure: it does not count toward `max_consecutive_failures`. The debate call is still charged its configured `operation_cost_usd.debate` in the budget ledger. The Ledger lists the call as failed until the result is consumed.
+This stop is a wait, not a failure: it doesn't count toward `max_consecutive_failures`. The debate call is still charged its configured `operation_cost_usd.debate`. History lists the call as failed until the result is used.
 
 #### DEBATE_AWAITING_DECISION {#DEBATE_AWAITING_DECISION signal=caution}
 
-With `roles.arbiter.mode: debate`, Codex and Claude [debated](#debates) the findings for `limits.max_debate_turns` turns and neither accepted the other's proposal. The decision is yours.
+The agents argued over the findings and didn't agree. You decide. With `roles.arbiter.mode: debate`, Codex and Claude [debated](#debates) the findings for `limits.max_debate_turns` turns and neither accepted the other's proposal.
 
-**Clear it:** read the debate in the console's Stop view, then answer. In the console, the Decide lever offers three answers. On the command line, `buildctl debate decide --nonce <n> --answer <answer>`, with the nonce from `status`:
+**Clear it:** read the debate in the console's Stop view, then answer. In the console, Decide the debate offers three answers. On the command line, `buildctl debate decide --nonce <n> --answer <answer>`, with the nonce from `status`:
 
-- `finding-stands`: the findings stand, and Codex makes the changes they require.
+- `finding-stands`: the findings stand, and Codex makes the changes they ask for.
 - `code-stands`: the code stands. The findings close as `operator_accepted`, and the phase is reviewed once more before it commits.
-- `own`, with `--text "<your ruling>"`: Codex implements your ruling.
+- `own`, with `--text "<your ruling>"`: Codex builds your ruling.
 
-Then run `buildctl start`. The same attempt resumes, with a fresh phase deadline, and nothing is re-trusted. A ruling becomes an ADR marked `Decided by: operator`, never presented as an agent agreement. `retry` instead discards the debate along with the attempt.
+Then run `buildctl start`. The same attempt picks up, with a fresh phase time limit, and nothing needs pinning again. A ruling becomes an ADR marked `Decided by: operator`, never presented as an agent agreement. `retry` instead throws away the debate along with the attempt.
 
-This stop is a wait, not a failure: it does not count toward `max_consecutive_failures`.
+This stop is a wait, not a failure: it doesn't count toward `max_consecutive_failures`.
 
 #### PHASE_BLOCKED {#PHASE_BLOCKED signal=caution}
 
-The implementer returned `status: blocked`: the phase prompt's prerequisite is missing, and it said so instead of claiming the work. Nothing is reviewed, committed or counted complete. The status detail leads with the unblock action from the result's `risks` and `architecture_questions`; the full result is in `artifacts/phase-N/`.
+The implementer stopped: something the phase needs is missing. Nothing was reviewed or committed. The implementer returned `status: blocked` instead of claiming the work. The stop detail leads with what would unblock it, from the result's `risks` and `architecture_questions`. The full result is in `artifacts/phase-N/`.
 
-**Clear it:** supply the prerequisite, or change the phase prompt in a reviewed governance commit and re-run `trust init`, then `buildctl retry`.
+**Clear it:** add what's missing, or change the phase prompt, commit, and pin the new commit with `trust init`. Then `buildctl retry`.
 
-This stop is a wait, not a failure: it does not count toward `max_consecutive_failures`.
+This stop is a wait, not a failure: it doesn't count toward `max_consecutive_failures`.
 
 ### Stopped {#stops-stopped}
 
 #### REVIEW_BLOCKED {#REVIEW_BLOCKED signal=danger}
 
-The reviewer could not clear the phase. That is one of: a `CRITICAL` finding; a strategic finding once `limits.max_debate_rounds` debates are used, or with `debate_on_architecture_disagreement` false; a fixable `HIGH` once the phase's `max_remediation_attempts` laps are used; or a verdict that does not match the findings, such as `PASS` with a blocking finding open.
+The reviewer won't pass this phase yet. It is one of: a `CRITICAL` finding; a serious finding about the design once `limits.max_debate_rounds` debates are used, or with `debate_on_architecture_disagreement` false; a fixable `HIGH` finding once the phase's `max_remediation_attempts` fix rounds are used; or a verdict that doesn't match the findings, such as `PASS` with a blocking finding open. The stop detail says which.
 
-**Clear it:** read the findings in `artifacts/phase-N/REVIEW_RESULT-<n>.json` in the [state directory](#state), or in the console's Stop view. Adjust the phase prompt or decide the question, then `buildctl retry`.
+**Clear it:** read the findings in the console's Stop view, or in `artifacts/phase-N/REVIEW_RESULT-<n>.json` in the [state directory](#state). Change the phase prompt or decide the question yourself, then `buildctl retry`.
 
 #### UNREVIEWABLE_DELTA {#UNREVIEWABLE_DELTA signal=danger}
 
-With `claude_review_required` true, the change has files the reviewer cannot read: a binary file, a new text file over `limits.max_review_file_bytes`, or an edit to a large file whose diff is itself over that limit. An edit to an existing large text file is shown to the reviewer as its diff, so it does not stop here.
+The change has binary or very large files the reviewer can't read. With `claude_review_required` true, that is a binary file, a new text file over `limits.max_review_file_bytes`, or an edit to a large file whose diff is itself over that limit. An edit to an existing large text file is shown to the reviewer as its diff, so it doesn't stop here.
 
-**Clear it:** adjust the phase so its output is reviewable, or raise `limits.max_review_file_bytes` in a reviewed governance commit, then `buildctl retry`.
+**Clear it:** change the phase so it only writes files a reviewer can read, or raise `limits.max_review_file_bytes` and pin the new commit. Then `buildctl retry`.
 
 #### DEBATE_UNRESOLVED {#DEBATE_UNRESOLVED signal=danger}
 
-The debate ended without agreement. With `roles.arbiter.mode: debate`, this never happens: an unsettled debate waits at [DEBATE_AWAITING_DECISION](#DEBATE_AWAITING_DECISION) instead.
+The debate ended without agreement. With `roles.arbiter.mode: debate` this never happens: an unsettled debate waits at [DEBATE_AWAITING_DECISION](#DEBATE_AWAITING_DECISION) instead.
 
-**Clear it:** decide the question, adjust the phase prompt, then `buildctl retry`.
+**Clear it:** decide the question, change the phase prompt, then `buildctl retry`.
 
 #### STALE_DEBATE_RESULT {#STALE_DEBATE_RESULT signal=danger}
 
-The debate result was written for a different phase or base commit.
+The debate result was written for a different phase or starting commit.
 
 **Clear it:** run the debate again for the current request, then `buildctl retry`.
 
@@ -86,66 +88,66 @@ An agent CLI is logged out.
 
 #### DAILY_BUDGET_UNAVAILABLE {#DAILY_BUDGET_UNAVAILABLE signal=danger}
 
-The next agent call would exceed `max_daily_cost_usd`.
+The next agent call would go over today's spending limit, `max_daily_cost_usd`.
 
-**Clear it:** wait for tomorrow (UTC), or raise the limit and trust the new commit, then `buildctl retry`.
+**Clear it:** wait until midnight UTC, or raise the limit and pin the new commit. Then `buildctl retry`.
 
 #### ADVANCE_PRECONDITIONS_UNMET {#ADVANCE_PRECONDITIONS_UNMET signal=danger}
 
-The phase passed review, but the budget ledger or a required approval no longer checks out.
+The phase passed review, but the spending record or a required approval no longer adds up.
 
 **Clear it:** fix what the detail names, then `buildctl retry`.
 
 #### AGENT_OPERATION_FAILED {#AGENT_OPERATION_FAILED signal=danger}
 
-An agent call failed. The status detail starts with a detail code, then a redacted reason. Find the code below. `<ROLE>` is `IMPLEMENTER`, `REVIEWER`, `ARBITER` or `DOCUMENTER`. `<KIND>` is the role, or `DEBATE` for an interactive debate result.
+An agent call failed. The stop detail starts with a detail code, then the reason with any secrets removed. Find the code below. `<ROLE>` is `IMPLEMENTER`, `REVIEWER`, `ARBITER` or `DOCUMENTER`. `<KIND>` is the role, or `DEBATE` for an interactive debate result.
 
 **Clear it:** do what the detail code's row says, then `buildctl retry`.
 
 {.anchors prefix=detail-}
 | Detail code | What happened | Clear it |
 |---|---|---|
-| `<ROLE>_EXECUTABLE_UNAVAILABLE` | The agent CLI is not where trust pinned it, or not on `PATH`. | Reinstall it, run `trust init` again, then retry. |
-| `<ROLE>_EXECUTABLE_INTEGRITY_FAILURE` | The agent CLI changed since `trust init`, usually an upgrade. | Run `trust init` again to pin the new binary, then retry. |
-| `<ROLE>_SKILL_UNAVAILABLE` | A skill the role or phase names is not in the trusted snapshot: it was declared after the commit you trusted, or its folder was renamed. | Commit the skill folder, run `trust init` on that commit, then retry. See [Skills](#skills). |
-| `<ROLE>_SKILLS_UNSUPPORTED` | The role names skills but its command is neither `claude` nor `codex`, so buildctl does not know where that CLI reads skills. | Remove the role's skills, or run it with a supported CLI, then trust again. |
-| `<ROLE>_AUTH_MODE_INVALID` | `roles.<role>.auth_mode` is not `environment`, `host_cli` or `none`. | Fix `build.yaml`, commit, trust the commit, then retry. |
+| `<ROLE>_EXECUTABLE_UNAVAILABLE` | The agent CLI isn't where the pinned commit recorded it, or isn't on `PATH`. | Reinstall it, run `trust init` again, then retry. |
+| `<ROLE>_EXECUTABLE_INTEGRITY_FAILURE` | The agent CLI changed since `trust init`, usually an upgrade. | Run `trust init` again to pin the new program, then retry. |
+| `<ROLE>_SKILL_UNAVAILABLE` | A skill the role or phase names isn't in the pinned copy: it was added after the commit you pinned, or its folder was renamed. | Commit the skill folder, run `trust init` on that commit, then retry. See [Skills](#skills). |
+| `<ROLE>_SKILLS_UNSUPPORTED` | The role names skills but its command is neither `claude` nor `codex`, so buildctl doesn't know where that CLI reads skills. | Remove the role's skills, or run it with a supported CLI, then pin again. |
+| `<ROLE>_AUTH_MODE_INVALID` | `roles.<role>.auth_mode` isn't `environment`, `host_cli` or `none`. | Fix `build.yaml`, commit, pin the commit, then retry. |
 | `<ROLE>_PROCESS_FAILED` | The agent CLI exited with an error. Its own message follows the colon. | Read that message: a rate limit, an expired login or a model error. Fix it, then retry. |
-| `<ROLE>_SECRET_OUTPUT` | A credential appeared in the agent's output or result file, so nothing was stored. The detail names the source and the credential kind, never the value. | Rotate that credential. Find why the agent printed it, then retry. |
+| `<ROLE>_SECRET_OUTPUT` | A credential appeared in the agent's output or result file, so nothing was stored. The detail names where and what kind of credential, never the value. | Rotate that credential. Find out why the agent printed it, then retry. |
 | `<ROLE>_MUTATED_WORKSPACE` | The workspace changed during a read-only call: a review, or either side's [debate](#debates) turn. | For the reviewer, check its command still limits it to `--tools Read,Grep,Glob`. For a Codex turn, the sandbox's read-only workspace failed: run `isolation verify`. Then retry. |
-| `DEBATE_TURN_INVALID` | A debate turn broke the turn contract: no argument, a proposal that does not dispose of exactly the debated findings, or an acceptance of a proposal the other side never made. | Retry. If it repeats, look at the turn in What agents did. |
-| `IMPLEMENTER_OUTPUT_SCHEMA_INVALID` | The implementer's `PHASE_RESULT` did not have the contract's fields. | Retry. If it repeats, check the phase prompt does not ask for another format. |
-| `DOCUMENTER_OUTPUT_SCHEMA_INVALID` | The documenter's `DOC_RESULT` broke its contract. The detail says how: wrong keys, an `updated` result with no changes, or a `no_change` result with no reason. | Retry. If it repeats, check `prompts/documentation.md` does not ask for another format. |
+| `DEBATE_TURN_INVALID` | A debate turn broke the turn format: no argument, a proposal that doesn't settle exactly the debated findings, or accepting a proposal the other side never made. | Retry. If it repeats, look at the turn in What agents did. |
+| `IMPLEMENTER_OUTPUT_SCHEMA_INVALID` | The implementer's `PHASE_RESULT` didn't have the required fields. | Retry. If it repeats, check the phase prompt doesn't ask for another format. |
+| `DOCUMENTER_OUTPUT_SCHEMA_INVALID` | The docs writer's `DOC_RESULT` broke its format. The detail says how: wrong keys, an `updated` result with no changes, or a `no_change` result with no reason. | Retry. If it repeats, check `prompts/documentation.md` doesn't ask for another format. |
 | `<KIND>_OUTPUT_MISSING` | The agent finished without writing a result. | Retry. If it repeats, check the agent command writes to `{output}` or prints its result. |
 | `<KIND>_OUTPUT_EMPTY` | The result file was empty. | Retry. |
-| `<KIND>_OUTPUT_INVALID_JSON` | The result was not valid JSON. The detail quotes the text near the error. | Retry. If it repeats, check the phase prompt does not ask for prose around the JSON. |
+| `<KIND>_OUTPUT_INVALID_JSON` | The result wasn't valid JSON. The detail quotes the text near the error. | Retry. If it repeats, check the phase prompt doesn't ask for prose around the JSON. |
 | `<KIND>_OUTPUT_NOT_OBJECT` | The result was JSON, but not an object. | Retry. |
 
-A reviewer's malformed report never stops here: it is retried, and counts toward [REVIEW_FORMAT_ATTEMPTS_EXHAUSTED](#REVIEW_FORMAT_ATTEMPTS_EXHAUSTED).
+A malformed review never stops here: it is retried, and counts toward [REVIEW_FORMAT_ATTEMPTS_EXHAUSTED](#REVIEW_FORMAT_ATTEMPTS_EXHAUSTED).
 
 #### PHASE_DEADLINE_EXCEEDED {#PHASE_DEADLINE_EXCEEDED signal=danger}
 
-The phase ran past `max_phase_minutes`.
+The phase ran past its time limit, `max_phase_minutes`.
 
-**Clear it:** `buildctl retry`. A retry starts a new attempt with a fresh deadline.
+**Clear it:** `buildctl retry`. The new try gets a fresh time limit.
 
 #### AGENT_RECORD_INCOMPLETE {#AGENT_RECORD_INCOMPLETE signal=danger}
 
-Part of the phase went unrecorded, so buildctl will not commit it: a record could not be written (often a full disk), a stream ended with no final event, a supervisor crash left a record unclosed, or a record fails its internal chain. The agent is killed at once, which stops further spend. The flat amount reserved for the call stays booked, and the provider bills what it used. See [What agents did](#evidence).
+Part of the phase wasn't recorded, so buildctl won't commit it. A record couldn't be written (often a full disk), a stream ended with no final event, a crash left a record open, or a record fails its own internal check. The agent is killed at once, which stops further spending. The flat amount set aside for the call stays booked, and the provider bills what it used. See [What agents did](#evidence).
 
 **Clear it:** fix the cause in the detail, then `buildctl retry`. A retry starts a fresh attempt in a fresh workspace, and the earlier record stays in the receipt, labelled incomplete. If the phase had already committed and only the seal failed, the retry seals it and carries on.
 
 #### DOC_SCOPE_VIOLATION {#DOC_SCOPE_VIOLATION signal=danger}
 
-The [documenter](#documentation) changed a file outside `documentation.paths`, or a governed file inside them. The detail lists the paths. Nothing was reviewed or committed.
+The [docs writer](#documentation) changed files outside the docs folders. Nothing was reviewed or committed. That means a file outside `documentation.paths`, or a pinned file inside them. The detail lists the paths.
 
-**Clear it:** `buildctl retry`. A retry starts a fresh attempt. If the paths should count as documentation, add them to `documentation.paths`, commit, run `trust init`, then retry.
+**Clear it:** `buildctl retry`. A retry starts a fresh attempt. If the paths should count as docs, add them to `documentation.paths`, commit, run `trust init`, then retry.
 
 #### DELTA_CHANGED_AFTER_REVIEW {#DELTA_CHANGED_AFTER_REVIEW signal=danger}
 
-What would be committed differs from what the reviewer attested. This should never happen. Nothing was committed.
+What would be committed isn't what the reviewer saw. This should never happen. Nothing was committed.
 
-**Clear it:** investigate before retrying, because a retry starts a fresh attempt and the evidence moves on. In the [state directory](#state), the last `review_reduced` event in `audit.jsonl` holds the `delta_id` the reviewer saw, and `workspace` in `state.json` is the phase workspace that holds what would have been committed. Something changed one of them after review: a process writing into the workspace, or a different `allowed_paths`. Once you know which, `buildctl retry`.
+**Clear it:** find out why before retrying, because a retry starts a fresh attempt and the evidence moves on. In the [state directory](#state), the last `review_reduced` event in `audit.jsonl` holds the `delta_id` the reviewer saw, and `workspace` in `state.json` is the phase workspace that holds what would have been committed. Something changed one of them after review: a process writing into the workspace, or a different `allowed_paths`. Once you know which, `buildctl retry`.
 
 #### STALE_RUN {#STALE_RUN signal=danger}
 
@@ -155,74 +157,74 @@ The last run died between agent calls.
 
 #### PHASE_FAILED {#PHASE_FAILED signal=danger}
 
-The implementer returned `status: failed`: it reports the attempt went wrong. Nothing is reviewed or committed.
+The implementer gave up on this try. Nothing was reviewed or committed. It returned `status: failed`.
 
-**Clear it:** read the result in `artifacts/phase-N/`, then `buildctl retry`.
+**Clear it:** read what the implementer said in `artifacts/phase-N/`, then `buildctl retry`.
 
 #### UNEXPECTED_FAILURE {#UNEXPECTED_FAILURE signal=danger}
 
-The supervisor hit an error it does not classify.
+buildctl hit an error it doesn't recognize.
 
 **Clear it:** read the detail, fix the cause, then `buildctl retry`.
 
-### Outcome unknown {#stops-unknown}
+### Unfinished agent calls {#stops-unknown}
 
-An agent call may or may not have finished. buildctl never guesses: you settle each unknown call before anything else runs.
+An agent call may or may not have finished. buildctl never guesses. You settle each unfinished call before anything else runs: keep its output, or run it again. On the command line that is `buildctl reconcile`. In the console it is Keep its output or Run it again.
 
 #### UNKNOWN_EXTERNAL_OPERATION {#UNKNOWN_EXTERNAL_OPERATION signal=unknown}
 
-An agent call was started and its outcome was never recorded.
+An agent call stopped and buildctl can't tell if it finished. It was started and its outcome was never recorded.
 
-**Clear it:** `buildctl reconcile --operation <id> --action accept-output` to keep the output it left, or `--action authorize-retry` to discard it and pay for a new call.
+**Clear it:** look at what it left. `buildctl reconcile --operation <id> --action accept-output` keeps the output it left. `--action authorize-retry` throws it away and pays for a new call.
 
 #### OPERATION_TIMEOUT_UNKNOWN {#OPERATION_TIMEOUT_UNKNOWN signal=unknown}
 
-An agent call timed out, so its outcome is unknown.
+An agent call ran out of time, and buildctl can't tell if it finished.
 
-**Clear it:** `buildctl reconcile --operation <id> --action accept-output` to keep the output it left, or `--action authorize-retry` to discard it and pay for a new call.
+**Clear it:** look at what it left. `buildctl reconcile --operation <id> --action accept-output` keeps the output it left. `--action authorize-retry` throws it away and pays for a new call.
 
 #### STALE_RUN_UNKNOWN_OPERATION {#STALE_RUN_UNKNOWN_OPERATION signal=unknown}
 
-The last run died with agent calls in flight.
+The last run died while agents were working.
 
-**Clear it:** reconcile each unknown call with `buildctl reconcile --operation <id> --action <accept-output or authorize-retry>`, then `buildctl start`.
+**Clear it:** for each unfinished agent call, keep its output or run it again with `buildctl reconcile --operation <id> --action <accept-output or authorize-retry>`. Then `buildctl start`.
 
-### Ceilings {#stops-ceilings}
+### Limits reached {#stops-ceilings}
 
-A ceiling stops the build when a limit is hit. `buildctl retry --authorize-extra-attempt --nonce <n>` buys exactly one more pass past that ceiling, for that phase only, and the grant is spent on use. Or fix the cause first.
+This phase hit a limit: too many retries, fix rounds or reviews, or too many failures in a row. `buildctl retry --authorize-extra-attempt --nonce <n>` allows one extra try past that limit, for that phase only, and it's used up when that try starts. In the console it is Allow one extra try. Or fix the cause first.
 
 #### PHASE_ATTEMPTS_EXHAUSTED {#PHASE_ATTEMPTS_EXHAUSTED signal=danger}
 
-A new attempt would exceed `max_phase_attempts`.
+A new try would go over `max_phase_attempts`.
 
-**Clear it:** `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`, buys one more attempt. Or fix the cause first.
+**Clear it:** `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`, allows one more try. Or fix the cause first.
 
 #### REMEDIATION_ATTEMPTS_EXHAUSTED {#REMEDIATION_ATTEMPTS_EXHAUSTED signal=danger}
 
-Another remediation lap would exceed the phase's `max_remediation_attempts` for this attempt, after a failed gate or to build an agreed debate decision. When review findings use up the laps, the phase stops at [REVIEW_BLOCKED](#REVIEW_BLOCKED) instead.
+Another fix round would go over the phase's `max_remediation_attempts` for this try, after failing tests or to build an agreed debate decision. When review findings use up the fix rounds, the phase stops at [REVIEW_BLOCKED](#REVIEW_BLOCKED) instead.
 
-**Clear it:** `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`. The retry is a fresh attempt, and each attempt counts its own remediation laps, so it gets the full allowance. Or fix the cause first.
+**Clear it:** `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`. The retry is a fresh try, and each try counts its own fix rounds, so it gets the full allowance. Or fix the cause first.
 
 #### DOCUMENTATION_ATTEMPTS_EXHAUSTED {#DOCUMENTATION_ATTEMPTS_EXHAUSTED signal=danger}
 
-The [documenter](#documentation) was sent back `documentation.max_attempts` times in this attempt, by failed documentation gates or by review findings on documentation, and still did not clear them. Each send-back is in the audit log as `documentation_remediation`, and each gate result is in the phase artifacts as `DOC_GATE_RESULT`.
+The [docs writer](#documentation) was sent back `documentation.max_attempts` times in this try, by failing docs checks or by review findings on the docs, and still didn't clear them. Each send-back is in the history log as `documentation_remediation`, and each check result is in the phase's files as `DOC_GATE_RESULT`.
 
-**Clear it:** read the last gate result or review, fix the cause if it is outside the documenter's reach (a governed file, a wrong `documentation.paths`), then `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`.
+**Clear it:** read the last check result or review. If the cause is outside the docs writer's reach (a pinned file, a wrong `documentation.paths`), fix it. Then `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`.
 
 #### SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED {#SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED signal=danger}
 
-Another review would exceed `max_semantic_review_attempts`.
+Another review would go over `max_semantic_review_attempts`.
 
-**Clear it:** `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`, buys one more review. Or fix the cause first.
+**Clear it:** `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`, allows one more review. Or fix the cause first.
 
 #### REVIEW_FORMAT_ATTEMPTS_EXHAUSTED {#REVIEW_FORMAT_ATTEMPTS_EXHAUSTED signal=danger}
 
-The reviewer's report was rejected as malformed `max_review_format_attempts` times. Each rejection's reason is in the audit log as `review_format_rejected`.
+The reviewer's report was rejected as malformed `max_review_format_attempts` times. Each rejection's reason is in the history log as `review_format_rejected`.
 
 **Clear it:** read the reasons, fix the review prompt if it caused them, then `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`.
 
 #### MAX_CONSECUTIVE_FAILURES_EXHAUSTED {#MAX_CONSECUTIVE_FAILURES_EXHAUSTED signal=danger}
 
-The build stopped `max_consecutive_failures` times in a row. The streak counts across phases, and resets when a phase finishes or the grant is bought. Waits do not count. This code replaces the code and detail of the stop that ended the streak, so read `buildctl audit` for the earlier stops in the streak.
+The build stopped `max_consecutive_failures` times in a row. The count runs across phases, and resets when a phase finishes or an extra try is allowed. Waits don't count. This code replaces the code and detail of the stop that ended the run of failures, so read `buildctl audit` for the earlier stops.
 
-**Clear it:** fix what keeps failing, then `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`. Authorizing it also resets the streak.
+**Clear it:** fix what keeps failing, then `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`. Allowing it also resets the count.

@@ -51,6 +51,7 @@ Rules:
 - The draft is for the project's users. Never mention how it was built: no phases, handoffs, findings, reviews, agents or buildctl. Say a limit as a fact about the software.
 - `body` starts with its first paragraph: no top-level `#` title (that is `title`) and no known-limits section (the limits go in `known_limits`, which is printed after the body).
 - Follow the voice file. Describe; do not persuade. Short sentences.
+- Plain words, one idea per sentence. No em dashes. No filler or marketing words (robust, seamless, comprehensive, leverage, ensure, simply, crucial, delve). Where the voice file says otherwise, the voice file wins.
 - Return only the JSON object below, with no Markdown fence or commentary.
 """
 

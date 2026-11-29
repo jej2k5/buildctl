@@ -9,7 +9,7 @@ Run these from inside the repository you want built. buildctl finds the Git topl
 #    then review that commit yourself.
 git add build.yaml prompts/ && git commit -m "Roadmap"
 
-# 2. Trust that exact commit. Typing the SHA twice is deliberate.
+# 2. Pin that exact commit. Typing the SHA twice is deliberate.
 buildctl trust init --to "$(git rev-parse HEAD)" \
                     --confirm "$(git rev-parse HEAD)"
 
@@ -63,7 +63,7 @@ Elsewhere:
 - **Debian with user namespaces disabled:** `sudo sysctl -w kernel.unprivileged_userns_clone=1`.
 - **Ubuntu 22.04 and RHEL 9** ship bubblewrap 0.6, which is too old. Install a newer bubblewrap, or upgrade the host.
 - **Inside a container,** the default seccomp profile blocks namespaces. Start the container with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`, or run it under gVisor or Sysbox. On Kubernetes, set the same through the pod's `securityContext`. If the host is Ubuntu 24.04, those flags are not enough: also load the AppArmor profile above **on the host**.
-- **If you use the system Python** for acceptance commands, install `python3-venv` as well. Without it, gates cannot build the product environment.
+- **If you use the system Python** for acceptance commands, install `python3-venv` as well. Without it, the tests can't build the product environment.
 
 Two things differ from macOS:
 
@@ -85,4 +85,4 @@ buildctl-ui --demo running      # a phase in flight
 buildctl-ui tui --demo ceiling  # the same, in the terminal
 ```
 
-The other scenarios are `unknown`, `debate` (a debate waiting for your decision), `docs` (a documenter that went out of scope), `drafts` (release drafts to read and sign) and `fresh`. Without a name, `--demo` opens `blocked`. Demo builds refuse anything that would pin trust or spend money.
+The other scenarios are `unknown`, `debate` (a debate waiting for your decision), `docs` (a docs writer that changed files outside the docs folders), `drafts` (release drafts to read and sign) and `fresh`. Without a name, `--demo` opens `blocked`. Demo builds refuse anything that would pin a commit or spend money.
