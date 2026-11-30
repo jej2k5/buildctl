@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -197,6 +198,14 @@ class RoleRunner:
                 raise
         elif auth_mode not in {"environment", "host_cli", "none"}:
             raise AgentError(f"{role.upper()}_AUTH_MODE_INVALID")
+        # Claude and Codex read the prompt from standard input, so a large review prompt never
+        # meets the operating system's limit on command-line length (1 MB on macOS).
+        configured, stdin_prompt = prompt_on_stdin(configured)
+        prompt_file = None
+        if stdin_prompt:
+            prompt_file = runtime_root / "prompt.txt"
+            prompt_file.write_text(prompt)
+            prompt_file.chmod(0o600)
         argv = [executable, *configured[1:]]
         argv = [part.format(prompt=prompt, output=str(agent_output)) for part in argv]
         # Pinned skills, copied from the trusted snapshot into this call's own scratch space. A
@@ -251,10 +260,12 @@ class RoleRunner:
                     env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
             if self.evidence is not None:
                 return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
-                                          agent_output, labelled, secrets, before_digest, offered)
-            # stdin closed: `codex exec` reads a non-terminal stdin to its end before starting.
-            completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
-                                    timeout=max(0.01, timeout), env=env, stdin=subprocess.DEVNULL)
+                                          agent_output, labelled, secrets, before_digest, offered,
+                                          prompt_file=prompt_file)
+            # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
+            with open_stdin(prompt_file) as stdin:
+                completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
+                                        timeout=max(0.01, timeout), env=env, stdin=stdin)
             combined = completed.stdout + completed.stderr
             exposed = classify_secret_exposure(combined, labelled)
             if exposed:
@@ -281,12 +292,14 @@ class RoleRunner:
     def _run_recorded(self, role: str, configured: list[str], executable: str, prompt: str, command: list[str],
                       env: dict[str, str], timeout: float, agent_output: Path, labelled: dict[str, str],
                       secrets: list[str], before_digest: str | None,
-                      offered: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                      offered: list[dict[str, Any]] | None = None,
+                      prompt_file: Path | None = None) -> dict[str, Any]:
         """The same contract as the blocking launch, with every line recorded as it arrives."""
         adapter = adapter_for(configured)
         record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered)
-        result = stream_process(command, cwd=self.context.workspace, env=env, timeout=max(0.01, timeout),
-                                record=record, adapter=adapter, labelled=labelled)
+        with open_stdin(prompt_file) as stdin:
+            result = stream_process(command, cwd=self.context.workspace, env=env, timeout=max(0.01, timeout),
+                                    record=record, adapter=adapter, labelled=labelled, stdin=stdin)
         closed = {"file": record.path.name, "sha256": digest_path(record.path),
                   "lines": record.sequence + 1, "operation": self.evidence.operation[0]}
         if offered:
@@ -320,6 +333,29 @@ class RoleRunner:
         if before_digest is not None and workspace_digest(self.context.workspace) != before_digest:
             raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
         return load_structured(agent_output, role.upper())
+
+
+def prompt_on_stdin(configured: list[str]) -> tuple[list[str], bool]:
+    """The pinned command with its `{prompt}` argument moved to standard input, for Claude and Codex.
+
+    `claude -p` reads its prompt from stdin when none is given; `codex exec -` reads it from stdin.
+    Other programs (the debate arbiter) keep the prompt as an argument.
+    """
+    kind = skill_set.harness(configured)
+    if "{prompt}" not in configured or kind not in ("claude", "codex"):
+        return list(configured), False
+    if kind == "claude":
+        return [part for part in configured if part != "{prompt}"], True
+    return ["-" if part == "{prompt}" else part for part in configured], True
+
+
+@contextlib.contextmanager
+def open_stdin(prompt_file: Path | None):
+    if prompt_file is None:
+        yield subprocess.DEVNULL
+        return
+    with prompt_file.open("rb") as stream:
+        yield stream
 
 
 TRUSTED_PREAMBLE = """TRUSTED SUPERVISOR INSTRUCTIONS

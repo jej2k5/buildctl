@@ -444,14 +444,14 @@ def _clean_line(stream: str, line: str, labelled: dict[str, str]) -> tuple[str, 
 
 
 def stream_process(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float, record: AgentRecord,
-                   adapter: StreamAdapter, labelled: dict[str, str]) -> StreamResult:
+                   adapter: StreamAdapter, labelled: dict[str, str], stdin: Any = subprocess.DEVNULL) -> StreamResult:
     """Run an agent, writing each line to its record as it arrives.
 
     Any failure to record kills the agent: paying for work nobody can later see is the outcome
     the operator asked to rule out. A timeout is different, because the record of a failed
     operation is still complete.
     """
-    process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    process = subprocess.Popen(command, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, start_new_session=True)
     lines: "queue.Queue[tuple[str, str | None]]" = queue.Queue(maxsize=4096)
     readers = [threading.Thread(target=_reader, args=(stream, name, lines), daemon=True)
