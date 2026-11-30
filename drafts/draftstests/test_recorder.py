@@ -128,6 +128,27 @@ class RecordingTests(unittest.TestCase):
             self.assertTrue((out / "demo.gif").is_file())
         self.assertEqual(json.loads((out / "recording.json").read_text())["isolation"]["loopback"], True)
 
+    def test_a_demo_that_writes_to_home_records_from_inside_the_state_folder(self):
+        """A milestone recording's output sits inside the build's state folder, which the sandbox denies."""
+        if platform.system() != "Darwin":
+            self.skipTest("recording runs on macOS only")
+        workspace = self.root / "workspace"; workspace.mkdir()
+        subprocess.run(["git", "init", "-q", str(workspace)], check=True)
+        (workspace / "server.py").write_text(SERVER)
+        (workspace / "page.html").write_text(PAGE.replace("{secret}", str(self.secret.server_address[1])))
+        control, repo = self.root / "control", self.root / "repo"
+        control.mkdir(mode=0o700); repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        writes = ("import os, runpy, sys, tempfile; "
+                  "open(os.path.join(os.environ['HOME'], 'state'), 'w').write('x'); tempfile.mkdtemp(); "
+                  "sys.argv = ['server.py'] + sys.argv[1:]; runpy.run_path('server.py', run_name='__main__')")
+        demo = Demo(["/usr/bin/python3", "-c", writes, "{port}", "page.html"], timeout_seconds=30, viewport=(800, 600))
+        scenario = {"title": "Count words", "steps": [{"name": "The demo opens", "open": "/", "expect": "Wordtally demo", "hold": 0.2}]}
+        out = control / "drafts" / "run" / "demo"
+        summary = record(demo, scenario, workspace, out, control_root=control, repo=repo)
+        self.assertTrue(summary["passed"], json.dumps(summary["steps"], indent=1))
+        self.assertFalse((out / "home").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

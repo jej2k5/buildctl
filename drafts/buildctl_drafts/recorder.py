@@ -362,8 +362,12 @@ def record(demo: Demo, scenario: dict[str, Any], workspace: Path, out: Path, *, 
 
     backend = backend or production_backend()
     out.mkdir(parents=True, exist_ok=True)
-    home = out / "home"; home.mkdir(exist_ok=True)
-    context = IsolationContext("demo", workspace, control_root, repo, True, out, home, False, loopback=True)
+    # The demo's own scratch lives outside the build's state folder: the sandbox denies that whole
+    # folder, and a milestone recording's `out` sits inside it, so a demo that writes to HOME or
+    # TMPDIR (wyrit's does) would fail to start.
+    scratch = Path(tempfile.mkdtemp(prefix="buildctl-demo-"))
+    home = scratch / "home"; home.mkdir()
+    context = IsolationContext("demo", workspace, control_root, repo, True, scratch, home, False, loopback=True)
     env = sanitized_environment("demo", home=home)
     if platform.system() == "Linux":
         raise RecordError(LINUX_UNSUPPORTED)
@@ -377,7 +381,7 @@ def record(demo: Demo, scenario: dict[str, Any], workspace: Path, out: Path, *, 
         steps = drive(chrome, url, scenario, out, demo.viewport)
     finally:
         chrome.close(); stop(process); shutil.rmtree(profile, ignore_errors=True)
-    shutil.rmtree(home, ignore_errors=True)  # the demo's scratch (a whole fixture repository, for some demos)
+    shutil.rmtree(scratch, ignore_errors=True)  # the demo's scratch (a whole fixture repository, for some demos)
     gif = make_gif(out, demo.viewport)
     summary = {"title": scenario["title"], "steps": steps, "passed": all(item["ok"] for item in steps),
                "gif": gif.name if gif else None, "seconds": round(time.time() - started, 1),
