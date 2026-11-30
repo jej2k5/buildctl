@@ -536,8 +536,11 @@ class ActivityTests(Harness):
 
 
 REVIEWER = """
-import json, re, sys
-prompt = sys.argv[sys.argv.index('-p') + 1]
+import json, os, re, sys
+# buildctl hands a program named claude its prompt on standard input; others get it after -p.
+after = sys.argv[sys.argv.index('-p') + 1]
+prompt = sys.stdin.read() if os.path.basename(sys.argv[0]) == 'claude' else after
+assert 'TRUSTED DELTA BINDING' not in after or os.path.basename(sys.argv[0]) != 'claude'
 binding = json.JSONDecoder().raw_decode(prompt[prompt.index('TRUSTED DELTA BINDING\\n{') + 22:])[0]
 coverage = [{"path": item["path"], "digest": item["digest"], "change_type": item["change_type"],
              "disposition": binding["disposition_for_path_with_no_finding"], "finding_refs": [], "unreviewed": False}
