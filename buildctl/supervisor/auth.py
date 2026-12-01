@@ -60,7 +60,9 @@ class AuthPreflight:
         codex_result = parse_codex_status((codex.stdout or "") + (codex.stderr or ""), codex.returncode)
         claude = _run(["claude", "auth", "status", "--json"], self.runner, "anthropic", "claude auth login")
         claude_result = parse_claude_status(claude.stdout, claude.returncode)
-        return {"status": "PASS", "implementer": codex_result, "reviewer": claude_result}
+        # By program as well as by the default roles, since either CLI can fill either role.
+        return {"status": "PASS", "implementer": codex_result, "reviewer": claude_result,
+                "codex": codex_result, "claude": claude_result}
 
 
 def _read_codex_auth(host_home: Path | None = None) -> tuple[Path, bytes, dict[str, Any]]:

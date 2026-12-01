@@ -22,7 +22,9 @@ class AgentError(RuntimeError):
 
 
 # Roles that write the workspace with a Codex login staged into their isolated HOME.
-STAGED_CODEX_ROLES = ("implementer", "documenter")
+# Codex logged in through its CLI (host_cli), in any role, gets its login staged into the role's
+# isolated home. Claude logged in through its CLI can only be the read-only reviewer, which runs
+# under the host-session profile; config validation refuses it for a writing role.
 
 
 # Bounded length for the redacted provider reason carried on a process failure.
@@ -180,16 +182,21 @@ class RoleRunner:
         agent_output = operation_output_path(self.context.workspace, output)
         runtime_root = agent_output.parent; runtime_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         auth_mode = role_config.get("auth_mode", "environment")
-        # Explicit MVP exception: the host-authenticated reviewer is read-only by pinned
+        cli = skill_set.harness(configured)
+        # Explicit exception: a Claude reviewer logged in through its CLI is read-only by pinned
         # command (--tools Read,Grep,Glob, --no-session-persistence) and must resolve the
-        # operator's interactive `claude auth login` session, which requires the real HOME
-        # and an unwrapped process. Implementer and gate launch paths are unchanged.
-        host_authenticated_reviewer = role == "reviewer" and auth_mode == "host_cli"
+        # operator's interactive `claude auth login` session, which requires the real HOME.
+        # It runs under the host-session profile. A Claude role that writes never does.
+        host_authenticated_reviewer = role == "reviewer" and auth_mode == "host_cli" and cli != "codex"
+        if auth_mode == "host_cli" and cli == "claude" and role != "reviewer":
+            raise AgentError(f"{role.upper()}_HOST_CLI_UNSUPPORTED:a Claude {role} needs auth_mode environment")
+        # An unrecognised CLI keeps the old default: a writing role logged in through its CLI is Codex.
+        staged_codex = auth_mode == "host_cli" and (cli == "codex" or (cli is None and role in ("implementer", "documenter")))
         isolated_home = runtime_root / "home"
         if not host_authenticated_reviewer:
             isolated_home.mkdir(mode=0o700)
         staged_secrets: dict[str, str] = {}
-        if auth_mode == "host_cli" and role in STAGED_CODEX_ROLES:
+        if staged_codex:
             cleanup_staged_auth(isolated_home)
             try:
                 _, staged_secrets = stage_codex_auth(isolated_home, self.context.host_home)
@@ -256,7 +263,7 @@ class RoleRunner:
                 # The agent runs with the workspace as its cwd and freely runs Python while
                 # implementing, so it — not just the gate — leaves bytecode beside the sources.
                 env = suppress_ephemeral_artifacts(sanitized_environment(role, credentials, home=isolated_home))
-                if auth_mode == "host_cli":
+                if staged_codex:
                     env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
             if self.evidence is not None:
                 return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
@@ -286,7 +293,7 @@ class RoleRunner:
                 raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
             return load_structured(agent_output, role.upper())
         finally:
-            if auth_mode == "host_cli" and role in STAGED_CODEX_ROLES:
+            if staged_codex:
                 cleanup_staged_auth(isolated_home)
 
     def _run_recorded(self, role: str, configured: list[str], executable: str, prompt: str, command: list[str],

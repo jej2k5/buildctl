@@ -30,7 +30,7 @@ buildctl start
 
 - macOS, where agents run under `sandbox-exec`, or Linux, where they run under bubblewrap 0.8.0 or newer. Linux needs some setup first: see [Running on Linux](#linux).
 - Python 3.11 or newer.
-- The `codex` CLI (the implementer) and the `claude` CLI (the reviewer). On macOS, log both in: `codex login`, `claude auth login`. On Linux, give them API keys instead.
+- The `codex` CLI (the implementer) and the `claude` CLI (the reviewer). On macOS, log both in: `codex login`, `claude auth login`. On Linux, give them API keys instead. The roles can also be swapped; see [Swapping the roles](#swap-roles).
 
 ### Install {#install}
 

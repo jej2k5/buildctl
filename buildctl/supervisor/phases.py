@@ -152,22 +152,9 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
             raise ConfigurationError(f"role {name} host_cli authentication cannot use credential_env")
         if role["auth_mode"] == "none" and role["credential_env"]:
             raise ConfigurationError(f"role {name} none authentication cannot use credential_env")
-    if roles["implementer"].get("auth_mode") == "host_cli" and "--ignore-user-config" not in roles["implementer"]["command"]:
-        raise ConfigurationError("host_cli Codex implementer must ignore ambient user config")
-    # The documenter writes, so host_cli means the staged Codex login, the same as the implementer.
-    if roles.get("documenter", {}).get("auth_mode") == "host_cli" and \
-            "--ignore-user-config" not in roles["documenter"]["command"]:
-        raise ConfigurationError("host_cli documenter must be a Codex command that ignores ambient user config")
+    validate_role_harnesses(roles)
     if roles["reviewer"].get("protocol_version") != REVIEW_PROTOCOL_VERSION:
         raise ConfigurationError(f"reviewer protocol_version must be {REVIEW_PROTOCOL_VERSION}")
-    if roles["reviewer"].get("auth_mode") == "host_cli":
-        reviewer_command = roles["reviewer"].get("command", [])
-        forbidden = {"Bash", "Edit", "Write", "NotebookEdit", "Web", "MCP"}
-        command_text = " ".join(str(item) for item in reviewer_command)
-        if "--no-session-persistence" not in reviewer_command or "--tools" not in reviewer_command:
-            raise ConfigurationError("reviewer must be non-persistent and tool-restricted")
-        if any(tool in command_text for tool in forbidden):
-            raise ConfigurationError("reviewer command contains a mutation capability")
     evidence_problems = validate_evidence_config(config)
     if evidence_problems:
         raise ConfigurationError("; ".join(evidence_problems))
@@ -202,6 +189,87 @@ def _governed_file(root: Path, path: Any, documents: tuple[str, ...], what: str)
                                  f"governance_documents): {path}")
     if not target.is_file():
         raise ConfigurationError(f"{what} not found: {path}")
+
+
+CLAUDE_UNATTENDED = ("--dangerously-skip-permissions",)
+REVIEWER_FORBIDDEN_TOOLS = {"Bash", "Edit", "Write", "NotebookEdit", "Web", "MCP"}
+CODEX_WRITE_SANDBOXES = {"workspace-write", "danger-full-access"}
+
+
+def _claude_unattended(command: list[Any]) -> bool:
+    """A writing Claude role runs headless, so it must not stop at a permission prompt."""
+    if any(flag in command for flag in CLAUDE_UNATTENDED):
+        return True
+    return any(a == "--permission-mode" and b == "bypassPermissions" for a, b in zip(command, command[1:])) \
+        or "--permission-mode=bypassPermissions" in command
+
+
+def _codex_sandbox_mode(command: list[Any]) -> str | None:
+    for a, b in zip(command, command[1:]):
+        if a in ("--sandbox", "-s"):
+            return str(b)
+    for item in command:
+        if str(item).startswith("--sandbox="):
+            return str(item).split("=", 1)[1]
+    return None
+
+
+def validate_role_harnesses(roles: dict[str, Any]) -> None:
+    """Either CLI can fill either role. What each must prove depends on the CLI, not the role.
+
+    - Codex in any role, logged in through the CLI (host_cli): `--ignore-user-config`, so the
+      operator's own Codex config never reaches the build. Its login is staged into the role's
+      isolated home.
+    - Claude in a writing role (implementer, documenter): unattended permissions, and never
+      host_cli. A Claude login is only usable with the operator's real home folder readable,
+      which a role that writes files and runs commands must not have. Use auth_mode
+      environment with a token from `claude setup-token` in CLAUDE_CODE_OAUTH_TOKEN instead.
+    - Claude as reviewer: non-persistent and limited to read-only tools, as before.
+    - Codex as reviewer: buildctl's sandbox makes the workspace read-only, as for debate turns.
+      Codex's own sandbox must not be set to a mode that writes.
+    """
+    for name in ("implementer", "documenter"):
+        role = roles.get(name)
+        if not role:
+            continue
+        command = role.get("command", [])
+        cli = skills.harness(command)
+        if cli == "claude":
+            if role.get("auth_mode") == "host_cli":
+                raise ConfigurationError(
+                    f"{name}: a Claude {name} cannot use auth_mode host_cli, because a Claude login is only "
+                    "usable with your home folder readable and this role writes files and runs commands. Use "
+                    "auth_mode environment with credential_env [\"CLAUDE_CODE_OAUTH_TOKEN\"], set from "
+                    "`claude setup-token`")
+            if not _claude_unattended(command):
+                raise ConfigurationError(
+                    f"{name}: a Claude {name} runs unattended, so its command needs "
+                    "--permission-mode bypassPermissions (buildctl's sandbox is what contains it)")
+        elif role.get("auth_mode") == "host_cli" and "--ignore-user-config" not in command:
+            raise ConfigurationError("host_cli Codex implementer must ignore ambient user config" if name == "implementer"
+                                     else "host_cli documenter must be a Codex command that ignores ambient user config")
+    reviewer = roles["reviewer"]
+    command = reviewer.get("command", [])
+    if skills.harness(command) == "codex":
+        if reviewer.get("auth_mode") == "host_cli" and "--ignore-user-config" not in command:
+            raise ConfigurationError("host_cli Codex reviewer must ignore ambient user config")
+        if _codex_sandbox_mode(command) in CODEX_WRITE_SANDBOXES:
+            raise ConfigurationError("reviewer command contains a mutation capability")
+    elif reviewer.get("auth_mode") == "host_cli":
+        command_text = " ".join(str(item) for item in command)
+        if "--no-session-persistence" not in command or "--tools" not in command:
+            raise ConfigurationError("reviewer must be non-persistent and tool-restricted")
+        if any(tool in command_text for tool in REVIEWER_FORBIDDEN_TOOLS):
+            raise ConfigurationError("reviewer command contains a mutation capability")
+
+
+def same_cli_note(roles: dict[str, Any]) -> str | None:
+    """A note, not an error: buildctl's second opinion is worth most from a different program."""
+    builder, reviewer = (skills.harness(roles.get(name, {}).get("command", [])) for name in ("implementer", "reviewer"))
+    if builder and builder == reviewer:
+        return (f"the implementer and the reviewer both run {builder}; a review from a different program "
+                "catches more of the implementer's blind spots")
+    return None
 
 
 def validate_governed_inputs(config: dict[str, Any], root: Path) -> None:
