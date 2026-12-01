@@ -30,7 +30,7 @@ from .supervisor.git import Delta, GitManager, GitSafetyError
 from .supervisor.isolation import (FakeIsolationBackend, IsolationBackend, IsolationContext,
                                    IsolationError, conformance_record, production_backend,
                                    require_fresh_conformance, verify_backend)
-from .supervisor.phases import ConfigurationError, Phase, load_config, phases_from, resolve_until
+from .supervisor.phases import ConfigurationError, Phase, load_config, phases_from, resolve_until, same_cli_note
 from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED_STATUS, SEVERITY,
                                 ReviewValidationError, accumulate_findings,
                                 open_finding_obligations, operator_rulings, realign_findings_to_delta,
@@ -885,15 +885,19 @@ class Supervisor:
             return
         if mode == "host_cli":
             result = AuthPreflight(self.runner, self.config).check()
-            # The documenter writes like the implementer and uses the same staged Codex login.
-            if role in {"implementer", "documenter"} and not result.get("implementer", {}).get("authenticated"):
-                raise AuthenticationRequired("openai", "codex login")
-            if role in {"implementer", "documenter"}:
+            cli = skills.harness(role_config.get("command", []))
+            if role not in {"implementer", "reviewer", "documenter"}:
+                raise HostAuthUnsupported(f"{role} host_cli authentication is unsupported")
+            # Codex in any role uses its staged login; a Claude login serves only the reviewer.
+            if cli == "codex" or (cli is None and role in {"implementer", "documenter"}):
+                if not result.get("codex", result.get("implementer", {})).get("authenticated"):
+                    raise AuthenticationRequired("openai", "codex login")
                 validate_codex_auth()
                 return
             if role == "reviewer":
                 return
-            raise HostAuthUnsupported(f"{role} host_cli authentication is unsupported")
+            raise HostAuthUnsupported(f"a Claude {role} cannot use host_cli; use auth_mode environment "
+                                      "with CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`")
         raise HostAuthUnsupported(f"{role} authentication mode is unsupported")
 
     def _gate_operation(self, state: BuildState, phase: Phase, gate_runner: MechanicalGates, output: Path,
@@ -1516,6 +1520,9 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
         print(f"build.yaml: valid ({len(config['phases'])} phases; {source})")
         for warning in documentation.warnings(config):
             print(f"warning: {warning}")
+        note = same_cli_note(config["roles"])
+        if note:
+            print(f"note: {note}")
         return 0
     if args.command == "inspect":
         print(json.dumps(inspect_build(root, control_root), indent=2, sort_keys=True)); return 0

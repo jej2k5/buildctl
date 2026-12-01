@@ -64,6 +64,26 @@ Three optional parts are left out. A phase may set `"documentation": false` to s
 
 The example is a macOS config. On Linux, set each role's `auth_mode` to `environment` and name its API key in `credential_env`: `host_cli` is refused there. See [Running on Linux](#linux).
 
+### Swapping the roles {#swap-roles}
+
+Either CLI can build and either can review. Swap them when one has hit its usage limit, or when you want the other program's judgment on the code. What each program needs depends on the program, not the role:
+
+- **Claude as the implementer (or documenter)** logs in with a token, never your `claude auth login` session. That session only works with your home folder readable, and a role that writes files and runs commands must not see it. Run `claude setup-token` once (it needs a Claude subscription), export the token as `CLAUDE_CODE_OAUTH_TOKEN`, and use:
+
+  ```json
+  "implementer": {
+    "vendor": "anthropic", "model_family": "claude", "prompt_lineage": "v1",
+    "network": true, "auth_mode": "environment", "credential_env": ["CLAUDE_CODE_OAUTH_TOKEN"],
+    "command": ["claude", "-p", "{prompt}", "--permission-mode", "bypassPermissions",
+                "--output-format", "stream-json", "--verbose"]
+  }
+  ```
+
+  `--permission-mode bypassPermissions` plays the part of Codex's bypass flag: the run is unattended, and buildctl's sandbox is what holds it. Its final message is the phase result.
+- **Codex as the reviewer** uses your `codex login`, staged into the role's own home as it is for the implementer. buildctl's sandbox makes the workspace read-only, as it does for debate turns, and a review that changes it anyway fails with `REVIEWER_MUTATED_WORKSPACE`. Use the implementer's Codex command with the reviewer's `protocol_version`, `model_family` and context; a Codex `--sandbox` mode that writes is refused.
+
+`buildctl validate` adds a note when both roles run the same program: the review is worth most from a different one. Pin the commit after changing roles, as for any `build.yaml` change.
+
 ### Phase prompts {#phase-prompts}
 
 A phase prompt is a Markdown file that tells the implementer what to build. Good prompts name what already exists, what to add, which paths the phase may change, and what the handoff must record. The implementer also receives the phase's acceptance contract, so the prompt doesn't need to repeat the test commands.
