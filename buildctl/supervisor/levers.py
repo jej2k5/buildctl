@@ -72,7 +72,11 @@ def approval_is_current(state: BuildState) -> bool:
 
 def is_awaiting_decision(state: BuildState) -> bool:
     pending = state.pending_debate
-    return bool(pending) and pending.answer is None and state.escalation_code == "DEBATE_AWAITING_DECISION"
+    if not pending or pending.answer is not None:
+        return False
+    if pending.interactive:
+        return state.escalation_code == "DEBATE_REQUIRES_HUMAN"
+    return state.escalation_code == "DEBATE_AWAITING_DECISION"
 
 
 def decision_is_current(state: BuildState) -> bool:
@@ -208,8 +212,10 @@ def levers(state: BuildState, facts: dict[str, Any]) -> list[dict[str, Any]]:
                        f"phase {debate.phase}, debate {debate.debate}"),
             _condition("current", "Nothing has changed since the debate stopped", decision_is_current(state),
                        f"stopped at state version {debate.state_generation + 1}, now {decision_generation(state)}"),
-        ], summary=f"The agents did not agree on {len(debate.finding_ids)} finding(s) in phase {debate.phase}. "
-                   "Rule on them. The same try picks up with your answer."))
+        ], summary=(f"The review sent {len(debate.finding_ids)} finding(s) in phase {debate.phase} to a debate. "
+                    if debate.interactive else
+                    f"The agents did not agree on {len(debate.finding_ids)} finding(s) in phase {debate.phase}. ")
+                   + "Rule on them. The same try picks up with your answer."))
 
     stopped = is_stopped(state) and not requirement
     if is_ceiling(state):

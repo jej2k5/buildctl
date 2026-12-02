@@ -18,7 +18,7 @@ from .supervisor.auth import AuthPreflight, AuthenticationRequired, HostAuthUnsu
 from .supervisor.budget import BudgetLedger, LimitExceeded, configured_cost
 from .supervisor.claude import ClaudeAdapter
 from .supervisor.codex import CodexAdapter
-from .supervisor.debate import (DebateAdapter, DebateRequiresHuman, debate_mode, max_turns, operator_result,
+from .supervisor.debate import (OPERATOR_ANSWERS, DebateAdapter, DebateRequiresHuman, debate_mode, max_turns, operator_result,
                                 outcome as debate_outcome, side_for_turn, transcript_entry, turn_prompt,
                                 validate_debate_result, validate_turn, write_adr)
 from .supervisor.evidence import (EvidenceBranch, EvidenceError, EvidenceStore, NO_RECEIPT, RecordIncomplete,
@@ -353,6 +353,18 @@ class Supervisor:
             state.escalation_code = state.escalation_detail = None
             self.store.event(state, "checkpoint_approved", scope=vars(requirement))
 
+    def _await_interactive_decision(self, state: BuildState, phase: Phase, request_path: Path) -> None:
+        """Record an interactive arbiter's request as a decision the operator can make in the console."""
+        try:
+            request = json.loads(request_path.read_text())
+        except (OSError, ValueError):
+            return  # no readable request: the stop still names the file, and a hand-written result works
+        findings = [str(item.get("id")) for item in request.get("findings", []) if isinstance(item, dict)]
+        state.pending_debate = DebateDecision(
+            phase.number, state.phase_attempts[str(phase.number)], state.debate_attempts.get(str(phase.number), 0),
+            findings, str(request.get("evidence_digest", "")), state.base_sha or "", state.governance_sha or "",
+            state.generation, secrets.token_hex(16), interactive=True)
+
     def decide_debate(self, answer: str, text: str, nonce: str) -> None:
         """The operator settles a debate the agents could not. The same attempt resumes with it."""
         with self.store.lock():
@@ -366,7 +378,23 @@ class Supervisor:
                 raise RuntimeError("this decision is stale: the build changed after the debate stopped; reload and decide again")
             text = redact(text, limit=4000)
             operator_result(answer, text, [])  # refuses an unknown answer, or "own" with no text
-            pending.answer, pending.text = answer, text
+            if pending.interactive:
+                # Answer the request the way an outside arbiter would: write its result file. The
+                # same attempt then consumes it on the next start, so nothing is rebuilt.
+                request_path = self.control_root / "artifacts" / f"phase-{pending.phase}" / "DEBATE_REQUEST.json"
+                request = json.loads(request_path.read_text())
+                findings = [item for item in request.get("findings", []) if isinstance(item, dict)]
+                result = operator_result(answer, text, findings)
+                validate_debate_result(result)
+                output = Path(request["output_path"])
+                if output.exists():
+                    raise RuntimeError(f"a debate result is already written at {output}; run retry to use it, "
+                                       "or delete it to decide here")
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(json.dumps(result, indent=2) + "\n")
+                state.pending_debate = None
+            else:
+                pending.answer, pending.text = answer, text
             state.status = "idle"
             state.escalation_code = state.escalation_detail = None
             # The wait was yours, not the phase's: the attempt resumes with its full time.
@@ -835,6 +863,9 @@ class Supervisor:
             operation.status, operation.detail_code = "failed", str(exc)
             self.store.event(state, "operation_failed", operation=operation_id, code=operation.detail_code,
                              diagnostic=str(exc))
+            # Bind the wait like an approval, so the console can offer Decide for it: the same
+            # record, nonce and staleness checks as a debate the agents could not settle.
+            self._await_interactive_decision(state, phase, Path(exc.request))
             self._escalate(state, "DEBATE_REQUIRES_HUMAN", str(exc.request))
         except AgentError as exc:
             # RoleRunner has already redacted staged/configured secrets out of this message;
@@ -1278,7 +1309,8 @@ class Supervisor:
         if result["status"] != "agreement":
             self._escalate(state, "DEBATE_UNRESOLVED", result["status"])
         paths["adr_proposal"].parent.mkdir(parents=True, exist_ok=True)
-        write_adr(paths["adr_proposal"], {"title": f"Phase {phase.number} decision",
+        decided_by = "operator" if result["human_decisions"][:1] and result["human_decisions"][0] in OPERATOR_ANSWERS else "agents"
+        write_adr(paths["adr_proposal"], {"title": f"Phase {phase.number} decision", "decided_by": decided_by,
                   "debate_id": f"phase-{phase.number}", "governance_sha": state.governance_sha,
                   "base_sha": state.base_sha, "evidence_digest": request["evidence_digest"],
                   "finding_ids": [item["id"] for item in request["findings"]]}, result)

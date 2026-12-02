@@ -17,7 +17,8 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.theme import Theme
-from textual.widgets import Button, DataTable, Footer, Input, Label, Static, TabbedContent, TabPane
+from textual.widgets import (Button, DataTable, Footer, Input, Label, RadioButton, RadioSet, Static, TabbedContent,
+                             TabPane, TextArea)
 
 from .actions import Build, Refused
 from .words import (FINDING_STATUS_WORDS, OP_STATUS_WORDS, TREATMENT_WORDS, VERDICT_WORDS, config_source, event_words,
@@ -34,7 +35,11 @@ THEME = Theme(name="interlocking", primary="#46514b", secondary="#2a322e", accen
 WORDS = {"danger": "stopped", "caution": "waiting for you", "clear": "clear", "unknown": "may not have finished",
          "occupied": "in progress", "pending": "not started"}
 PRIMARY = ("start", "recover", "pause", "resume", "approve", "grant", "retry", "reconcile-accept", "reconcile-retry")
-STOP_LEVERS = ("approve", "grant", "retry", "reconcile-accept", "reconcile-retry", "recover")
+STOP_LEVERS = ("approve", "decide", "grant", "retry", "reconcile-accept", "reconcile-retry", "recover")
+# The same three rulings, in the same words, as the web console's Decide form.
+ANSWERS = (("finding-stands", "The finding stands", "The builder makes the changes the findings require."),
+           ("code-stands", "The code stands", "The findings close. The phase is reviewed once more, then commits."),
+           ("own", "My own ruling", "The builder implements what you write below."))
 SETUP_LEVERS = ("trust", "isolation", "auth", "bootstrap")
 
 
@@ -150,6 +155,55 @@ class Confirm(ModalScreen[str | None]):
     @on(Button.Pressed, "#sign")
     def sign(self) -> None:
         self.dismiss(self.query_one("#typed", Input).value)
+
+    @on(Button.Pressed, "#cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class Decide(ModalScreen[tuple[str, str] | None]):
+    """Rule on a debate: one of three answers, and text (required for your own ruling)."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, lever: dict[str, Any]):
+        super().__init__()
+        self.lever = lever
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="ceremony"):
+            yield Label("[b]Decide the debate[/b]")
+            yield Static(escape(self.lever["summary"]), classes="muted")
+            with RadioSet(id="answer"):
+                for key, label, hint in ANSWERS:
+                    yield RadioButton(f"{label}  [dim]{escape(hint)}[/dim]", name=key)
+            yield Label("A note for the record (optional)", id="text-label")
+            yield TextArea(id="text")
+            yield Static("It's saved as a decision record marked \"Decided by: operator\". "
+                         "If the build moves on before you confirm, buildctl refuses it.", id="hint", classes="muted")
+            with Horizontal(classes="buttons"):
+                yield Button("Record my decision", id="sign", variant="primary", disabled=True)
+                yield Button("Cancel", id="cancel")
+
+    def answer(self) -> str | None:
+        pressed = self.query_one("#answer", RadioSet).pressed_button
+        return pressed.name if pressed else None
+
+    def ready(self) -> bool:
+        answer = self.answer()
+        return answer is not None and (answer != "own" or bool(self.query_one("#text", TextArea).text.strip()))
+
+    @on(RadioSet.Changed)
+    @on(TextArea.Changed)
+    def changed(self) -> None:
+        own = self.answer() == "own"
+        self.query_one("#text-label", Label).update("Your ruling (required)" if own else "A note for the record (optional)")
+        self.query_one("#sign", Button).disabled = not self.ready()
+
+    @on(Button.Pressed, "#sign")
+    def sign(self) -> None:
+        if self.ready():
+            self.dismiss((self.answer() or "", self.query_one("#text", TextArea).text.strip()))
 
     @on(Button.Pressed, "#cancel")
     def action_cancel(self) -> None:
@@ -422,6 +476,22 @@ class BuildctlTUI(App[None]):
                 if f.get("required_change"):
                     lines.append(f"           change: {escape(f['required_change'])}")
             widgets.append(Static("\n".join(lines)))
+        debate = (m["current"] or {}).get("debate")
+        if debate and debate.get("awaiting_decision"):
+            lead = ("The review sent these findings to a debate." if debate.get("interactive")
+                    else "The agents didn't agree on these findings.")
+            lines = [f"  {escape(lead)} Decide under What you can do."]
+            for f in debate.get("findings") or []:
+                lines.append(f"  [b]{escape(str(f.get('severity') or ''))}[/b] {escape(str(f.get('path') or ''))}\n"
+                             f"    {escape(str(f.get('claim') or ''))}")
+                if f.get("rationale"):
+                    lines.append(f"    [dim]why:[/dim] {escape(str(f['rationale']))}")
+                if f.get("required_change"):
+                    lines.append(f"    [dim]asks for:[/dim] {escape(str(f['required_change']))}")
+            for turn in debate.get("turns") or []:
+                lines.append(f"  [dim]turn {turn['turn']} · {escape(str(turn['side']))}[/dim]  {escape(str(turn['argument'])[:600])}")
+            widgets.append(Static(f"Debate  [dim]{len(debate.get('findings') or [])} finding(s)[/dim]", classes="h2"))
+            widgets.append(Static("\n".join(lines)))
         widgets.append(Static("What you can do  [dim]only what buildctl will accept right now[/dim]", classes="h2"))
         levers = self.lever_widgets(m, STOP_LEVERS)
         widgets.extend(levers or [Static("Nothing to do here. Fix the cause outside buildctl, then come back.")])
@@ -573,16 +643,19 @@ class BuildctlTUI(App[None]):
         lever = self.levers_by_number.get(int(event.button.id.split("-", 1)[1]))
         if not lever or not lever["enabled"]:
             return
-        if lever["confirm"]:
+        if lever["action"] == "decide":
+            self.push_screen(Decide(lever), lambda ruling: self.pull(lever, "", *ruling) if ruling else None)
+        elif lever["confirm"]:
             self.push_screen(Confirm(lever), lambda typed: self.pull(lever, typed) if typed else None)
         else:
             self.pull(lever, "")
 
     @work(thread=True, exclusive=True, group="pull")
-    def pull(self, lever: dict[str, Any], typed: str) -> None:
+    def pull(self, lever: dict[str, Any], typed: str, answer: str | None = None, text: str = "") -> None:
         generation = self.model["state"]["generation"] if self.model else -1
         try:
-            job = self.build.pull(lever["action"], generation=generation, confirm=typed, operation=lever_operation(lever))
+            job = self.build.pull(lever["action"], generation=generation, confirm=typed, operation=lever_operation(lever),
+                                  answer=answer, text=text)
             command = "buildctl " + " ".join(lever["argv"][:1])
             if job.detached:
                 self.result = f"[{OCCUPIED}]▬[/] Started {command} as pid {job.pid}. It keeps running if you quit."

@@ -26,9 +26,11 @@ A phase's clock, starting commit and pinned commit are set when work starts, aft
 
 #### DEBATE_REQUIRES_HUMAN {#DEBATE_REQUIRES_HUMAN signal=caution}
 
-A debate is set up and waiting for you to run it. This happens with `roles.arbiter.mode: interactive`, when the review sends the phase to a debate. buildctl wrote `DEBATE_REQUEST.json`: the findings to settle, the evidence digest, the exact output format and the `output_path` to write the result to. The stop detail is the request's path, in the phase's `artifacts/phase-N/` directory.
+The review sent findings to a debate, and it waits for your ruling. This happens with `roles.arbiter.mode: interactive`. buildctl wrote `DEBATE_REQUEST.json` in the phase's `artifacts/phase-N/` directory: the findings to settle, the evidence digest, the exact output format and the `output_path` for the result. The stop detail is the request's path.
 
-**Clear it:** run the debate (for example with `agent-debate`), write the result to the request's `output_path`, then `buildctl retry`. A result that agrees becomes an ADR in `decisions/` and is built. One that doesn't stops at [DEBATE_UNRESOLVED](#DEBATE_UNRESOLVED).
+**Clear it:** read the findings in the console's Stop view, or the terminal UI's, then answer. Decide the debate offers the same three answers as [DEBATE_AWAITING_DECISION](#DEBATE_AWAITING_DECISION): the finding stands, the code stands, or your own ruling. On the command line, run `buildctl debate decide --nonce <n> --answer <answer>`, with the nonce from `status`. buildctl writes the result to `output_path` for you. Then run `buildctl start`: the same attempt picks up with your ruling, with a fresh phase time limit, and nothing is rebuilt. The ruling becomes an ADR marked `Decided by: operator`.
+
+You can still answer with your own tool (for example `agent-debate`): write a result in the request's format to `output_path`, then run `retry`. `retry` starts a new attempt, so it rebuilds the phase before using your result; deciding in buildctl doesn't. Once a result file exists, `debate decide` refuses rather than write over it.
 
 This stop is a wait, not a failure: it doesn't count toward `max_consecutive_failures`. The debate call is still charged its configured `operation_cost_usd.debate`. History lists the call as failed until the result is used.
 
@@ -36,7 +38,7 @@ This stop is a wait, not a failure: it doesn't count toward `max_consecutive_fai
 
 The agents argued over the findings and didn't agree. You decide. With `roles.arbiter.mode: debate`, Codex and Claude [debated](#debates) the findings for `limits.max_debate_turns` turns and neither accepted the other's proposal.
 
-**Clear it:** read the debate in the console's Stop view, then answer. In the console, Decide the debate offers three answers. On the command line, `buildctl debate decide --nonce <n> --answer <answer>`, with the nonce from `status`:
+**Clear it:** read the debate in the console's Stop view, or the terminal UI's, then answer. In either, Decide the debate offers three answers. On the command line, `buildctl debate decide --nonce <n> --answer <answer>`, with the nonce from `status`:
 
 - `finding-stands`: the findings stand, and Codex makes the changes they ask for.
 - `code-stands`: the code stands. The findings close as `operator_accepted`, and the phase is reviewed once more before it commits.
