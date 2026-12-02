@@ -594,7 +594,7 @@ class BuildctlTUI(App[None]):
         except Refused as exc:
             self.result = f"[{DANGER}]■[/] {escape(str(exc))}"
         self.fingerprint = ""
-        self.call_from_thread(self.notify, Text.from_markup(self.result.split("\n")[0]), timeout=6)
+        self.call_from_thread(self.notify, self.result.split("\n")[0], timeout=6)
         self.action_refresh()
 
 
