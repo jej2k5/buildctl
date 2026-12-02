@@ -337,13 +337,15 @@ function debatePanel(d) {
   const proposal = (p) => p ? `<div class="proposal"><span class="muted">Proposes</span> ${esc(p.decision)}
     <ul>${(p.finding_dispositions || []).map((f) => `<li><code>${esc(short(f.finding_id))}</code> ${esc(String(f.disposition || "").replace(/_/g, " "))}</li>`).join("")}</ul></div>` : "";
   const findings = d.findings.length ? `<h3>Debated findings</h3><ul class="debated">${d.findings.map((f) =>
-    `<li><b>${esc(f.severity)}</b> <code>${esc(f.path)}</code> ${esc(f.claim)}<br><span class="muted">Asks for:</span> ${esc(f.required_change)}</li>`).join("")}</ul>` : "";
+    `<li><b>${esc(f.severity)}</b> <code>${esc(f.path)}</code> ${esc(f.claim)}${f.rationale ? `<br><span class="muted">Why:</span> ${esc(f.rationale)}` : ""}<br><span class="muted">Asks for:</span> ${esc(f.required_change)}</li>`).join("")}</ul>` : "";
   const turns = d.turns.map((t) => `<li class="turn ${esc(t.side)}"><div class="turn-head"><b>Turn ${t.turn}</b> ${esc(SIDES[t.side] || t.side)}${t.accepted ? ` <span class="tag">accepted the proposal</span>` : ""}</div>
     <p class="argument">${esc(t.argument)}</p>${proposal(t.proposal)}</li>`).join("");
-  const state = d.awaiting_decision ? "The agents didn't agree. Decide under What you can do."
+  const state = d.awaiting_decision
+    ? (d.interactive ? "The review sent these findings to a debate. Decide under What you can do." : "The agents didn't agree. Decide under What you can do.")
     : d.answer ? `You decided: ${esc((ANSWERS.find((a) => a.id === d.answer) || {}).label || d.answer)}.` : "";
-  return `<div class="panel-pad">${state ? `<p>${state}</p>` : ""}${findings}<h3>Debate ${d.number}</h3><ol class="turns">${turns}</ol>
-    <p class="muted">The agents' own words. Each turn is also under What agents did.</p></div>`;
+  const record = d.interactive ? "" : `<h3>Debate ${d.number}</h3><ol class="turns">${turns}</ol>
+    <p class="muted">The agents' own words. Each turn is also under What agents did.</p>`;
+  return `<div class="panel-pad">${state ? `<p>${state}</p>` : ""}${findings}${record}</div>`;
 }
 
 function renderResult(key, { stamp: withStamp = true } = {}) {

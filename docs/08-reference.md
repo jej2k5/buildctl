@@ -16,7 +16,7 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `pause` | Stop starting new work. Refused while a run holds the state lock, so it takes effect between runs. |
 | `resume` | Allow it again. |
 | `approve --nonce <n>` | Approve the pending checkpoint. The nonce comes from `status`. |
-| `debate decide --nonce <n> --answer <answer>` | Settle a debate the agents could not, at [DEBATE_AWAITING_DECISION](#DEBATE_AWAITING_DECISION). The answer is `finding-stands`, `code-stands` or `own`; `--text` carries your ruling (required for `own`) or a note. The nonce comes from `status`. The next `start` resumes the same attempt. |
+| `debate decide --nonce <n> --answer <answer>` | Settle a debate the agents could not, at [DEBATE_AWAITING_DECISION](#DEBATE_AWAITING_DECISION), or one an interactive arbiter left for you, at [DEBATE_REQUIRES_HUMAN](#DEBATE_REQUIRES_HUMAN). The answer is `finding-stands`, `code-stands` or `own`; `--text` carries your ruling (required for `own`) or a note. The nonce comes from `status`. The next `start` resumes the same attempt. |
 | `retry` | Try again after an ordinary failure. Starts a fresh attempt. `--authorize-extra-attempt --nonce <n>` buys exactly one more pass past an exhausted ceiling. At a checkpoint the repository has moved under, it reissues the checkpoint for the current tree instead; see [CHECKPOINT_REQUIRED](#CHECKPOINT_REQUIRED). |
 | `reconcile --operation <id> --action <action>` | Settle an agent call whose outcome is unknown. The action is `accept-output` (keep what it left) or `authorize-retry` (discard it and pay for a new call). |
 | `reject --phase <n> --confirm <n>` | Discard a committed phase that has not merged, such as one waiting at a `merge_policy: human` checkpoint. Its branch is renamed `build/phase-<n>-rejected-<attempt>`, not deleted, so its receipt stays verifiable. The next run builds a fresh attempt from the integration branch. `--reason` goes in the audit log. Refused once the phase is on the integration branch; use `reopen` then. |
@@ -103,7 +103,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `roles.reviewer.context_documents` | Governed files the reviewer gets as architecture context. Required; may be `[]`. |
 | `roles.reviewer.review_prompt` | Optional. Your own governed review criteria, appended to the built-in review prompt. They cannot change its verdict or coverage rules. |
 | `roles.implementer.remediation_prompt` | Optional. Your own governed remediation prompt. |
-| `roles.arbiter.mode` | `debate`: Codex and Claude debate the findings inside the build, and you decide only what they cannot settle. See [Debates](#debates). `interactive`: debates stop for a human. See [DEBATE_REQUIRES_HUMAN](#DEBATE_REQUIRES_HUMAN). Any other value: the arbiter's own command rules on the findings in one call. |
+| `roles.arbiter.mode` | `debate`: Codex and Claude debate the findings inside the build, and you decide only what they cannot settle. See [Debates](#debates). `interactive`: debates stop for you to decide, in the console or with `debate decide`. See [DEBATE_REQUIRES_HUMAN](#DEBATE_REQUIRES_HUMAN). Any other value: the arbiter's own command rules on the findings in one call. |
 | `milestones` | Names for `run --until`. |
 | `checkpoints.before_phases` | Phases that need your approval before they start. |
 | `checkpoints.mvp_completion` | The phase after which the build stops for your sign-off. |

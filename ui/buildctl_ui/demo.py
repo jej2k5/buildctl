@@ -25,7 +25,7 @@ from buildctl.supervisor.state import (ApprovalRequirement, BuildState, DebateDe
                                        StateStore)
 from buildctl.supervisor.trust import TrustError, TrustStore
 
-SCENARIOS = ("blocked", "checkpoint", "ceiling", "unknown", "running", "debate", "docs", "drafts", "fresh")
+SCENARIOS = ("blocked", "checkpoint", "ceiling", "unknown", "running", "debate", "ruling", "docs", "drafts", "fresh")
 FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "target"
 COST = {"implement": 2.0, "remediate": 2.0, "review": 2.0, "debate": 5.0}
 
@@ -198,6 +198,8 @@ def build(root: Path, scenario: str = "blocked") -> tuple[Path, Path]:
                 _escalate(store, state, "OPERATION_TIMEOUT_UNKNOWN", op_id)
             elif scenario == "debate":
                 _debate(store, state, clock, costs, control)
+            elif scenario == "ruling":
+                _ruling(store, state, clock, costs, control)
             elif scenario == "docs":
                 _documentation(store, state, clock, costs, control, root, repo)
             elif scenario == "running":
@@ -319,6 +321,26 @@ def _debate(store: StateStore, state: BuildState, clock: Clock, costs: list, con
                                           "c31d7a0e94b25f86d1e3a7c09b4f2e58")
     _escalate(store, state, "DEBATE_AWAITING_DECISION",
               "phase 12, debate 1: 4 turns without an accepted proposal")
+
+
+def _ruling(store: StateStore, state: BuildState, clock: Clock, costs: list, control: Path) -> None:
+    """An interactive arbiter: the review sent the architecture finding to a debate that waits on you."""
+    directory = control / "artifacts" / "phase-12"
+    finding = next(item for item in FINDINGS if item["id"] == "f2")
+    output = directory / "DEBATE_RESULT-1.json"
+    (directory / "DEBATE_REQUEST.json").write_text(json.dumps({
+        "phase": 12, "findings": [finding], "evidence_digest": "demo-evidence", "delta_id": "demo-evidence",
+        "governance_sha": state.governance_sha or "", "base_sha": state.base_sha or "",
+        "output_contract": {}, "output_path": str(output)}, indent=2) + "\n")
+    op_id = "phase-12:debate-1:1"
+    state.operations[op_id] = Operation(op_id, "debate-1", 12, status="failed", output_path=str(output),
+                                        started_at=clock(), detail_code="INTERACTIVE_DEBATE_REQUIRES_HUMAN")
+    costs.append(dict(_cost(clock, "debate", 12, op_id), cost_usd=5.0))
+    state.debate_attempts["12"] = 1
+    state.pending_debate = DebateDecision(12, 1, 1, ["f2"], "demo-evidence", state.base_sha or "",
+                                          state.governance_sha or "", state.generation,
+                                          "5b0e2d9c71a4f3e86c0d9a1b7e4f2c38", interactive=True)
+    _escalate(store, state, "DEBATE_REQUIRES_HUMAN", str(directory / "DEBATE_REQUEST.json"))
 
 
 def _documentation(store: StateStore, state: BuildState, clock: Clock, costs: list, control: Path, root: Path,

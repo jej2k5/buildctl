@@ -42,8 +42,9 @@ ESCALATIONS: dict[str, tuple[str, str]] = {
                        "Read the findings. Change the phase prompt, or decide yourself, then retry."),
     "UNREVIEWABLE_DELTA": ("The change has binary or very large files the reviewer can't read.",
                            "Change the phase so it only writes files a reviewer can read, then retry."),
-    "DEBATE_REQUIRES_HUMAN": ("A debate is set up and waiting for you to run it.",
-                              "Run the debate, save the result where the request says, then retry."),
+    "DEBATE_REQUIRES_HUMAN": ("The review sent findings to a debate, and it waits for your ruling.",
+                              "Decide it in the console or with `buildctl debate decide`, then start. "
+                              "The same try picks up; nothing is rebuilt."),
     "DEBATE_UNRESOLVED": ("The debate ended without agreement.",
                           "Decide the question, change the phase prompt, then retry."),
     "DEBATE_AWAITING_DECISION": ("The agents argued over the findings and didn't agree. You decide.",
@@ -178,7 +179,10 @@ def _debate(control_root: Path, number: int, state: BuildState) -> dict[str, Any
         parts = path.stem.split("-")
         if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
             turns.setdefault(int(parts[1]), []).append((int(parts[2]), path))
+    pending = state.pending_debate
     if not turns:
+        if pending and pending.interactive and pending.phase == number:
+            return _interactive_debate(directory, pending)
         return None
     debate = max(turns)
     entries = []
@@ -191,7 +195,6 @@ def _debate(control_root: Path, number: int, state: BuildState) -> dict[str, Any
         entries.append({"turn": turn, "side": side_for_turn(turn),
                         "argument": _printable(value.get("argument"), 20_000),
                         "proposal": value.get("proposal"), "accepted": value.get("accept") is not None})
-    pending = state.pending_debate
     waiting = bool(pending and pending.phase == number and pending.debate == debate)
     findings = [{"id": item.get("id"), "path": item.get("path"), "severity": item.get("severity"),
                  "claim": _printable(item.get("claim"), 2000),
@@ -201,6 +204,21 @@ def _debate(control_root: Path, number: int, state: BuildState) -> dict[str, Any
     return {"number": debate, "turns": entries, "findings": findings,
             "awaiting_decision": waiting and pending.answer is None,
             "answer": pending.answer if waiting else None}
+
+
+def _interactive_debate(directory: Path, pending: Any) -> dict[str, Any]:
+    """An interactive arbiter's request: no turns, the findings it names, waiting on the operator."""
+    try:
+        request = json.loads((directory / "DEBATE_REQUEST.json").read_text())
+    except (OSError, ValueError):
+        request = {}
+    findings = [{"id": item.get("id"), "path": item.get("path"), "severity": item.get("severity"),
+                 "claim": _printable(item.get("claim"), 2000),
+                 "rationale": _printable(item.get("rationale"), 2000),
+                 "required_change": _printable(item.get("required_change"), 2000)}
+                for item in request.get("findings", []) if isinstance(item, dict)]
+    return {"number": pending.debate, "turns": [], "findings": findings, "interactive": True,
+            "awaiting_decision": pending.answer is None, "answer": pending.answer}
 
 
 def _latest_review(control_root: Path, number: int) -> dict[str, Any] | None:

@@ -90,6 +90,9 @@ class DebateDecision:
     nonce: str
     answer: str | None = None
     text: str = ""
+    # True for an interactive arbiter's request (DEBATE_REQUIRES_HUMAN): no turns were taken, and
+    # deciding writes the request's result file instead of handing the answer to a debate.
+    interactive: bool = False
 
 
 @dataclass
