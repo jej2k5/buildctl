@@ -34,15 +34,24 @@ buildctl start
 
 ### Install {#install}
 
+buildctl installs straight from GitHub with [uv](https://docs.astral.sh/uv/). uv also fetches Python 3.11 or newer if the machine lacks it.
+
 ```sh
+# Install uv, put its tools on PATH, then open a new terminal
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv tool update-shell
+
 # The supervisor
-pip install -e /path/to/buildctl
+R=git+https://github.com/jej2k5/buildctl.git
+uv tool install "$R"
 # Optional: the console and terminal UI
-pip install -e '/path/to/buildctl/ui[tui]'
+uv tool install "buildctl-ui[tui] @ $R#subdirectory=ui" --with "buildctl @ $R"
 buildctl --help
 ```
 
-`python -m buildctl` works too.
+`buildctl-discover` and `buildctl-drafts` install the same way as the console, from the `discover` and `drafts` folders. Each optional package needs `--with "buildctl @ $R"`, because buildctl is not on PyPI. `uv tool upgrade --all` picks up the latest version later.
+
+To work on buildctl itself, clone the repository and install it editable: `pip install -e .`, plus `pip install -e './ui[tui]'` for the console. `python -m buildctl` works too.
 
 ### Running on Linux {#linux}
 

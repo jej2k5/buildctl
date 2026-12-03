@@ -34,11 +34,29 @@ buildctl sits between you and the agents. It:
 
 ## Install
 
+buildctl installs straight from GitHub with [uv](https://docs.astral.sh/uv/), which also fetches Python 3.11 or newer if the machine lacks it.
+
 ```sh
-pip install -e /path/to/buildctl            # the supervisor
-pip install -e '/path/to/buildctl/ui[tui]'  # optional: the console and terminal UI
-pip install -e /path/to/buildctl/discover   # optional: discovery that drafts the roadmap
-pip install -e /path/to/buildctl/drafts     # optional: release drafts and recorded demos
+curl -LsSf https://astral.sh/uv/install.sh | sh   # install uv
+uv tool update-shell                               # put uv's tools on PATH, then open a new terminal
+
+R=git+https://github.com/jej2k5/buildctl.git
+uv tool install "$R"                                                       # the supervisor
+uv tool install "buildctl-ui[tui] @ $R#subdirectory=ui" --with "buildctl @ $R"  # optional: the console and terminal UI
+uv tool install "buildctl-discover @ $R#subdirectory=discover" --with "buildctl @ $R"  # optional: discovery that drafts the roadmap
+uv tool install "buildctl-drafts @ $R#subdirectory=drafts" --with "buildctl @ $R"      # optional: release drafts and recorded demos
+```
+
+The optional packages need `--with "buildctl @ $R"` because buildctl is not on PyPI. `uv tool upgrade --all` picks up the latest version later.
+
+Working on buildctl itself? Clone it and install the packages editable instead:
+
+```sh
+git clone https://github.com/jej2k5/buildctl.git && cd buildctl
+pip install -e .            # the supervisor
+pip install -e './ui[tui]'  # optional: the console and terminal UI
+pip install -e ./discover   # optional: discovery that drafts the roadmap
+pip install -e ./drafts     # optional: release drafts and recorded demos
 ```
 
 ## Quick start

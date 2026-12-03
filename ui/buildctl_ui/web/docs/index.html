@@ -63,12 +63,19 @@
 <h3 id="requirements">Requirements<a class="permalink" href="#requirements" aria-label="Link to Requirements">#</a></h3>
 <ul><li>macOS, where agents run under <code><span class="w">sandbox-exec</span></code>, or Linux, where they run under bubblewrap 0.8.0 or newer. Linux needs some setup first: see <a href="#linux">Running on Linux</a>.</li><li>Python 3.11 or newer.</li><li>The <code><span class="w">codex</span></code> CLI (the implementer) and the <code><span class="w">claude</span></code> CLI (the reviewer). On macOS, log both in: <code><span class="w">codex login</span></code>, <code><span class="w">claude auth login</span></code>. On Linux, give them API keys instead. The roles can also be swapped; see <a href="#swap-roles">Swapping the roles</a>.</li></ul>
 <h3 id="install">Install<a class="permalink" href="#install" aria-label="Link to Install">#</a></h3>
-<pre data-lang="sh"><code><span class="ln"># The supervisor</span>
-<span class="ln">pip install -e /path/to/buildctl</span>
+<p>buildctl installs straight from GitHub with <a href="https://docs.astral.sh/uv/">uv</a>. uv also fetches Python 3.11 or newer if the machine lacks it.</p>
+<pre data-lang="sh" class="wide"><code><span class="ln"># Install uv, put its tools on PATH, then open a new terminal</span>
+<span class="ln">curl -LsSf https://astral.sh/uv/install.sh | sh</span>
+<span class="ln">uv tool update-shell</span>
+<span class="ln"></span>
+<span class="ln"># The supervisor</span>
+<span class="ln">R=git+https://github.com/jej2k5/buildctl.git</span>
+<span class="ln">uv tool install &quot;$R&quot;</span>
 <span class="ln"># Optional: the console and terminal UI</span>
-<span class="ln">pip install -e &#x27;/path/to/buildctl/ui[tui]&#x27;</span>
+<span class="ln">uv tool install &quot;buildctl-ui[tui] @ $R#subdirectory=ui&quot; --with &quot;buildctl @ $R&quot;</span>
 <span class="ln">buildctl --help</span></code></pre>
-<p><code><span class="w">python -m buildctl</span></code> works too.</p>
+<p><code><span class="w">buildctl-discover</span></code> and <code><span class="w">buildctl-drafts</span></code> install the same way as the console, from the <code><span class="w">discover</span></code> and <code><span class="w">drafts</span></code> folders. Each optional package needs <code><span class="w">--with &quot;buildctl @ $R&quot;</span></code>, because buildctl is not on PyPI. <code><span class="w">uv</span> <span class="w">tool</span> <span class="w">upgrade</span> <span class="w">--all</span></code> picks up the latest version later.</p>
+<p>To work on buildctl itself, clone the repository and install it editable: <code><span class="w">pip install -e .</span></code>, plus <code><span class="w">pip</span> <span class="w">install</span> <span class="w">-e &#x27;./ui[tui]&#x27;</span></code> for the console. <code><span class="w">python -m buildctl</span></code> works too.</p>
 <h3 id="linux">Running on Linux<a class="permalink" href="#linux" aria-label="Link to Running on Linux">#</a></h3>
 <p>buildctl runs on a Linux server, VM or CI runner when the host lets bubblewrap create user namespaces. Stock containers do not, and buildctl refuses rather than run with a weaker sandbox.</p>
 <p>Install bubblewrap 0.8.0 or newer, then run <code><span class="w">buildctl</span> <span class="w">isolation</span> <span class="w">verify</span></code>. If it refuses, its message names the setting to change.</p>
