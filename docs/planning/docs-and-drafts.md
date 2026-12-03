@@ -1,6 +1,6 @@
 # Spec: a documentation role and release drafts
 
-Status: specified 2026-11-25 against `1b58651`. Not built.
+Status: specified 2026-11-25 against `1b58651`. Built: part 1, the documentation role, in `acc1df5` (merged in PR #12, `2d5a9b7`, 2026-11-25); part 2, `buildctl-drafts`, in `f174b8e` (merged in PR #13, `ae4133d`, 2026-11-26). First real use: Wyrit's v0.3.0 release notes, 23 of 23 claims backed. What drafts takes next from Narrative Compiler is in [`narrator-carryover.md`](narrator-carryover.md).
 
 buildctl governs code well and documentation not at all. The implementer writes what the phase brief asks for, the reviewer judges the code, and whatever the docs say afterwards is nobody's job. One governed build, ReplCRM, finished 20 phases with every review passing, then needed a full day of manual work before a public launch:
 
