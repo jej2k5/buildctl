@@ -1,0 +1,298 @@
+{
+  "version": 1,
+  "limits": {
+    "max_phase_attempts": 6,
+    "max_review_format_attempts": 4,
+    "max_semantic_review_attempts": 10,
+    "max_debate_rounds": 3,
+    "max_phase_minutes": 120,
+    "max_daily_cost_usd": 140,
+    "max_consecutive_failures": 3
+  },
+  "operation_cost_usd": {
+    "implementation": 2,
+    "review": 2,
+    "remediation": 2,
+    "debate": 5,
+    "debate_turn": 2
+  },
+  "governance_documents": [
+    "PRODUCT.md",
+    "DESIGN.md",
+    "docs/ROADMAP.md",
+    "scripts/run_tests.py",
+    "docs/planning/large-changes.md",
+    "docs/planning/tui-phase-detail.md",
+    "docs/planning/live-progress.md",
+    "docs/planning/self-hosted-launch.md"
+  ],
+  "git": {
+    "remote": "origin",
+    "push": false,
+    "create_pr": false,
+    "merge": false,
+    "integration_branch": "build/0.3.0"
+  },
+  "roles": {
+    "implementer": {
+      "vendor": "openai",
+      "model_family": "codex",
+      "prompt_lineage": "buildctl-v0",
+      "network": true,
+      "auth_mode": "host_cli",
+      "credential_env": [],
+      "command": [
+        "codex",
+        "exec",
+        "--ignore-user-config",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--json",
+        "--output-last-message",
+        "{output}",
+        "{prompt}"
+      ]
+    },
+    "reviewer": {
+      "vendor": "anthropic",
+      "model_family": "claude",
+      "prompt_lineage": "buildctl-v0-review",
+      "protocol_version": "buildctl-review-v2",
+      "network": true,
+      "auth_mode": "host_cli",
+      "credential_env": [],
+      "command": [
+        "claude",
+        "-p",
+        "{prompt}",
+        "--no-session-persistence",
+        "--tools",
+        "Read,Grep,Glob",
+        "--output-format",
+        "stream-json",
+        "--verbose"
+      ],
+      "context_documents": [
+        "prompts/reviews/claude-adversarial-review.md",
+        "PRODUCT.md",
+        "DESIGN.md",
+        "docs/ROADMAP.md"
+      ]
+    },
+    "arbiter": {
+      "vendor": "jej2k5",
+      "model_family": "agent-debate",
+      "prompt_lineage": "buildctl-v0",
+      "network": false,
+      "auth_mode": "none",
+      "credential_env": [],
+      "mode": "debate",
+      "command": [
+        "agent-debate"
+      ]
+    }
+  },
+  "milestones": {
+    "generated-files": 3,
+    "terminal-detail": 5,
+    "live-progress": 8,
+    "0.3.0": 9
+  },
+  "checkpoints": {
+    "before_phases": [
+      1,
+      4,
+      6,
+      9
+    ],
+    "mvp_completion": 9
+  },
+  "phase_defaults": {
+    "required_files": [
+      "docs/handoffs/PHASE_{phase}.md"
+    ],
+    "commands": [
+      [
+        "/Users/Shared/buildctl-gate/bin/python",
+        "scripts/run_tests.py"
+      ]
+    ],
+    "invariants": [
+      "only_reviewed_bytes_committed",
+      "agents_never_touch_state_git_or_budget",
+      "sandbox_fail_closed",
+      "kernel_stays_dependency_free",
+      "ui_mutates_only_through_the_cli",
+      "plain_words_on_screen"
+    ],
+    "claude_review_required": true,
+    "debate_on_architecture_disagreement": true,
+    "max_remediation_attempts": 4,
+    "merge_policy": "auto",
+    "allowed_paths": [
+      "docs/handoffs/PHASE_{phase}.md"
+    ]
+  },
+  "phases": [
+    {
+      "number": 0,
+      "name": "Changelog",
+      "prompt": "prompts/phases/phase-00-changelog.md",
+      "acceptance": {
+        "allowed_paths": [
+          "CHANGELOG.md",
+          "tests/test_changelog.py",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 1,
+      "name": "Declare generated files",
+      "prompt": "prompts/phases/phase-01-generated-config.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 2,
+      "name": "Rebuild and compare generated files",
+      "prompt": "prompts/phases/phase-02-generated-gate.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 3,
+      "name": "Show the reviewer what was rebuilt",
+      "prompt": "prompts/phases/phase-03-generated-review.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 4,
+      "name": "Terminal phase detail: what agents did",
+      "prompt": "prompts/phases/phase-04-tui-activity.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 5,
+      "name": "Terminal phase detail: findings, calls, files, docs",
+      "prompt": "prompts/phases/phase-05-tui-sections.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 6,
+      "name": "Supervisor heartbeat",
+      "prompt": "prompts/phases/phase-06-heartbeat.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 7,
+      "name": "Live progress in the web console",
+      "prompt": "prompts/phases/phase-07-web-progress.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 8,
+      "name": "Live progress in the terminal UI",
+      "prompt": "prompts/phases/phase-08-tui-progress.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 9,
+      "name": "Release 0.3.0",
+      "prompt": "prompts/phases/phase-09-release.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/__init__.py",
+          "ui/pyproject.toml",
+          "drafts/pyproject.toml",
+          "discover/pyproject.toml",
+          "CHANGELOG.md",
+          "README.md",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "tests/",
+          "ui/uitests/",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    }
+  ]
+}

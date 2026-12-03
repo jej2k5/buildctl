@@ -16,3 +16,6 @@ build/
 *.egg-info/
 .impeccable/review/
 .impeccable/questions/
+
+# Local design critiques (impeccable); kept on the operator's machine.
+.impeccable/critique/
