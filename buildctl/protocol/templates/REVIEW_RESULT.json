@@ -21,6 +21,8 @@
      "disposition": "clear", "finding_refs": [], "unreviewed": false},
     {"path": "<path-with-findings>", "digest": "<sha256>", "change_type": "modified",
      "disposition": "finding_refs", "finding_refs": ["f1"], "unreviewed": false},
+    {"path": "<matched-generated-path>", "digest": "<sha256>", "change_type": "modified",
+     "disposition": "rebuilt_and_matched", "finding_refs": [], "unreviewed": false},
     {"path": "<deleted-path>", "digest": "DELETED", "change_type": "deleted",
      "disposition": "deletion_acknowledged", "finding_refs": [], "unreviewed": false}
   ]

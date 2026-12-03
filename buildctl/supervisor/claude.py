@@ -9,7 +9,7 @@ from .documentation import REVIEW_CRITERIA, SKIPPED_NOTE, review_rules
 from .protocol import context_documents, contract, prompt as protocol_prompt, writing
 from .review import (CLEAN_COVERAGE_DISPOSITION, COVERAGE_DISPOSITIONS, COVERAGE_RECORD_KEYS,
                      DELETED_COVERAGE_DISPOSITION, FINDING_COVERAGE_DISPOSITION,
-                     REVIEW_PROTOCOL_VERSION)
+                     REBUILT_COVERAGE_DISPOSITION, REVIEW_PROTOCOL_VERSION)
 
 
 class ClaudeAdapter:
@@ -42,6 +42,7 @@ class ClaudeAdapter:
                     "disposition_for_path_with_no_finding": CLEAN_COVERAGE_DISPOSITION,
                     "disposition_for_path_with_findings": FINDING_COVERAGE_DISPOSITION,
                     "disposition_for_deleted_path": DELETED_COVERAGE_DISPOSITION,
+                    "disposition_for_matched_generated_path": REBUILT_COVERAGE_DISPOSITION,
                     "coverage_obligations": evidence["coverage"],
                     # Findings from earlier reviews of this phase that are still blocking.
                     # Supervisor-held records: the reviewer must adjudicate each one, and

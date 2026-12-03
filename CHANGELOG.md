@@ -19,6 +19,8 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Changed
 
+- Review coverage and evidence receipts record which generated files rebuilt and matched. Review prompts omit their contents.
+
 - Screens, stop messages, and agent output use plain words.
 - Edits to large existing files reach the reviewer as a diff so review can proceed.
 - Install buildctl with uv.

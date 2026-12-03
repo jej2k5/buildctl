@@ -640,6 +640,13 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool) 
             value = {}
         if kind in {"gate", "doc_gate"}:
             entry["passed"] = value.get("passed")
+            gate = value.get("acceptance", value) if kind == "doc_gate" else value
+            matches = [{"path": item["target"],
+                        **{key: item[key] for key in ("command", "agent_digest", "rebuilt_digest")}}
+                       for item in gate.get("details", [])
+                       if item.get("gate") == "generated_file" and item.get("passed")]
+            if matches:
+                entry["rebuilt_and_matched"] = matches
         if kind == "documentation_result":
             entry["status"] = value.get("status")
         if kind == "review":

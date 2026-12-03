@@ -32,7 +32,8 @@ from .supervisor.isolation import (FakeIsolationBackend, IsolationBackend, Isola
                                    IsolationError, conformance_record, production_backend,
                                    require_fresh_conformance, verify_backend)
 from .supervisor.phases import ConfigurationError, Phase, load_config, phases_from, resolve_until, same_cli_note
-from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED_STATUS, SEVERITY,
+from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED_STATUS,
+                               REBUILT_COVERAGE_DISPOSITION, SEVERITY,
                                 ReviewValidationError, accumulate_findings,
                                 open_finding_obligations, operator_rulings, realign_findings_to_delta,
                                 reduce_review, strategic_findings, validate_review)
@@ -558,6 +559,8 @@ class Supervisor:
                 doc_view = self._document(state, phase, workspace, baseline, paths, gate_runner, documenter,
                                           phase_result, gate, round_id, doc_feedback)
                 doc_feedback = None
+                if not doc_view.get("skipped"):
+                    gate = doc_view["gates"]["acceptance"]
             delta = self.git.attributed_delta(workspace, baseline, self._allowed_paths(phase, workspace, paths))
             evidence = self.git.review_evidence(workspace, delta, gate, base_sha=state.base_sha)
             if doc_view is not None:
@@ -606,7 +609,10 @@ class Supervisor:
                                      "prompt_lineage": self.config["roles"]["reviewer"]["prompt_lineage"],
                                      "execution_boundary": self.backend.name},
                         "coverage": {(item["path"], item["digest"], item["change_type"])
-                                     for item in evidence["coverage"]}}
+                                     for item in evidence["coverage"]},
+                        "rebuilt_coverage": {(item["path"], item["digest"], item["change_type"])
+                                             for item in evidence["coverage"]
+                                             if item.get("disposition") == REBUILT_COVERAGE_DISPOSITION}}
             try:
                 validate_review(review, expected)
                 accumulate_findings(state.findings, review, state.snapshot_digest or "")

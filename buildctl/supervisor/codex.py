@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import AgentError, RoleRunner, TRUSTED_PREAMBLE, load_structured, untrusted
-from .protocol import contract, prompt as protocol_prompt, writing
+from .protocol import IMPLEMENTER_FILE_LIMIT, contract, prompt as protocol_prompt, writing
 
 
 class CodexAdapter:
@@ -19,7 +19,7 @@ class CodexAdapter:
         result = TRUSTED_PREAMBLE + "\nImplement only the requested phase and return the pinned PHASE_RESULT contract."
         if review or adr:
             result += "\n" + protocol_prompt(self.role_runner.config, "remediation", self.snapshot)
-        result += "\n" + writing()
+        result += "\n" + IMPLEMENTER_FILE_LIMIT + "\n" + writing()
         result += untrusted("phase_prompt", phase.prompt.read_text()) + untrusted("acceptance_contract", acceptance)
         if prior_failure:
             # Supervisor-recorded, but its detail can quote agent-chosen paths, so it stays untrusted.

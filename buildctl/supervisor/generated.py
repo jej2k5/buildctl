@@ -139,7 +139,9 @@ def rebuild(workspace: Path, runtime: Path, entries: list[dict[str, Any]],
                         raw, _ = output
                         result["rebuilt_digest"] = hashlib.sha256(raw).hexdigest()
                         result["passed"] = result["rebuilt_digest"] == digest
-                        if not result["passed"]:
+                        if result["passed"]:
+                            result["output"] = "Rebuilt by the declared command and matched."
+                        else:
                             result["output"] = (_first_difference(agent, raw) if agent is not None
                                                 else "The phase removed the declared file.")
                 else:

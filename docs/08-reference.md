@@ -60,7 +60,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `limits.max_semantic_review_attempts` | Reviews of one phase before [SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED](#SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED). |
 | `limits.max_debate_rounds` | Debates one phase may hold. A strategic finding after the last one stops at [REVIEW_BLOCKED](#REVIEW_BLOCKED). |
 | `limits.max_debate_turns` | Turns in one debate when `roles.arbiter.mode` is `debate`, both sides together. Optional; default 6, at least 2. |
-| `limits.max_review_file_bytes` | Largest changed text file the reviewer is shown whole. Optional; default 100000, at least 1000. A larger changed file is shown as its diff against the phase base instead; only a larger new file, or a diff over the limit, is [UNREVIEWABLE_DELTA](#UNREVIEWABLE_DELTA). |
+| `limits.max_review_file_bytes` | Largest changed text file the reviewer is shown whole. Optional, defaults to 100000, and must be at least 1000. A larger edit can reach review as a diff within the same limit. Declared generated files that match at the gate are exempt. See [UNREVIEWABLE_DELTA](#UNREVIEWABLE_DELTA). |
 | `limits.max_phase_minutes` | Wall-clock limit for one attempt, before [PHASE_DEADLINE_EXCEEDED](#PHASE_DEADLINE_EXCEEDED). |
 | `limits.max_daily_cost_usd` | The daily budget, in UTC days. |
 | `limits.max_consecutive_failures` | Stops in a row before [MAX_CONSECUTIVE_FAILURES_EXHAUSTED](#MAX_CONSECUTIVE_FAILURES_EXHAUSTED). |
@@ -136,6 +136,8 @@ Use `generated` to declare which command produces each file. For example, `docs/
 Each path must be a unique file path relative to the repository. Leave out globs, directories and files pinned by `trust init`. Each command is a non-empty array of strings and can start with `{python}`, as gate commands can.
 
 Leave out `generated` or set it to `[]` if you have no files to declare. Buildctl validates the declarations and `trust init` pins them as part of `build.yaml`. A phase may change a declared file only within its allowed paths. When a declared file changes, its command runs in a scratch copy with all declared files restored to the phase base. The gate compares SHA-256 digests and records the command and both digests. See [GENERATED_FILE_MISMATCH](#GENERATED_FILE_MISMATCH) for failures.
+
+When the digests match, review coverage says `rebuilt_and_matched`. The evidence receipt includes the gate record's command and both digests.
 
 Rebuilds use the same offline sandbox as acceptance commands. Generators that need the network must wait for the network allowlist.
 
