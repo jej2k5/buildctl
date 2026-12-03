@@ -3,33 +3,36 @@
 
 :root {
   color-scheme: light;
-  --paper: #f3f5f1;
-  --paper-2: #e8ebe6;
-  --surface: #fbfcfa;
-  --ink: #171c19;
-  --ink-2: #434b46;
-  --ink-3: #5c655f;
-  --rule: #d3d8d2;
-  --rule-strong: #a3aba4;
-  --bar: #18201d;
-  --bar-ink: #e8ece6;
-  --bar-ink-2: #a9b4ad;
-  --bar-rule: #2f3a35;
-  --danger: #c4261d;
-  --danger-ink: #a51f17;
-  --danger-wash: #fbe9e6;
-  --caution: #d49b0f;
-  --caution-ink: #8a5d00;
-  --caution-wash: #fbf1d8;
-  --clear: #2d7a3e;
-  --clear-ink: #24683a;
-  --occupied: #1f5bd6;
-  --occupied-wash: #e6edfc;
-  --stamp: #6a2c91;
-  --stamp-wash: #f3eafa;
+  --paper: #f3f5f9;
+  --paper-2: #e8ecf3;
+  --surface: #fbfcfe;
+  --ink: #141a28;
+  --ink-2: #424b5e;
+  --ink-3: #5a6478;
+  --rule: #d3d9e3;
+  --rule-strong: #a1aabb;
+  --bar: #0a1020;
+  --bar-ink: #e8eefc;
+  --bar-ink-2: #a9b6d3;
+  --bar-rule: #22304d;
+  --danger: #e0383e;
+  --danger-ink: #b8262c;
+  --danger-wash: #fdebec;
+  --caution: #b87508;
+  --caution-ink: #8f5a00;
+  --caution-wash: #fdf2dc;
+  --clear: #1f9a5e;
+  --clear-ink: #13784f;
+  --occupied: #3b82f6;
+  --occupied-wash: #e8f0fe;
+  --stamp: #7a3fd6;
+  --stamp-wash: #f1eafd;
   --on-stamp: #ffffff;
-  --focus: #171c19;
-  --select: #d5ddd3;
+  --focus: #141a28;
+  --select: #d6dcea;
+  --brand-cyan: #22b8f0;
+  --brand-purple: #a259ff;
+  --brand-tile: #0a1020;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
@@ -40,30 +43,30 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --paper: #111513; --paper-2: #181d1a; --surface: #161b18;
-    --ink: #e6ebe5; --ink-2: #b4bdb6; --ink-3: #8f9a92;
-    --rule: #2a322e; --rule-strong: #46514b;
-    --bar: #0b0e0d; --bar-ink: #e6ebe5; --bar-ink-2: #97a39b; --bar-rule: #252d29;
-    --danger: #f0544a; --danger-ink: #ff7d74; --danger-wash: #2e1513;
-    --caution: #e8b330; --caution-ink: #f2c860; --caution-wash: #2b2412;
-    --clear: #4cae62; --clear-ink: #74c785;
-    --occupied: #5b8cff; --occupied-wash: #16213a;
-    --stamp: #c08ae6; --stamp-wash: #2a1d35; --on-stamp: #111513;
-    --focus: #e6ebe5; --select: #2c3a33;
+    --paper: #0a1020; --paper-2: #0e1629; --surface: #0c1426;
+    --ink: #e8eefc; --ink-2: #b3bfd9; --ink-3: #8e9bb8;
+    --rule: #22304d; --rule-strong: #3a4a6b;
+    --bar: #060a16; --bar-ink: #e8eefc; --bar-ink-2: #a9b6d3; --bar-rule: #1a2540;
+    --danger: #ff5a5f; --danger-ink: #ff8589; --danger-wash: #2c1420;
+    --caution: #f5a524; --caution-ink: #f8bd5a; --caution-wash: #2a2114;
+    --clear: #2fd58a; --clear-ink: #62e2a7;
+    --occupied: #3b82f6; --occupied-wash: #13203f;
+    --stamp: #a259ff; --stamp-wash: #1f1638; --on-stamp: #0a1020;
+    --focus: #e8eefc; --select: #22304d;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #111513; --paper-2: #181d1a; --surface: #161b18;
-  --ink: #e6ebe5; --ink-2: #b4bdb6; --ink-3: #8f9a92;
-  --rule: #2a322e; --rule-strong: #46514b;
-  --bar: #0b0e0d; --bar-ink: #e6ebe5; --bar-ink-2: #97a39b; --bar-rule: #252d29;
-  --danger: #f0544a; --danger-ink: #ff7d74; --danger-wash: #2e1513;
-  --caution: #e8b330; --caution-ink: #f2c860; --caution-wash: #2b2412;
-  --clear: #4cae62; --clear-ink: #74c785;
-  --occupied: #5b8cff; --occupied-wash: #16213a;
-  --stamp: #c08ae6; --stamp-wash: #2a1d35; --on-stamp: #111513;
-  --focus: #e6ebe5; --select: #2c3a33;
+  --paper: #0a1020; --paper-2: #0e1629; --surface: #0c1426;
+  --ink: #e8eefc; --ink-2: #b3bfd9; --ink-3: #8e9bb8;
+  --rule: #22304d; --rule-strong: #3a4a6b;
+  --bar: #060a16; --bar-ink: #e8eefc; --bar-ink-2: #a9b6d3; --bar-rule: #1a2540;
+  --danger: #ff5a5f; --danger-ink: #ff8589; --danger-wash: #2c1420;
+  --caution: #f5a524; --caution-ink: #f8bd5a; --caution-wash: #2a2114;
+  --clear: #2fd58a; --clear-ink: #62e2a7;
+  --occupied: #3b82f6; --occupied-wash: #13203f;
+  --stamp: #a259ff; --stamp-wash: #1f1638; --on-stamp: #0a1020;
+  --focus: #e8eefc; --select: #22304d;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -91,8 +94,11 @@ code .w { white-space: nowrap; }
 
 /* The bar: brand and the chapters, always in reach */
 .bar { position: sticky; top: 0; z-index: 5; background: var(--bar); color: var(--bar-ink); display: flex; align-items: stretch; gap: var(--s5); padding: 0 var(--s5); min-height: 52px; }
-.brand { display: flex; align-items: baseline; gap: var(--s2); color: var(--bar-ink); text-decoration: none; align-self: center; white-space: nowrap; }
-.brand-word { font: 600 var(--t-lg)/1 var(--mono); }
+.brand { display: flex; align-items: center; gap: var(--s2); color: var(--bar-ink); text-decoration: none; align-self: center; white-space: nowrap; }
+.brand-mark { width: 30px; height: 28px; flex: none; display: block; }
+.brand-word { font: 800 1.1875rem/1 var(--sans); letter-spacing: -0.03em; color: var(--bar-ink); }
+/* The brand's own wordmark, as in the README banner and the console. */
+.brand-word span { background: linear-gradient(90deg, var(--brand-cyan), var(--brand-purple)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .brand-sub { font-size: var(--t-sm); color: var(--bar-ink-2); }
 .chapters { overflow-x: auto; min-width: 0; flex: 1; scrollbar-width: none; }
 .chapters ol { list-style: none; margin: 0; padding: 0; display: flex; height: 100%; }
