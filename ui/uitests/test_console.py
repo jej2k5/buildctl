@@ -8,10 +8,10 @@ import json
 import os
 import shutil
 import signal
+import socket
 import tempfile
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from buildctl.supervisor.inspect import audit_events
@@ -20,6 +20,30 @@ from buildctl_ui.demo import build
 from buildctl_ui.server import handler_for
 
 TOKEN = "test-token"
+# The port the handler is told it serves on. Nothing listens there: requests reach the handler
+# over a socket pair, so these tests need no network and run inside buildctl's offline gate.
+PORT = 8765
+
+
+class _PipeServer:
+    """What a request handler may ask of its server, without a listening socket."""
+    server_address = ("127.0.0.1", PORT)
+
+
+def connect(handler):
+    """An HTTPConnection whose socket is one end of a pair; the handler serves the other end."""
+    client, served = socket.socketpair()
+
+    def serve():
+        try:
+            handler(served, ("127.0.0.1", 0), _PipeServer())
+        finally:
+            served.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
+    connection.sock = client
+    return connection
 
 
 class Console(unittest.TestCase):
@@ -30,15 +54,14 @@ class Console(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         repo, control = build(self.root, self.scenario)
         self.build = Build.open(repo, control, demo=self.scenario)
-        port = [0]
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(self.build, TOKEN, port))
-        port[0] = self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        self.port = PORT
+        self.handler = handler_for(self.build, TOKEN, [PORT])
+
+    def connection(self):
+        return connect(self.handler)
 
     def request(self, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection = self.connection()
         sent = {"Host": f"127.0.0.1:{self.port}", "X-Buildctl-Token": TOKEN}
         if body is not None:
             sent["Content-Type"] = "application/json"
@@ -71,7 +94,7 @@ class AccessTests(Console):
         self.assertEqual(status, 415)
 
     def test_static_files_carry_a_strict_policy(self):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection = self.connection()
         connection.request("GET", "/", headers={"Host": f"127.0.0.1:{self.port}"})
         response = connection.getresponse(); response.read()
         self.assertIn("script-src 'self'", response.getheader("Content-Security-Policy"))

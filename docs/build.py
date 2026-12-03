@@ -302,7 +302,8 @@ TEMPLATE = """<!doctype html>
 
 
 def build() -> str:
-    sources = sorted(ROOT.glob("*.md"))
+    # Chapters are the numbered files; docs/ROADMAP.md (the build's own plan) is not one.
+    sources = sorted(ROOT.glob("[0-9][0-9]*.md"))
     title, chapters, body = render(sources)
     nav = "\n".join(f'    <li><a href="#{ident}" data-chapter="{ident}"><span class="num">{n}</span><span class="vh">. </span>{html.escape(label)}</a></li>'
                     for n, (ident, label) in enumerate(chapters, 1))
