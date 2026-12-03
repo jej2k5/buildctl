@@ -87,6 +87,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `roles.*.skills` | Skills that role's agent gets on every call, for the implementer, reviewer or documenter. The reviewer gets only skills listed for it. A documenter left out of `roles` takes the implementer's list. Supported for `claude` and `codex` commands. |
 | `phases[].skills` | Extra skills for one phase, by role: `{"implementer": [...], "reviewer": [...], "documenter": [...]}`. |
 | `governance_documents` | Files beyond the fixed governed set that `trust init` pins and agents may not modify. Required; may be `[]`. |
+| `generated` | Optional list of generated files and their commands. See [Generated files](#generated-files). |
 | `git.remote` | The remote phase branches are pushed to when `push` is on. |
 | `git.push` | Push the phase branch instead of fast-forwarding the integration branch locally. `push`, `create_pr` and `merge` are required, and each must be `true` or `false`. |
 | `git.create_pr` | Open a pull request for the pushed phase branch, with the `gh` CLI. |
@@ -119,6 +120,22 @@ Accepted with no terminal record means the command is still running, or was inte
 | `phases` | The ordered list of phases, each with `number`, `name` and `prompt`. |
 | `phases[].acceptance` | Per-phase overrides of any `phase_defaults` key. |
 | `phases[].documentation` | `false` skips the documentation step for that phase, for test-only or tooling changes. Default `true`. |
+
+### Generated files {#generated-files}
+
+Use `generated` to declare which command produces each file. For example, `docs/build.py` produces the manual page. Add this key inside the `build.yaml` object.
+
+```json
+{
+  "generated": [
+    {"path": "ui/buildctl_ui/web/docs/index.html", "command": ["python3", "docs/build.py"]}
+  ]
+}
+```
+
+Each path must be a unique file path relative to the repository. Leave out globs, directories and files pinned by `trust init`. Each command is a non-empty array of strings and can start with `{python}`, as gate commands can.
+
+Leave out `generated` or set it to `[]` if you have no files to declare. Buildctl validates the declarations and `trust init` pins them as part of `build.yaml`. Gates and review continue to handle these files as before.
 
 ### Words on screen {#screen-words}
 

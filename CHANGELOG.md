@@ -7,6 +7,7 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Added
 
+- `build.yaml` accepts and validates a pinned list of generated files and their commands.
 - Changelog.
 - Agent evidence records what each agent does as it works and saves a receipt for each commit that `buildctl evidence verify` checks.
 - In debate mode, the builder and reviewer argue a finding. The operator decides in the console, the terminal UI, or with `buildctl debate decide`.
