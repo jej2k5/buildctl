@@ -14,3 +14,5 @@ Phases 0 to 8 built milestone 0.3.0. This phase cuts the release. No new feature
 A test that the four version strings agree and match the changelog's newest release. The changelog test from phase 0 still passes. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_9.md`, including the list of user-visible changes in 0.3.0 with the phase that made each one.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.

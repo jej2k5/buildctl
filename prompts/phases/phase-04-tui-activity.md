@@ -21,3 +21,5 @@ Add a `CHANGELOG.md` line. If the manual's terminal UI chapter describes the Pha
 Terminal UI tests in `ui/uitests/`, driving the app with Textual's test pilot against the demo builds (`buildctl_ui.demo.build_temporary`), as `test_tui_decide.py` does: the feed's rows match `Build.activity` for the phase; Enter shows the record and Escape returns; recording off shows the sentence; an 80-column run renders without wrapping the table. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_4.md`.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.

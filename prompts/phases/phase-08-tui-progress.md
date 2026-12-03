@@ -18,3 +18,5 @@ Update the manual's terminal UI description, rebuild it, and add a `CHANGELOG.md
 Pilot tests against the demo: fresh, quiet, stale and absent heartbeats each produce the right words; a stale heartbeat stops the spinner timer; `TEXTUAL_ANIMATIONS=none` shows no spinner; clocks advance. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_8.md`.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.

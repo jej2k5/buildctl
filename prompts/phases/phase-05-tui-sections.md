@@ -18,3 +18,5 @@ Update the manual's terminal UI description if it covers the Phases tab, rebuild
 For a demo phase with findings, calls, files and a docs report, each section's content matches what `/api/activity`, `/api/record`, `/api/artifact` and `/api/documentation` return for the same phase (call `Build` directly; it backs both). Enter and Escape work on files. 80 and 160 columns render. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_5.md`.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.

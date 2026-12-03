@@ -12,7 +12,9 @@ This file is governed by the build (build.yaml lists it), so a phase can't weake
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,7 +23,43 @@ SUITES = (("tests", "."), ("ui/uitests", "ui"), ("drafts/draftstests", "drafts")
           ("discover/discovertests", "discover"))
 
 
+def _writable(path: Path) -> bool:
+    try:
+        with tempfile.NamedTemporaryFile(dir=path):
+            return True
+    except OSError:
+        return False
+
+
+def keep_temporary_files_out() -> None:
+    """Point temporary files away from this checkout.
+
+    Inside a sandbox the usual temporary folder can be unwritable, and Python then falls back to
+    the current folder: the phase workspace. Files left there are changes no step accounts for,
+    and buildctl stops the phase. Send them to the sandbox's own home instead.
+    """
+    current = Path(tempfile.gettempdir()).resolve()
+    if not current.is_relative_to(ROOT) and _writable(current):
+        return
+    for candidate in (Path(os.environ.get("TMPDIR", "")), Path.home() / "tmp", Path.home() / ".cache" / "buildctl-tests"):
+        if not str(candidate) or candidate == Path("."):
+            continue
+        candidate = candidate.resolve()
+        if candidate.is_relative_to(ROOT):
+            continue
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        if _writable(candidate):
+            os.environ["TMPDIR"] = tempfile.tempdir = str(candidate)
+            return
+    print("No writable temporary folder outside the workspace; temporary files may land here.", flush=True)
+
+
 def main() -> int:
+    keep_temporary_files_out()
+    before = set(ROOT.iterdir())
     if os.environ.pop("BUILDCTL_GATE_PROCESS", None) == "1":
         # Inside buildctl's gate. The tests save throwaway build state in their own temporary
         # folders, which the gate's state guard refuses; the sandbox already denies the real
@@ -42,6 +80,11 @@ def main() -> int:
         suite = loader.discover(str(ROOT / start), top_level_dir=str(ROOT / top))
         result = unittest.TextTestRunner(verbosity=1).run(suite)
         failed = failed or not result.wasSuccessful()
+    # Anything a test left at the top of the checkout that wasn't there before is scratch.
+    for leftover in sorted(set(ROOT.iterdir()) - before):
+        if leftover.name.startswith(("buildctl-", "tmp")) and leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
+            print(f"Removed scratch a test left in the checkout: {leftover.name}", flush=True)
     return 1 if failed else 0
 
 

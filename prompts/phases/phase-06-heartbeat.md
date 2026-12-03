@@ -18,3 +18,5 @@ Standard library only; the kernel stays dependency-free. Document the file and t
 The heartbeat is written while running and refreshed; it is deleted on a clean exit; a supervisor killed mid-run leaves a heartbeat the read model reports as `stopped_responding` once stale; each of the four states comes out of the read function for a crafted file and clock; nothing in `state.json` or the audit log changes because of the heartbeat. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_6.md`.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.

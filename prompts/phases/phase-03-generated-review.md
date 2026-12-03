@@ -17,3 +17,5 @@ Update `UNREVIEWABLE_DELTA` in `docs/06-stops.md` and the review chapter so they
 A large declared generated file that matched passes review without its bytes in the reviewer prompt; the prompt carries the rebuilt-and-matched line; coverage says so; an undeclared large new file still stops at `UNREVIEWABLE_DELTA`; the implementer prompt carries the new rule. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_3.md`.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.

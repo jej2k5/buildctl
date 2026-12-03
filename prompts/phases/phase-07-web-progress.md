@@ -19,3 +19,5 @@ Add a running scenario to the demo builds (`ui/buildctl_ui/demo.py`) that can sh
 UI tests: each heartbeat state produces the right words and classes in the rendered model; a stale heartbeat stops the animation; counts read correctly; the reduced-motion rule covers the new animation. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_7.md`.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.
