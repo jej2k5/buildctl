@@ -24,13 +24,17 @@ from .actions import Build, Refused
 from .words import (FINDING_STATUS_WORDS, OP_STATUS_WORDS, TREATMENT_WORDS, VERDICT_WORDS, config_source, event_words,
                     op_words, step_words)
 
-# One colour per aspect, from the web console's dark palette. Shapes still carry the state on
-# terminals that cannot show these colours.
-DANGER, CAUTION, CLEAR, OCCUPIED, MUTED, INK = "#f0544a", "#e8b330", "#4cae62", "#5b8cff", "#97a39b", "#e6ebe5"
+# One colour per aspect, from the web console's dark palette (the README banner's hues). Shapes still
+# carry the state on terminals that cannot show these colours.
+DANGER, CAUTION, CLEAR, OCCUPIED, MUTED, INK = "#ff5a5f", "#f5a524", "#2fd58a", "#3b82f6", "#8e9bb8", "#e8eefc"
+STAMP, BRAND_CYAN, BRAND_MID, BRAND_PURPLE = "#a259ff", "#22b8f0", "#6f8df8", "#a259ff"
+# The banner's mark and wordmark: ">_" and "build" in ink, "ctl" stepping from cyan to purple.
+BRAND = (f"[b {BRAND_CYAN}]>[/][b {BRAND_PURPLE}]_[/] [b {INK}]build[/]"
+         f"[b {BRAND_CYAN}]c[/][b {BRAND_MID}]t[/][b {BRAND_PURPLE}]l[/]")
 GLYPH = {"danger": ("■", DANGER), "caution": ("◆", CAUTION), "clear": ("●", CLEAR),
          "unknown": ("◌", MUTED), "occupied": ("▬", OCCUPIED), "pending": ("·", MUTED)}
-THEME = Theme(name="interlocking", primary="#46514b", secondary="#2a322e", accent="#a9b4ad", foreground=INK,
-              background="#111513", surface="#161b18", panel="#181d1a", warning=CAUTION, error=DANGER,
+THEME = Theme(name="interlocking", primary="#3a4a6b", secondary="#22304d", accent="#a9b6d3", foreground=INK,
+              background="#0a1020", surface="#0e1629", panel="#141d33", warning=CAUTION, error=DANGER,
               success=CLEAR, dark=True)
 WORDS = {"danger": "stopped", "caution": "waiting for you", "clear": "clear", "unknown": "may not have finished",
          "occupied": "in progress", "pending": "not started"}
@@ -130,7 +134,7 @@ class Confirm(ModalScreen[str | None]):
         with Vertical(id="ceremony"):
             yield Label(f"[b]{escape(self.lever['label'])}[/b]")
             yield Static(escape(self.lever["summary"]), classes="muted")
-            yield Static(f"[b u #c08ae6]{escape(self.want)}[/]{escape(value[len(self.want):])}", id="evidence")
+            yield Static(f"[b u #a259ff]{escape(self.want)}[/]{escape(value[len(self.want):])}", id="evidence")
             yield Label(escape(confirm["prompt"]))
             yield Input(placeholder=self.want[:3] + "…", id="typed")
             yield Static("If anything changes before you confirm, buildctl refuses it.", id="hint",
@@ -245,9 +249,10 @@ class BuildctlTUI(App[None]):
     TITLE = "buildctl"
     CSS = """
     Screen { background: $surface; }
-    #bar { height: 3; padding: 0 1; background: #0b0e0d; color: #e8ece6; }
+    #bar { height: 3; padding: 0 1; background: #060a16; color: #e8eefc; }
+    #brand { width: auto; padding: 0 3 0 0; content-align: left middle; }
     #aspect { width: 1fr; content-align: left middle; }
-    #facts { width: auto; content-align: right middle; color: #a9b4ad; }
+    #facts { width: auto; content-align: right middle; color: #a9b6d3; }
     .muted { color: $text-muted; }
     .lever { border: solid $panel-lighten-2; padding: 0 1; margin: 0 0 1 0; height: auto; }
     .lever.locked { border: solid $panel; }
@@ -258,14 +263,14 @@ class BuildctlTUI(App[None]):
     .lever-head Button { min-width: 18; }
     .conds { padding: 0 0 0 6; height: auto; }
     #stop { padding: 1 2; height: auto; margin: 0 0 1 0; }
-    #stop.danger { border: heavy #f0544a; }
-    #stop.caution { border: heavy #e8b330; }
-    #stop.unknown { border: dashed #97a39b; }
+    #stop.danger { border: heavy #ff5a5f; }
+    #stop.caution { border: heavy #f5a524; }
+    #stop.unknown { border: dashed #8e9bb8; }
     #line { height: auto; padding: 1 1; border: solid $panel-lighten-1; margin: 0 0 1 0; }
     .h2 { text-style: bold; margin: 1 0 0 0; height: auto; }
     #phase-detail { height: auto; padding: 0 1; }
     DataTable { height: auto; max-height: 30; }
-    #ceremony { width: 72; height: auto; padding: 1 2; border: thick #c08ae6; background: $surface; }
+    #ceremony { width: 72; height: auto; padding: 1 2; border: thick #a259ff; background: $surface; }
     Confirm { align: center middle; }
     #evidence { margin: 1 0; }
     .buttons { height: auto; margin-top: 1; }
@@ -288,6 +293,7 @@ class BuildctlTUI(App[None]):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="bar"):
+            yield Static(BRAND, id="brand")
             yield Static("", id="aspect")
             yield Static("", id="facts")
         with TabbedContent(initial="plan-tab"):
@@ -546,7 +552,7 @@ class BuildctlTUI(App[None]):
             payload = dict(event["payload"])
             phase = payload.pop("phase", "")
             if event["event_type"] == "checkpoint_approved":
-                detail = Text.from_markup(f"[b #c08ae6 reverse] SIGNED [/] {escape(str(payload.get('scope', {}).get('checkpoint', '')))}")
+                detail = Text.from_markup(f"[b #a259ff reverse] SIGNED [/] {escape(str(payload.get('scope', {}).get('checkpoint', '')))}")
             else:
                 detail = "  ".join(f"{k}={v}" for k, v in payload.items())[:110]
             name = Text(event_words(event["event_type"]), style=f"bold {DANGER}" if event["event_type"] == "human_escalation" else
@@ -660,7 +666,7 @@ class BuildctlTUI(App[None]):
             if job.detached:
                 self.result = f"[{OCCUPIED}]▬[/] Started {command} as pid {job.pid}. It keeps running if you quit."
             elif job.returncode == 0:
-                stamp = " [b #c08ae6 reverse] SIGNED [/]" if lever["confirm"] else ""
+                stamp = " [b #a259ff reverse] SIGNED [/]" if lever["confirm"] else ""
                 self.result = f"[{CLEAR}]●[/] {escape(lever['label'])} done.{stamp}\n[dim]{escape(job.output[-600:])}[/dim]"
             else:
                 self.result = f"[{DANGER}]■[/] {escape(lever['label'])} exited {job.returncode}.\n[dim]{escape(job.output[-600:])}[/dim]"

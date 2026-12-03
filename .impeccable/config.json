@@ -38,6 +38,25 @@
         ],
         "createdAt": "2026-11-26T17:45:31.531Z",
         "reason": "assistant decision: two-line labels in a raster banner set like the incumbent .github/banner.png, not running body text"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "ui/buildctl_ui/web/index.html"
+        ],
+        "createdAt": "2026-12-03T15:34:36.933Z",
+        "reason": "JJ chose option B on 2026-12-03: the only gradient text in this page is the brand wordmark (.brand-word span), per DESIGN.md's Brand section"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "ui/buildctl_ui/web/app.css",
+          "ui/buildctl_ui/web/docs/docs.css"
+        ],
+        "createdAt": "2026-12-03T15:34:43.128Z",
+        "reason": "JJ chose option B on 2026-12-03: the only gradient text in these stylesheets is the brand wordmark (.brand-word span); DESIGN.md still bans gradients everywhere else"
       }
     ]
   }

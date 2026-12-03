@@ -2,32 +2,35 @@
 name: buildctl
 description: Operator console for a governed, restart-safe build supervisor, drawn as a railway interlocking.
 colors:
-  ink: "#171c19"
-  ink-2: "#434b46"
-  ink-3: "#5c655f"
-  paper: "#f3f5f1"
-  paper-2: "#e8ebe6"
-  surface: "#fbfcfa"
-  rule: "#d3d8d2"
-  rule-strong: "#a3aba4"
-  select: "#d5ddd3"
-  bar: "#18201d"
-  bar-ink: "#e8ece6"
-  bar-ink-2: "#a9b4ad"
-  bar-rule: "#2f3a35"
-  danger: "#c4261d"
-  danger-ink: "#a51f17"
-  danger-wash: "#fbe9e6"
-  caution: "#d49b0f"
-  caution-ink: "#8a5d00"
-  caution-wash: "#fbf1d8"
-  clear: "#2d7a3e"
-  clear-ink: "#24683a"
-  occupied: "#1f5bd6"
-  occupied-wash: "#e6edfc"
-  stamp: "#6a2c91"
-  stamp-wash: "#f3eafa"
+  ink: "#141a28"
+  ink-2: "#424b5e"
+  ink-3: "#5a6478"
+  paper: "#f3f5f9"
+  paper-2: "#e8ecf3"
+  surface: "#fbfcfe"
+  rule: "#d3d9e3"
+  rule-strong: "#a1aabb"
+  select: "#d6dcea"
+  bar: "#0a1020"
+  bar-ink: "#e8eefc"
+  bar-ink-2: "#a9b6d3"
+  bar-rule: "#22304d"
+  danger: "#e0383e"
+  danger-ink: "#b8262c"
+  danger-wash: "#fdebec"
+  caution: "#b87508"
+  caution-ink: "#8f5a00"
+  caution-wash: "#fdf2dc"
+  clear: "#1f9a5e"
+  clear-ink: "#13784f"
+  occupied: "#3b82f6"
+  occupied-wash: "#e8f0fe"
+  stamp: "#7a3fd6"
+  stamp-wash: "#f1eafd"
   on-stamp: "#ffffff"
+  brand-cyan: "#22b8f0"
+  brand-purple: "#a259ff"
+  brand-tile: "#0a1020"
 typography:
   headline:
     fontFamily: "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", sans-serif"
@@ -243,7 +246,7 @@ The same world runs in three surfaces. The web console is static HTML/CSS/JS on 
 
 ## Colors
 
-Signal-plan paper and ink, four signal aspects, and two reserved single-meaning colours. Frontmatter values are the light theme; every token has a dark counterpart under `prefers-color-scheme: dark` and `[data-theme="dark"]` (recorded in `.impeccable/design.json` as `colorMeta.<token>.dark`). The `bar` family is dark in both themes.
+Signal-plan paper and ink, four signal aspects, and two reserved single-meaning colours, all drawn from the README banner's palette (`.github/banner.html`, adopted 2026-12-03): navy neutrals, and the banner's red, amber, green, blue and purple as the aspects and reserved colours. The light theme darkens each hue just enough to keep shapes at 3:1 and text at 4.5:1 on paper; the dark theme uses the banner's hues as they are. Frontmatter values are the light theme; every token has a dark counterpart under `prefers-color-scheme: dark` and `[data-theme="dark"]` (recorded in `.impeccable/design.json` as `colorMeta.<token>.dark`). The `bar` family is dark in both themes.
 
 ### Primary
 - **Signal-Box Ink** (`ink`): text, primary button fill, completed track, the current-page marker in the rail, lever-plate number border, focus ring. The primary action colour is ink, not a hue.
@@ -257,6 +260,9 @@ Signal-plan paper and ink, four signal aspects, and two reserved single-meaning 
 ### Tertiary (reserved meanings)
 - **Occupancy Blue** (`occupied`, field `occupied-wash`): only an operation actually in flight (status started and the lock held): the occupied track block, the "in progress" bar glyph, the held-lock glyph, the phase-deadline bar and the current phase's cost bar while running.
 - **Stamp Violet** (`stamp`, field `stamp-wash`): only a human signature: the ceremony panel border and wash, the evidence underline, the Sign button, the SIGNED stamp, the signature receipt, and SIGNED marks in the ledger.
+
+### Brand
+- **The mark and wordmark** (`brand-cyan`, `brand-purple`, `brand-tile`): the banner's `>_` tile (navy, with a cyan-to-purple edge) and the wordmark "build" in `bar-ink` with "ctl" in a cyan-to-purple gradient, at the left of the top bar and as the favicon. The terminal UI writes the same mark in text, stepping "ctl" through cyan, blue-violet and purple. This is the brand, not a signal: the gradient's purple is not Stamp Violet and never appears outside the mark.
 
 ### Neutral
 - **Signal-Plan Paper** (`paper`): page ground.
@@ -370,7 +376,7 @@ Standard controls, ink on paper.
 - **Error:** `aria-invalid` turns the border `danger`.
 
 ### Navigation
-- **Top bar:** `bar` mass carrying, left to right, the lowercase mono wordmark `buildctl`, repository and branch@commit, the build aspect between two `bar-rule` hairlines (large glyph, a plain word such as Stopped, Waiting for you, Unfinished agent call, Running or Ready, and the phase under it in mono), then facts: spend versus cap meter (4px bar, `bar-ink` fill, danger above 95% of cap), sandbox age, trust digest, lock holder.
+- **Top bar:** `bar` mass carrying, left to right, the brand mark and wordmark (see Brand), repository and branch@commit, the build aspect between two `bar-rule` hairlines (large glyph, a plain word such as Stopped, Waiting for you, Unfinished agent call, Running or Ready, and the phase under it in mono), then facts: spend versus cap meter (4px bar, `bar-ink` fill, danger above 95% of cap), sandbox age, trust digest, lock holder.
 - **Rail:** `paper-2` column with 18px stroked line icons, labels at 500 weight in `ink-2`, and kbd hints 1–7, Plan first, which is also the view the console opens on. The views are Plan, Progress, Stop, Phases, History and Setup (keys 1–6, shared with the terminal UI). Two hairlines split it: those six views, then Drafts (key 7, the companion buildctl-drafts package, outside the trust digest), then Manual, which leaves the console for a new tab. Below 820px, where the rail runs as a strip, the hairlines turn vertical. Hover fills `rule`; the current page sits on `surface` with an inset hairline and a 3px ink bar on its left edge. The Stop item carries a small danger square, or caution diamond, when there is a stop. The Drafts item carries a caution diamond while any draft is undecided, and the Plan's status panel repeats it as its last row, since a draft never holds up the build.
 - **Tabs:** sans 500 0.8125rem, `ink-2`, 2px ink underline and 600 weight when selected, counts in mono `ink-3`. The tab panel continues the tab bar's rule with no top border.
 
@@ -471,7 +477,7 @@ Under the title, mono 0.8125rem `ink-3`: "For buildctl 0.1.0", read from `buildc
 - **Don't** use stamp violet anywhere a human is not signing.
 - **Don't** use amber as a general warning tint; amber means something is waiting for the operator.
 - **Don't** load web fonts or introduce a display face.
-- **Don't** add rounded corners, drop shadows or gradients.
+- **Don't** add rounded corners, drop shadows or gradients. The brand mark and wordmark in the top bar and favicon are the one exception.
 - **Don't** add decorative icons; icons are stroked line drawings for navigation and the lock, and status is drawn only with the signal shapes.
 - **Don't** arrange status pills over a log pane.
 - **Don't** show an internal name (snake_case, an enum value, a JSON file name, a railway term) as a label or message; use the plain word from the glossary.
