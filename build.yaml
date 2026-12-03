@@ -7,7 +7,8 @@
     "max_debate_rounds": 3,
     "max_phase_minutes": 120,
     "max_daily_cost_usd": 140,
-    "max_consecutive_failures": 3
+    "max_consecutive_failures": 3,
+    "max_review_file_bytes": 250000
   },
   "operation_cost_usd": {
     "implementation": 2,
