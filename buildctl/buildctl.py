@@ -26,6 +26,7 @@ from .supervisor.evidence import (EvidenceBranch, EvidenceError, EvidenceStore, 
                                   show as evidence_show, unclosed_records, verify as evidence_verify)
 from .supervisor.inspect import audit_events, inspect as inspect_build
 from .supervisor.gates import MechanicalGates, write_gate_result
+from .supervisor.generated import STOP_CODE as GENERATED_FILE_MISMATCH
 from .supervisor.git import Delta, GitManager, GitSafetyError
 from .supervisor.isolation import (FakeIsolationBackend, IsolationBackend, IsolationContext,
                                    IsolationError, conformance_record, production_backend,
@@ -528,14 +529,20 @@ class Supervisor:
             state, phase, codex, workspace, paths, phase_result))
         phase_result = self._implementer_result(state, self._consume_debate_decision(
             state, phase, codex, workspace, paths, phase_result))
-        gate_runner = MechanicalGates(workspace, self.control_root, self.root, self.backend, self.runner,
-                                      python=self.config.get("python"), snapshot=self.snapshot)
+        generated_entries = self.config.get("generated", [])
+        gate_runner = MechanicalGates(
+            workspace, self.control_root, self.root, self.backend, self.runner,
+            python=self.config.get("python"), snapshot=self.snapshot,
+            generated_entries=generated_entries, baseline=baseline,
+            allowed_paths=self._allowed_paths(phase, workspace, paths) if generated_entries else (),
+            read_base=lambda path: self.git.base_file(state.base_sha or "", path))
         doc_feedback: str | None = None  # review findings for the documenter, set by a docs-only REMEDIATE
         while True:
             remediation = state.remediation_attempts.get(key, 0)
             round_id = remediation + 1
             gate_path = paths["gate"].with_name(f"GATE_RESULT-{round_id}.json")
             gate = self._gate_operation(state, phase, gate_runner, gate_path, f"gate-{round_id}")
+            self._stop_on_generated_failure(state, gate)
             if not gate["passed"]:
                 if remediation >= phase.max_remediation_attempts:
                     self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for failing tests")
@@ -949,6 +956,11 @@ class Supervisor:
         self.store.event(state, "operation_completed", operation=operation_id)
         return value
 
+    def _stop_on_generated_failure(self, state: BuildState, gate: dict[str, Any]) -> None:
+        for item in gate["details"]:
+            if item.get("gate") == "generated_file" and not item["passed"]:
+                self._escalate(state, GENERATED_FILE_MISMATCH, f'{item["target"]}\n{item["output"]}')
+
     def _phase_deadline(self) -> str:
         """Wall-clock deadline for a phase attempt that is starting now."""
         return (datetime.now(timezone.utc)
@@ -1116,6 +1128,7 @@ class Supervisor:
             checked = self._doc_gate_operation(state, phase, gate_runner, baseline, result,
                                                paths["gate"].with_name(f"DOC_GATE_RESULT-{label}.json"),
                                                f"doc-gate-{label}")
+            self._stop_on_generated_failure(state, checked["acceptance"])
             view = {"mode": mode, "result": result, "gates": checked}
             if checked["passed"]:
                 return view

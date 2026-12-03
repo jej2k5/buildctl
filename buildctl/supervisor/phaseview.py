@@ -26,7 +26,8 @@ STOP_STEPS = {"DOC_SCOPE_VIOLATION": "Docs", "DOCUMENTATION_ATTEMPTS_EXHAUSTED":
               "REVIEW_BLOCKED": "Review", "UNREVIEWABLE_DELTA": "Review",
               "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED": "Review", "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED": "Review",
               "DELTA_CHANGED_AFTER_REVIEW": "Commit"}
-STOP_WORDS = {"DOC_SCOPE_VIOLATION": "stopped: changed files outside the docs",
+STOP_WORDS = {"GENERATED_FILE_MISMATCH": "stopped: generated file failed its rebuild check",
+              "DOC_SCOPE_VIOLATION": "stopped: changed files outside the docs",
               "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "stopped: send-back limit"}
 # The reviewer's verdict as the step track says it.
 VERDICT_WORDS = {"PASS": "passed", "REMEDIATE": "asked for fixes", "DEBATE": "wants a debate",

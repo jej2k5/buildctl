@@ -135,7 +135,9 @@ Use `generated` to declare which command produces each file. For example, `docs/
 
 Each path must be a unique file path relative to the repository. Leave out globs, directories and files pinned by `trust init`. Each command is a non-empty array of strings and can start with `{python}`, as gate commands can.
 
-Leave out `generated` or set it to `[]` if you have no files to declare. Buildctl validates the declarations and `trust init` pins them as part of `build.yaml`. Gates and review continue to handle these files as before.
+Leave out `generated` or set it to `[]` if you have no files to declare. Buildctl validates the declarations and `trust init` pins them as part of `build.yaml`. A phase may change a declared file only within its allowed paths. When a declared file changes, its command runs in a scratch copy with all declared files restored to the phase base. The gate compares SHA-256 digests and records the command and both digests. See [GENERATED_FILE_MISMATCH](#GENERATED_FILE_MISMATCH) for failures.
+
+Rebuilds use the same offline sandbox as acceptance commands. Generators that need the network must wait for the network allowlist.
 
 ### Words on screen {#screen-words}
 

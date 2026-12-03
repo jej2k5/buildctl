@@ -42,6 +42,7 @@ class IsolationContext:
     # Linux already gives the sandbox its own network namespace, whose loopback nothing outside
     # can reach. Off for every agent role.
     loopback: bool = False
+    source_workspace: Path | None = None
 
     def canonical(self) -> "IsolationContext":
         return IsolationContext(self.role, self.workspace.resolve(), self.control_root.resolve(),
@@ -49,7 +50,8 @@ class IsolationContext:
                                 self.output_dir.resolve() if self.output_dir else None,
                                 self.home_dir.resolve() if self.home_dir else None,
                                 self.network_allowed, self.host_home.resolve() if self.host_home else None,
-                                self.host_session, self.loopback)
+                                self.host_session, self.loopback,
+                                self.source_workspace.resolve() if self.source_workspace else None)
 
 
 class IsolationBackend:
@@ -157,6 +159,8 @@ class MacOSSandboxBackend(IsolationBackend):
         rules.extend((f"(deny file-read* file-write* (subpath {literal(context.control_root)}))",
                       f"(deny file-read* file-write* (subpath {literal(context.authoritative_repo)}))"))
         rules.append(f"(deny file-write* (subpath {literal(context.workspace / '.git')}))")
+        if context.source_workspace:
+            rules.append(f"(deny file-read* file-write* (subpath {literal(context.source_workspace)}))")
         if context.host_home:
             rules.append(f"(deny file-read* file-write* (subpath {literal(context.host_home)}))")
         if context.network_allowed:
@@ -329,6 +333,8 @@ class LinuxBubblewrapBackend(IsolationBackend):
             args.extend(("--remount-ro", str(runtime_area)))
         deny(context.control_root)
         deny(context.authoritative_repo)
+        if context.source_workspace:
+            deny(context.source_workspace)
         args.extend(("--ro-bind", str(git_dir), str(git_dir)))
         if context.host_home and context.host_home.exists():
             deny(context.host_home)
