@@ -24,6 +24,8 @@ class NoDevNullWriteBackend(MacOSSandboxBackend):
         return command
 
 
+@unittest.skipIf(os.environ.get("BUILDCTL_TESTS_IN_GATE") == "1",
+                 "starts its own sandbox, which cannot run inside the gate's; scripts/run_tests.py runs it on the host")
 @unittest.skipUnless(platform.system() == "Darwin" and Path("/usr/bin/sandbox-exec").is_file(),
                      "production macOS sandbox backend not supported on this host")
 class ProductionIsolationConformanceTests(unittest.TestCase):

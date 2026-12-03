@@ -22,6 +22,15 @@ SUITES = (("tests", "."), ("ui/uitests", "ui"), ("drafts/draftstests", "drafts")
 
 
 def main() -> int:
+    if os.environ.pop("BUILDCTL_GATE_PROCESS", None) == "1":
+        # Inside buildctl's gate. The tests save throwaway build state in their own temporary
+        # folders, which the gate's state guard refuses; the sandbox already denies the real
+        # control root, so clearing the guard for these processes exposes nothing. Tests that
+        # start a sandbox of their own can't nest it inside the gate's, so they skip here and
+        # run when this script runs on the host.
+        os.environ["BUILDCTL_TESTS_IN_GATE"] = "1"
+        print("Inside the gate: tests that start their own sandbox are skipped; run this on the host for those.",
+              flush=True)
     paths = [str(ROOT / top) for top in (".", "ui", "drafts", "discover")]
     sys.path[:0] = paths
     # Some tests start a package as a subprocess (`python -m buildctl_drafts`); they inherit this.

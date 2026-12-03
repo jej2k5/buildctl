@@ -4,14 +4,22 @@ buildctl has no `CHANGELOG.md` and no release tags. Milestone 0.3.0 is the first
 
 ## Write
 
-`CHANGELOG.md` at the repository root, in the Keep a Changelog shape:
+`CHANGELOG.md` at the repository root, in the Keep a Changelog shape. The facts below come from the repository's history (checked by the operator on 2026-12-03); use them, and don't add claims they don't support. The reviewer can't run `git`, so every version line must be checkable against this prompt, `README.md` or the files in `docs/`.
 
-- A one-line intro saying the file follows Keep a Changelog and the project uses semantic versioning.
-- `## [Unreleased]`, with one line under `### Added`: "Changelog." (Later phases add their own lines here.)
-- `## [0.2.0] - 2026-10-14`: what 0.2.0 shipped, from the repository's own history (`git log`, `README.md`, `docs/planning/linux-isolation.md`). The headline is the Linux isolation backend on bubblewrap. Keep it to the facts the history shows.
-- `## [0.1.0]`: one line, the first public release. Use the date of the commit that added the Apache 2.0 license (`git log --diff-filter=A -- LICENSE`).
+- **Intro:** the file follows Keep a Changelog and the project uses semantic versioning. Add one sentence: everything up to `bd57747` was built by hand; from milestone 0.3.0 on, buildctl builds itself.
+- **`## [Unreleased]`:** `### Added` with "Changelog." first, then the work merged by hand since 0.2.0, grouped under Added, Changed and Fixed, one line each, in plain words:
+  - Agent evidence: a live record of what each agent did and a per-commit receipt checked by `buildctl evidence verify` (PRs #1 to #3, 2026-11-03).
+  - Debate mode: the builder and reviewer argue a finding, and the operator decides in the console, the terminal UI or `buildctl debate decide` (PR #4, 2026-11-03; Decide for interactive debates, PR #25, 2026-12-02).
+  - The documentation role, which keeps docs true to the code phase by phase (PR #12, 2026-11-25).
+  - `buildctl-drafts`: release notes and posts with every claim checked, and recorded demos (PRs #13 to #15, 2026-11-26).
+  - Skills: instruction folders a role can load, pinned like the plan (PR #17, 2026-11-27).
+  - Either CLI can fill either role, Claude or Codex (PR #22, 2026-12-01).
+  - Changed: plain words on every screen, in stop messages and in what agents write (PR #18, 2026-11-28); edits to large existing files reach the reviewer as a diff instead of stopping (PR #12); install with uv (PR #26, 2026-12-02); the console, terminal UI and manual carry the banner's branding (PR #29, 2026-12-03).
+  - Fixed: the request bookkeeping, attempt baseline, integrated phase branch and governance SHA fixes (PRs #5 to #9, 2026-11-04), and the terminal UI crash on a long toast (PR #24, 2026-12-01).
+- **`## [0.2.0] - 2026-10-14`:** buildctl runs on Linux, with an isolation backend on bubblewrap, refusing hosts where it can't prove isolation (`docs/planning/linux-isolation.md`). Also new since 0.1.0: buildctl-discover v1, which drafts the roadmap (2026-10-07), and the manual (2026-10-07). Tag `v0.2.0`.
+- **`## [0.1.0] - 2026-10-06`:** the first version: the supervisor, the macOS sandbox, trust pinning and the audit log. Under 0.2.0's Changed, note that the project went public under the Apache 2.0 license on 2026-10-12.
 
-Plain words, no em dashes, no marketing. Every line must be true of the history.
+Plain words, no em dashes, no marketing.
 
 ## Tests
 

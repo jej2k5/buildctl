@@ -11,6 +11,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import os
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -73,6 +74,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_foreve
 """
 
 
+@unittest.skipIf(os.environ.get("BUILDCTL_TESTS_IN_GATE") == "1",
+                 "starts its own sandbox, which cannot run inside the gate's; scripts/run_tests.py runs it on the host")
 @unittest.skipUnless(chrome(), "Chrome is not installed")
 @unittest.skipUnless(platform.system() in {"Darwin", "Linux"}, "needs buildctl's isolation backend")
 class RecordingTests(unittest.TestCase):

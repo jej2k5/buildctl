@@ -42,6 +42,8 @@ def build_fixture(root: Path):
     return context, workspace, control, repo, reviewer_runtime, stale / "auth.json"
 
 
+@unittest.skipIf(os.environ.get("BUILDCTL_TESTS_IN_GATE") == "1",
+                 "starts its own sandbox, which cannot run inside the gate's; scripts/run_tests.py runs it on the host")
 @unittest.skipUnless(DARWIN, "production macOS sandbox backend not supported on this host")
 class ReviewerMiddlePathSandboxTests(unittest.TestCase):
     def _run(self, context, argv, workspace, timeout=60):
