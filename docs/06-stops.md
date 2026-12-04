@@ -110,7 +110,7 @@ The next agent call would go over today's spending limit, `max_daily_cost_usd`.
 
 The next reservation would put the phase above `limits.max_phase_cost_usd`. The detail gives the charge so far and the amount needed for the reservation.
 
-**Clear it:** use `buildctl retry --extra-phase-cost-usd <amount> --nonce <n>` with the nonce from `buildctl status`. Each nonce grants the stated extra amount once, to this phase only. The daily cap still applies. Run `buildctl start` to begin a fresh attempt. Charges from earlier attempts still count.
+**Clear it:** choose Approve more spending in either console and enter the extra dollars to allow. On the command line, use `buildctl retry --extra-phase-cost-usd <amount> --nonce <n>` with the nonce from `buildctl status`. Each nonce grants the stated extra amount once, to this phase only. The daily cap still applies. Run `buildctl start` to begin a fresh attempt. Charges from earlier attempts still count.
 
 #### ADVANCE_PRECONDITIONS_UNMET {#ADVANCE_PRECONDITIONS_UNMET signal=danger}
 

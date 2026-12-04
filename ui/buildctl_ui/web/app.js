@@ -16,6 +16,7 @@ const S = {
 const SKILL_ROLES = [["implementer", "Implementer"], ["reviewer", "Reviewer"], ["documenter", "Documenter"]];
 const PRIMARY = ["start", "recover", "pause", "resume", "approve", "decide", "grant", "retry", "reconcile-accept", "reconcile-retry"];
 const STOP_LEVERS = ["approve", "decide", "grant", "retry", "reconcile-accept", "reconcile-retry", "recover"];
+const openBriefs = new Set();
 // The decide lever carries the operator's ruling: one of these answers, and text for "own".
 const ANSWERS = [
   { id: "finding-stands", label: "The finding stands", hint: "Codex makes the changes the findings require." },
@@ -295,6 +296,15 @@ function renderLever(lever) {
     </div></article>`;
 }
 
+function ceremonyMatches(c, typed) {
+  if (c.kind === "phase_cost") {
+    const amount = Number(typed);
+    return /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(typed.trim()) && Number.isFinite(amount) && amount > 0;
+  }
+  const want = c.length ? String(c.value).slice(0, c.length) : String(c.value);
+  return typed.trim().toLowerCase() === want.toLowerCase();
+}
+
 function renderCeremony(lever, key) {
   const c = lever.confirm;
   const value = String(c.value);
@@ -302,16 +312,17 @@ function renderCeremony(lever, key) {
   const evidence = c.kind === "tree_hash" || c.kind === "sha"
     ? `<mark>${esc(want)}</mark>${esc(value.slice(want.length))}` : `<mark>${esc(value)}</mark>`;
   const typed = S.typed[key] || "";
-  const match = typed.trim().toLowerCase() === want.toLowerCase();
-  const what = { tree_hash: "Tree hash you are approving", sha: "Commit to pin", phase: "Phase", operation: "Agent call" }[c.kind] || "What you are confirming";
-  const sign = { approve: "Approve", grant: "Allow one extra try", trust: "Pin this commit", "reconcile-accept": "Keep output", "reconcile-retry": "Run again" }[lever.action] || "Confirm";
+  const match = ceremonyMatches(c, typed);
+  const what = { tree_hash: "Tree hash you are approving", sha: "Commit to pin", phase: "Phase", phase_cost: "Phase", operation: "Agent call" }[c.kind] || "What you are confirming";
+  const sign = c.kind === "phase_cost" ? "Approve" : { approve: "Approve", grant: "Allow one extra try", trust: "Pin this commit", "reconcile-accept": "Keep output", "reconcile-retry": "Run again" }[lever.action] || "Confirm";
+  const invalid = c.kind === "phase_cost" ? "Enter a dollar amount greater than zero." : "Doesn't match yet.";
   return `<div class="ceremony" role="group" aria-label="Confirm ${esc(lever.label)}">
     <div><div class="muted">${esc(what)}</div><div class="evidence">${evidence}</div></div>
     <div class="ceremony-row">
       <div class="field"><label for="typed-${esc(key)}">${esc(c.prompt)}</label>
         <input id="typed-${esc(key)}" data-typed="${esc(key)}" value="${esc(typed)}" autocomplete="off" spellcheck="false"
-          aria-invalid="${typed && !match ? "true" : "false"}" aria-describedby="hint-${esc(key)}">
-        <span class="hint" id="hint-${esc(key)}">${typed && !match ? "Doesn't match yet." : "If anything changes before you confirm, buildctl refuses it."}</span></div>
+          ${c.kind === "phase_cost" ? 'inputmode="decimal"' : ""} aria-invalid="${typed && !match ? "true" : "false"}" aria-describedby="hint-${esc(key)}">
+        <span class="hint" id="hint-${esc(key)}">${typed && !match ? invalid : "If anything changes before you confirm, buildctl refuses it."}</span></div>
       <button class="btn sign" data-sign="${esc(key)}" ${match ? "" : "disabled"}>${esc(sign)}</button>
       <button class="btn quiet" data-cancel="${esc(key)}">Cancel</button>
     </div></div>`;
@@ -366,11 +377,12 @@ function renderResult(key, { stamp: withStamp = true } = {}) {
 async function pull(key) {
   const lever = S.model.levers.find((l) => leverKey(l) === key);
   if (!lever) return;
+  const generation = lever.confirm?.kind === "phase_cost" ? S.costGrantGeneration : S.model.state.generation;
   S.busy[key] = true; delete S.results[key]; render();
   try {
     const { status, body } = await api("/api/pull", {
       method: "POST",
-      body: JSON.stringify({ action: lever.action, generation: S.model.state.generation, confirm: S.typed[key] || "", operation: leverOperation(lever),
+      body: JSON.stringify({ action: lever.action, generation, confirm: S.typed[key] || "", operation: leverOperation(lever),
         ...(lever.action === "decide" ? { answer: S.decision.answer, text: S.typed["decide-text"] || "" } : {}) }),
     });
     const ok = status < 300;
@@ -415,6 +427,7 @@ function stopBlock(m, compact) {
       <h2 class="stop-meaning" id="stop-code">${esc(e.meaning)}</h2>
       <p class="stop-remedy"><b>What to do:</b> ${esc(e.remedy)}${["STALE_RUN", "STALE_RUN_UNKNOWN_OPERATION"].includes(e.code) ? " " + esc(HEARTBEAT_WORDS.status_hint) : ""}</p>
       ${!compact && e.detail && e.code !== "CHECKPOINT_REQUIRED" ? `<p class="stop-detail"><span class="muted">Detail</span> ${esc(e.detail)}</p>` : ""}
+      ${!compact && e.code === "PHASE_COST_LIMIT" ? spendingLine(p) : ""}
       <p class="stop-code-line"><span class="muted">Code</span> <code class="stop-code">${esc(e.code)}</code> · <a href="/docs/#${encodeURIComponent(e.code)}" target="_blank" rel="noopener">what it means</a></p>
       ${compact ? `<p class="stop-remedy"><a href="#/stop">Open the stop: what happened and what you can do</a></p>` : ""}
     </div>
@@ -444,7 +457,7 @@ function opCard(m) {
     : "";
   const documenter = op.id.includes(":document-") && m.documentation?.documenter;
   return `<div class="panel op">
-    <div class="op-head">${sig(aspect, statusWords)}<h3>${running ? "Running now" : status === "unknown" ? "May or may not have finished" : "Last agent call"}: ${esc(opWords(op.kind))}</h3></div>
+    <div class="op-head">${sig(aspect, statusWords)}<h3>${running ? "Running now" : status === "unknown" ? "May or may not have finished" : "Last agent call"}: ${esc(op.label || opWords(op.kind))}</h3></div>
     ${track}
     <dl>${documenter ? `<dt>Role</dt><dd>docs writer · ${esc([documenter.model_family, documenter.prompt_lineage].filter(Boolean).join(" · "))}</dd>` : ""}
       <dt>Call</dt><dd><code>${esc(op.id)}</code></dd>
@@ -505,7 +518,7 @@ function activityStrip(m, op) {
   const quiet = open && record.last_output_at ? `<dt>Last output</dt><dd><span data-since="${esc(record.last_output_at)}"></span> ago</dd>` : "";
   const usage = usageText(record.reported_usage);
   return `<dl class="strip">${quiet}
-    <dt>Agent</dt><dd>${esc(record.role)} (${esc(record.cli)})</dd>
+    <dt>Agent</dt><dd>${esc(record.agent_label || record.role)} (${esc(record.cli)})</dd>
     <dt>Reported</dt><dd>${record.files_reported} ${record.files_reported === 1 ? "file" : "files"} changed · ${record.commands_reported} ${record.commands_reported === 1 ? "command" : "commands"} <span class="tag">${esc(SOURCE_WORDS.agent_reported)}</span></dd>
     ${usage ? `<dt>Usage</dt><dd>${esc(usage)} <span class="tag">${esc(SOURCE_WORDS.agent_reported)}</span></dd>` : ""}
     </dl>`;
@@ -535,7 +548,7 @@ function activityPanel(m, number, flags) {
   const selected = S.recordRow;
   return `${head}${S.activity.truncated ? `<p class="muted panel-pad source">${esc(ACTIVITY_WORDS.truncated)}</p>` : ""}${selected ? `<pre class="file record-row" aria-label="${esc(ACTIVITY_WORDS.record)}">${esc(selected.text)}</pre>` : `<p class="muted panel-pad source">Choose a row to read the full record for it.</p>`}<div class="table-wrap flush feed-wrap"><table class="feed"><thead><tr>${ACTIVITY_WORDS.columns.map((label, i) => `<th${i === 4 ? " class=\"num\"" : ""}>${esc(label)}</th>`).join("")}</tr></thead><tbody>
     ${rows.slice().reverse().map((r) => `<tr class="row-link${S.newActivityRows.has(activityRowKey(r)) ? " activity-arrived" : ""}" tabindex="0" data-record="${esc(r.record)}" data-seq="${r.seq}" aria-selected="${selected?.record === r.record && selected?.seq === r.seq}">
-      <td class="mono">${esc(clock(r.at))}</td><td>${esc(r.role)}</td><td>${esc(KIND_WORDS[r.kind] || r.kind)}</td><td class="mono what">${esc(r.target)}</td>
+      <td class="mono">${esc(clock(r.at))}</td><td>${esc(r.agent_label || r.role)}</td><td>${esc(KIND_WORDS[r.kind] || r.kind)}</td><td class="mono what">${esc(r.target)}</td>
       <td class="num mono">${r.exit_code ?? ""}</td><td><span class="tag ${r.source === "observed" ? "observed" : ""}">${esc(SOURCE_WORDS[r.source] || r.source)}</span></td></tr>`).join("")}
   </tbody></table></div>`;
 }
@@ -684,22 +697,27 @@ function viewLine(m) {
     </div>`;
 }
 
-function findingsPanel(m) {
-  const review = m.current?.review;
-  const register = m.findings.open;
+function findingsPanel(m, phase = null) {
+  const review = phase == null ? m.current?.review : phase.review;
+  const register = phase == null ? m.findings.open : m.findings.open.filter((f) => f.phase === phase.number);
   const items = (review?.findings || []).filter((f) => !["resolved", "superseded"].includes(f.status));
   if (!items.length && !register.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_findings}</p>`;
   const list = items.length ? items : register;
   const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
   list.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
-  return `${review ? `<p class="muted panel-pad source">The reviewer ${esc(VERDICT_WORDS[review.verdict] || review.verdict)}. ${register.length} finding${register.length === 1 ? "" : "s"} open across all phases. <span class="mono">${esc(review.file)}</span></p>` : ""}
+  return `${review ? `<p class="muted panel-pad source">The reviewer ${esc(VERDICT_WORDS[review.verdict] || review.verdict)}. ${register.length} finding${register.length === 1 ? "" : "s"} open ${phase == null ? "across all phases" : "in this phase"}. <span class="mono">${esc(review.file)}</span></p>` : ""}
     ${list.map((f) => `<article class="finding">
       <div><span class="sev sev-${esc(f.severity)}">${esc(f.severity)}</span></div>
       <div><h3>${esc(f.claim)}</h3>
-        <p class="where">${esc(f.path)}${f.line ? `:${f.line}` : ""} · ${esc(f.kind)}</p>
+        <p class="where">${esc(f.path)}${f.line ? `:${f.line}` : ""} · ${esc(f.kind)}${findingAuthor(f) ? ` · ${esc(findingAuthor(f))}` : ""}</p>
         <dl>${f.rationale ? `<dt>Why</dt><dd>${esc(f.rationale)}</dd>` : ""}${f.required_change ? `<dt>Change</dt><dd>${esc(f.required_change)}</dd>` : ""}
           <dt>Status</dt><dd>${esc(FINDING_STATUS_WORDS[f.status || "open"] || f.status)}${f.treatment ? ` · ${esc(TREATMENT_WORDS[f.treatment] || f.treatment)}` : ""}${(f.occurrences || 1) > 1 ? ` · raised ${f.occurrences} times` : ""}</dd></dl></div>
     </article>`).join("")}`;
+}
+
+function findingAuthor(finding) {
+  return finding.specialists?.length ? finding.specialists.join(", ") : finding.specialist ||
+    (finding.review_source === "combining" ? "Combining reviewer" : "");
 }
 
 function gatesPanel(m) {
@@ -730,15 +748,30 @@ function approvalPanel(m) {
     <p class="muted spaced">Read the phase prompt and the pinned files at that commit first. If the files change, buildctl refuses this approval.</p></div>`;
 }
 
-function operationsPanel(ops) {
-  if (!ops?.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_calls}</p>`;
-  ops = ops.slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)));
-  return `<div class="table-wrap flush"><table><thead><tr><th><span class="announce">Status</span></th><th>Call</th><th>Status</th><th>Started</th><th class="num">Took</th><th>Output</th></tr></thead><tbody>
+function spendingLine(phase) {
+  if (!phase?.spending) return "";
+  const { total, limit, left, granted } = phase.spending;
+  return `<p>Phase total <span class="mono">${esc(total)}</span>${limit != null ? ` · Limit <span class="mono">${esc(limit)}</span> · Left <span class="mono">${esc(left)}</span>` : ""}${granted ? ` · Approved extra <span class="mono">${esc(granted)}</span>` : ""}</p>`;
+}
+
+function routingPanel(routing) {
+  return `<p class="panel-pad">Review ${routing.review}</p><div class="table-wrap flush"><table><thead><tr><th>File</th><th>Assigned reviewers</th></tr></thead><tbody>
+    ${Object.entries(routing.files).map(([path, names]) => `<tr><td class="mono">${esc(path)}</td><td>${esc(names.join(", "))}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+function operationsPanel(phase) {
+  const ops = phase?.operations?.slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at))) || [];
+  const carried = phase?.review_routing?.carried || [];
+  const notes = carried.map((item) => `<p class="panel-pad">${esc(item.reviewer)} carried from review ${item.from_review}.</p>`).join("");
+  if (!ops.length) return `${notes}<p class="empty">${PHASE_DETAIL_WORDS.no_calls}</p>`;
+  const showCost = ops.some((o) => o.cost);
+  return `${notes}<div class="table-wrap flush"><table><thead><tr><th><span class="announce">Status</span></th><th>Call</th><th>Status</th><th>Started</th><th class="num">Took</th><th>Output</th>${showCost ? '<th class="num">Flat charge</th><th>Reported usage</th>' : ""}</tr></thead><tbody>
     ${ops.map((o) => {
       const aspect = { completed: "clear", started: "occupied", unknown: "unknown", failed: "danger" }[o.status] || "pending";
-      return `<tr><td>${sig(aspect, OP_STATUS_WORDS[o.status] || o.status)}</td><td>${esc(opWords(o.kind))}</td><td>${esc(OP_STATUS_WORDS[o.status] || o.status)}${o.detail_code ? ` <code>${esc(o.detail_code)}</code>` : ""}</td>
+      return `<tr><td>${sig(aspect, OP_STATUS_WORDS[o.status] || o.status)}</td><td>${esc(o.label || opWords(o.kind))}</td><td>${esc(OP_STATUS_WORDS[o.status] || o.status)}${o.detail_code ? ` <code>${esc(o.detail_code)}</code>` : ""}</td>
         <td class="mono">${o.started_at ? esc(clock(o.started_at)) : ""}</td><td class="num mono">${o.started_at ? esc(span(o.started_at, o.completed_at)) : ""}</td>
-        <td class="mono">${esc(short(o.output_digest, 12))}</td></tr>`;
+        <td class="mono">${esc(short(o.output_digest, 12))}</td>${showCost ? `<td class="num mono">${esc(o.cost?.flat || "")}</td><td>${esc(o.cost?.reported || "")}</td>` : ""}</tr>`;
     }).join("")}</tbody></table></div>`;
 }
 
@@ -774,7 +807,7 @@ function viewStop(m) {
   if (p?.documentation && p.documentation !== "off" && !docCode && p.doc_passes)
     entries.push({ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: p.doc_passes, render: () => docsPanel(m, n) });
   entries.push({ id: "activity", label: ACTIVITY_WORDS.title, count: m.current?.evidence_flags?.length || null, render: () => activityPanel(m, n, m.current?.evidence_flags) });
-  entries.push({ id: "operations", label: PHASE_DETAIL_WORDS.calls, count: p?.operations.length || 0, render: () => operationsPanel(p?.operations) });
+  entries.push({ id: "operations", label: PHASE_DETAIL_WORDS.calls, count: p?.operations.length || 0, render: () => operationsPanel(p) });
   entries.push({ id: "gates", label: "Tests", render: () => gatesPanel(m) });
   entries.push({ id: "artifacts", label: PHASE_DETAIL_WORDS.files, count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
   if (m.current?.debate_request) entries.push({ id: "debate", label: "Debate request", render: () => `<p class="panel-pad">Run the debate, write the result to the path the request names, then retry.<br><code>${esc(m.current.debate_request)}</code></p>` });
@@ -803,7 +836,8 @@ function viewPhases(m) {
     const isCurrent = selected.number === m.state.current_phase;
     const limits = m.config.limits || {};
     detail = `<section class="section" aria-labelledby="phase-title"><div class="view-head"><h2 id="phase-title" class="stop-code">${sig(selected.aspect, ASPECT_WORDS[selected.aspect], "lg")} ${selected.number} · ${esc(selected.name)}</h2>
-        <p>${esc(ASPECT_WORDS[selected.aspect])}${selected.cost_usd ? ` · ${money(selected.cost_usd)}` : ""}</p></div>
+        <p>${esc(ASPECT_WORDS[selected.aspect])}${!selected.spending && selected.cost_usd ? ` · ${money(selected.cost_usd)}` : ""}</p></div>
+      ${spendingLine(selected)}
       <dl class="kv panel panel-pad"><dt>Attempts</dt><dd>${selected.attempts} of ${limits.max_phase_attempts ?? "?"}</dd>
         <dt>Reviews</dt><dd>${selected.reviews} of ${limits.max_semantic_review_attempts ?? "?"}</dd>
         <dt>Fix rounds</dt><dd>${selected.remediations}</dd><dt>Debates</dt><dd>${selected.debates} of ${limits.max_debate_rounds ?? "?"}</dd>
@@ -812,7 +846,9 @@ function viewPhases(m) {
       <div class="section">${tabs("phase", [
         ...(selected.documentation && selected.documentation !== "off" && selected.doc_passes ? [{ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: selected.doc_passes, render: () => docsPanel(m, selected.number) }] : []),
         { id: "activity", label: ACTIVITY_WORDS.title, render: () => activityPanel(m, selected.number, isCurrent ? m.current?.evidence_flags : null) },
-        { id: "operations", label: PHASE_DETAIL_WORDS.calls, count: selected.operations.length, render: () => operationsPanel(selected.operations) },
+        { id: "operations", label: PHASE_DETAIL_WORDS.calls, count: selected.operations.length, render: () => operationsPanel(selected) },
+        ...(selected.review_routing ? [{ id: "routing", label: "Review routing", render: () => routingPanel(selected.review_routing) }] : []),
+        ...(!isCurrent && selected.specialists?.length ? [{ id: "findings", label: PHASE_DETAIL_WORDS.findings, render: () => findingsPanel(m, selected) }] : []),
         ...(isCurrent ? [{ id: "findings", label: PHASE_DETAIL_WORDS.findings, render: () => findingsPanel(m) }, { id: "artifacts", label: PHASE_DETAIL_WORDS.files, count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
       ])}</div></section>`;
   }
@@ -894,6 +930,7 @@ function viewPlan(m) {
       <span class="plan-sig">${sig(p.aspect)}</span><span class="plan-num mono">${pad(p.number)}</span>
       <div class="plan-body"><h3 class="plan-name">${esc(p.name)}${p.milestones.map((s) => ` <span class="tag">${esc(s)}</span>`).join("")}</h3>
         ${outcome ? `<p class="plan-out">${inline(outcome)}</p>` : ""}
+        ${(p.specialists || []).map((pick) => `<p class="plan-out"><b>${esc(pick.name)}</b> · ${esc(pick.reason)}</p>`).join("")}
         <p class="plan-meta">${esc(ASPECT_WORDS[p.aspect] || p.aspect)}${facts.length ? ` · <span class="mono">${esc(facts.join(" · "))}</span>` : ""} · <a href="#/phases/${p.number}">Details</a></p></div></li>`);
     if (finalAt === p.number && (plan.notes?.after?.[p.number])) rows.push(checkpointRow(m, p, "after"));
   }
@@ -907,6 +944,9 @@ function viewPlan(m) {
         ${needs.length ? `<ul class="plan-needs">${needs.map((x) => `<li>${sig(x.aspect)}<span>${esc(x.text)} <a href="${x.link}">${esc(x.linkText)}</a></span></li>`).join("")}</ul>`
           : `<p class="muted">Nothing waits on you.</p>`}</div>
     </section>
+    ${plan.specialists?.length ? `<section class="section" aria-labelledby="specialist-roster"><h2 class="h2" id="specialist-roster">Specialist roster</h2>
+      <div class="plan-decisions panel">${plan.specialists.map((entry) => `<details data-brief="${esc(entry.name)}"${openBriefs.has(entry.name) ? " open" : ""}><summary>${esc(entry.name)} <span class="muted">${esc(entry.reason || "")}</span></summary>
+        <pre class="file" aria-label="Specialist brief">${esc(entry.brief_text || "Brief unavailable.")}</pre></details>`).join("")}</div></section>` : ""}
     <div class="section">${renderLine(m)}</div>
     ${liveTrack ? `<div class="section">${liveTrack}</div>` : ""}
     <section class="section" aria-labelledby="plan-steps"><h2 class="h2" id="plan-steps">Phases <small>${plan.has_lines ? "In plain words, from docs/ROADMAP.md." : "docs/ROADMAP.md has no outcome lines yet; buildctl-discover writes them when a phase has an outcome."}</small></h2>
@@ -1503,6 +1543,11 @@ function parseRoute() {
 document.addEventListener("toggle", (event) => {
   const key = event.target?.dataset?.docOpen;
   if (key) S.docOpen[key] = event.target.open;
+  const brief = event.target?.dataset?.brief;
+  if (brief && event.target.isConnected) {
+    if (event.target.open) openBriefs.add(brief);
+    else openBriefs.delete(brief);
+  }
 }, true);
 document.addEventListener("click", async (event) => {
   if (event.target.closest("[data-dismiss-receipt]")) { S.signed = null; render(); return; }
@@ -1537,7 +1582,15 @@ document.addEventListener("click", async (event) => {
     const lever = S.model.levers.find((l) => leverKey(l) === key);
     if (!lever || !lever.enabled || S.busy[key]) return;
     if (lever.action === "decide") { S.open[key] = !S.open[key]; render(); $(`[data-answer]`)?.focus(); }
-    else if (lever.confirm) { S.open[key] = !S.open[key]; render(); $(`[data-typed="${CSS.escape(key)}"]`)?.focus(); }
+    else if (lever.confirm) {
+      S.open[key] = !S.open[key];
+      if (lever.confirm.kind === "phase_cost") {
+        S.costGrantGeneration = S.model.state.generation;
+        S.typed[key] = "";
+      }
+      render();
+      $(`[data-typed="${CSS.escape(key)}"]`)?.focus();
+    }
     else pull(key);
   } else if (t.dataset.sign) {
     pull(t.dataset.sign);
@@ -1588,13 +1641,12 @@ document.addEventListener("input", (event) => {
   const lever = S.model.levers.find((l) => leverKey(l) === key);
   const c = lever?.confirm;
   if (!c) return;
-  const want = c.length ? String(c.value).slice(0, c.length) : String(c.value);
-  const match = event.target.value.trim().toLowerCase() === want.toLowerCase();
+  const match = ceremonyMatches(c, event.target.value);
   const button = $(`[data-sign="${CSS.escape(key)}"]`);
   if (button) button.disabled = !match;
   event.target.setAttribute("aria-invalid", event.target.value && !match ? "true" : "false");
   const hint = $(`#hint-${CSS.escape(key)}`);
-  if (hint) hint.textContent = event.target.value && !match ? "Doesn't match yet." : match ? "Matches. Confirming writes it to the history log." : "If anything changes before you confirm, buildctl refuses it.";
+  if (hint) hint.textContent = event.target.value && !match ? (c.kind === "phase_cost" ? "Enter a dollar amount greater than zero." : "Doesn't match yet.") : match ? "Matches. Confirming writes it to the history log." : "If anything changes before you confirm, buildctl refuses it.";
 });
 
 document.addEventListener("change", (event) => {

@@ -7,6 +7,8 @@ Each release section says how it was made.
 
 ### Added
 
+- The web console and terminal UI show specialist picks and briefs, review routing, carried reviews, and recorded call costs. The Stop view can approve extra phase spending.
+
 - Specialist reviews share a prompt prefix and carry unchanged assignments forward after fixes. Receipts show which reviews ran and which carried over. `buildctl status` shows the round's estimate, usage records prompt bytes, and Claude Code reviewers can disable the prompt cache.
 
 - Buildctl charges reported costs above the flat reservation. `limits.max_phase_cost_usd` adds an optional phase cap with a CLI spending grant. `status` and `costs` flag when recent reported costs exceed twice the flat rate.

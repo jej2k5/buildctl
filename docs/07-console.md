@@ -48,6 +48,10 @@ Setup's Skills section picks the build's [skills](#skills) from the ones install
 
 The Plan view reads `docs/ROADMAP.md`, `docs/DISCOVERY_DECISIONS.md` and `docs/DISCOVERY_RISKS.md` at the commit `trust init` pinned, so an agent can't rewrite your summary of its own phase. The plain lines are optional: a phase's outcome is the indented line under it in `docs/ROADMAP.md`, and a checkpoint's instruction is a line such as `Before phase 6, the operator: Send a real webhook.` buildctl-discover writes both when the interview gives a phase an outcome and a checkpoint a note.
 
+When a phase picks specialists, Plan lists their names and why they were picked. Open a name in the specialist roster to read its brief. Phase details show assigned reviewers by file, specialist labels on findings and activity, and any reviews carried forward from an earlier round.
+
+For phases with specialists or a spending limit, Agent calls shows the flat reservation alongside what the agent says it used. It shows dollars when the agent reports them, or token counts when available. The phase total includes charges above the flat reservation. When a limit is set, the detail shows how much is left and any extra spending approved. Use the Stop view to approve more at [PHASE_COST_LIMIT](#PHASE_COST_LIMIT).
+
 ### Drafts in the console {#console-drafts}
 
 Release drafts (key 7) shows what [buildctl-drafts](#drafts) wrote, one run at a time. Each draft is a tab, marked by its state: a caution diamond while it waits for you, a danger square if it failed a check, a clear circle once approved. A draft you discard leaves the tabs and is listed under them. The list of claims sits at the left, with any unbacked claim first and why it failed; open a claim to see the text it quotes. The draft reads at the right, and your decision comes after its last line.

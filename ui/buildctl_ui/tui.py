@@ -28,6 +28,7 @@ from buildctl.supervisor.review import NON_BLOCKING_FINDING_STATUSES, SEVERITY
 
 from .actions import Build, Refused
 from .cli import checkout_warning
+from .specialists_view import finding_author, grant_amount
 from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, HEARTBEAT_WORDS, OP_STATUS_WORDS, PHASE_DETAIL_WORDS, TREATMENT_WORDS,
                     VERDICT_WORDS,
                     config_source, event_words, op_words, step_words)
@@ -249,6 +250,7 @@ class Confirm(ModalScreen[str | None]):
         super().__init__()
         self.lever = lever
         confirm = lever["confirm"]
+        self.cost_grant = confirm.get("kind") == "phase_cost"
         value = str(confirm["value"])
         self.want = value[:confirm["length"]] if confirm["length"] else value
 
@@ -258,13 +260,14 @@ class Confirm(ModalScreen[str | None]):
         with Vertical(id="ceremony"):
             yield Label(f"[b]{escape(self.lever['label'])}[/b]")
             yield Static(escape(self.lever["summary"]), classes="muted")
-            yield Static(f"[b u #a259ff]{escape(self.want)}[/]{escape(value[len(self.want):])}", id="evidence")
+            evidence = f"Phase {value}" if self.cost_grant else f"[b u #a259ff]{escape(self.want)}[/]{escape(value[len(self.want):])}"
+            yield Static(evidence, id="evidence")
             yield Label(escape(confirm["prompt"]))
-            yield Input(placeholder=self.want[:3] + "…", id="typed")
+            yield Input(placeholder="Dollars" if self.cost_grant else self.want[:3] + "…", id="typed")
             yield Static("If anything changes before you confirm, buildctl refuses it.", id="hint",
                          classes="muted")
             with Horizontal(classes="buttons"):
-                yield Button("Confirm", id="sign", variant="primary", disabled=True)
+                yield Button("Approve" if self.cost_grant else "Confirm", id="sign", variant="primary", disabled=True)
                 yield Button("Cancel", id="cancel")
 
     @on(Input.Changed, "#typed")
@@ -273,11 +276,11 @@ class Confirm(ModalScreen[str | None]):
         hint = find_widget(self, "#hint", Static)
         if button is None or hint is None:
             return
-        match = event.value.strip().lower() == self.want.lower()
+        match = grant_amount(event.value) is not None if self.cost_grant else event.value.strip().lower() == self.want.lower()
         button.disabled = not match
         hint.update(
             "Matches. Confirming writes it to the history log." if match
-            else "Doesn't match yet." if event.value else "")
+            else ("Enter a dollar amount greater than zero." if self.cost_grant else "Doesn't match yet.") if event.value else "")
 
     @on(Input.Submitted, "#typed")
     def submitted(self) -> None:
@@ -405,6 +408,12 @@ class ReadOnlyPane(ModalScreen[None]):
 class ActivityRecord(ReadOnlyPane):
     def __init__(self, text: str):
         super().__init__(ACTIVITY_WORDS["record"], text)
+
+
+def spending_text(phase: dict[str, Any] | None) -> str:
+    spending = (phase or {}).get("spending", {})
+    labels = {"total": "Phase total", "limit": "Limit", "left": "Left", "granted": "Approved extra"}
+    return " · ".join(f"{labels[key]} {value}" for key, value in spending.items())
 
 
 class BuildctlTUI(App[None]):
@@ -670,6 +679,8 @@ class BuildctlTUI(App[None]):
                 f"[b]What to do:[/b] {escape(e['remedy'])}\n[dim]code {escape(e['code'])}[/dim]")
         if not compact and e.get("detail"):
             text += f"\n\n[dim]{escape(e['detail'])}[/dim]"
+        if e["code"] == "PHASE_COST_LIMIT" and (spending := spending_text(phase)):
+            text += f"\n{escape(spending)}"
         if compact:
             text += "\n[dim]Press 3 for what happened and what you can do.[/dim]"
         return Static(text, id="stop", classes=aspect)
@@ -707,10 +718,12 @@ class BuildctlTUI(App[None]):
             colour = {"CRITICAL": f"bold {DANGER}", "HIGH": DANGER, "MEDIUM": CAUTION, "LOW": MUTED}
             lines = []
             for f in findings:
+                author = finding_author(f)
                 lines.append(f"  [{colour.get(f['severity'], 'default')}]{f['severity']:<8}[/] [b]{escape(f['claim'])}[/b]\n"
                              f"           [dim]{escape(f['path'])}:{f.get('line', '')} · {escape(f['kind'])} · "
                              f"{escape(FINDING_STATUS_WORDS.get(f.get('status') or 'open', f.get('status') or 'open'))}"
-                             f"{' · ' + escape(TREATMENT_WORDS.get(f['treatment'], f['treatment'])) if f.get('treatment') else ''}[/dim]")
+                             f"{' · ' + escape(TREATMENT_WORDS.get(f['treatment'], f['treatment'])) if f.get('treatment') else ''}"
+                             f"{' · ' + escape(author) if author else ''}[/dim]")
                 if f.get("required_change"):
                     lines.append(f"           change: {escape(f['required_change'])}")
             widgets.append(Static("\n".join(lines)))
@@ -771,6 +784,13 @@ class BuildctlTUI(App[None]):
             lines.append(f"{glyph(aspect)} [b]{phase['number']} · {escape(phase['name'])}[/b]  [dim]{WORDS[aspect]}[/dim]")
             if track := steps_text(phase):
                 lines.append(track)
+            if spending := spending_text(phase):
+                lines.append(escape(spending))
+            if routing := phase.get("review_routing"):
+                lines.append(f"[b]Assigned reviewers[/b] · review {routing['review']}")
+                lines.extend(f"  {escape(path)}\n    {escape(', '.join(names))}" for path, names in routing["files"].items())
+                lines.extend(f"  {escape(item['reviewer'])} carried from review {item['from_review']}"
+                             for item in routing["carried"])
         detail.update("\n".join(lines))
         if self.model is None:
             return
@@ -801,7 +821,8 @@ class BuildctlTUI(App[None]):
             location = finding["path"]
             if finding.get("line"):
                 location += f":{finding['line']}"
-            lines.append(f"{finding['severity']}  {finding['claim']}\n  {location}")
+            author = finding_author(finding)
+            lines.append(f"{finding['severity']}  {finding['claim']}\n  {location}" + (f" · {author}" if author else ""))
         view.update("\n".join(lines) or PHASE_DETAIL_WORDS["no_findings"])
 
     def show_phase_calls(self, operations: list[dict[str, Any]]) -> None:
@@ -812,7 +833,7 @@ class BuildctlTUI(App[None]):
         status_aspect = {"completed": "clear", "started": "occupied", "unknown": "unknown", "failed": "danger"}
         for op in sorted(operations, key=lambda item: item.get("started_at") or ""):
             status = op["status"]
-            call = f"  {glyph(status_aspect.get(status, 'pending'))} {escape(op_words(op['kind']))} · "
+            call = f"  {glyph(status_aspect.get(status, 'pending'))} {escape(op.get('label') or op_words(op['kind']))} · "
             call += escape(OP_STATUS_WORDS.get(status, status))
             details = []
             if op.get("started_at"):
@@ -827,6 +848,8 @@ class BuildctlTUI(App[None]):
                 details.append(escape(digest[:12]))
             if details:
                 call += "  [dim]" + "  ".join(details) + "[/dim]"
+            if cost := op.get("cost"):
+                call += f"\n    Flat charge {escape(cost['flat'])} · {escape(cost['reported'])}"
             lines.append(call)
         view.update("\n".join(lines) or PHASE_DETAIL_WORDS["no_calls"])
 
@@ -950,7 +973,7 @@ class BuildctlTUI(App[None]):
             at = datetime.fromisoformat(row["at"]).astimezone().strftime("%H:%M:%S") if row["at"] else ""
             kind = ACTIVITY_WORDS["kind_words"].get(row["kind"], row["kind"])
             source = ACTIVITY_WORDS["source_words"].get(row["source"], row["source"])
-            values = (at, row["role"], kind, row["target"], row["exit_code"], source)
+            values = (at, row.get("agent_label") or row["role"], kind, row["target"], row["exit_code"], source)
             cells = []
             for value, width in zip(values, ACTIVITY_WIDTHS):
                 plain = str(value) if value is not None else ""
@@ -981,6 +1004,7 @@ class BuildctlTUI(App[None]):
         if event.row_key not in event.data_table.rows or self.activity_phase is None:
             return
         row = self.activity_rows[event.cursor_row]
+        agent = row.get("agent_label") or row["role"]
         try:
             records = self.build.record(self.activity_phase, row["record"], row["seq"])
             text = "\n\n".join(f"{r['at']}  {r['stream']}{'  [redacted]' if r['redacted'] else ''}\n{r['text']}"
@@ -988,7 +1012,9 @@ class BuildctlTUI(App[None]):
             if not records:
                 kind = ACTIVITY_WORDS["kind_words"].get(row["kind"], row["kind"])
                 source = ACTIVITY_WORDS["source_words"].get(row["source"], row["source"])
-                text = f"{row['at']}  {row['role']}  {kind}  {source}\n{row['target']}"
+                text = f"{row['at']}  {agent}  {kind}  {source}\n{row['target']}"
+            elif row.get("agent_label"):
+                text = f"{agent}\n\n{text}"
         except (Refused, OSError, ValueError):
             text = "The record could not be read. It may have been cleaned up."
         self.push_screen(ActivityRecord(text))
@@ -1052,11 +1078,12 @@ class BuildctlTUI(App[None]):
         cleared = 0
         while cleared < total and m["phases"][cleared]["number"] in done:
             cleared += 1
-        if 3 < cleared < total:
+        fold = 3 < cleared < total and not plan.get("specialists")
+        if fold:
             lines.append(f"{glyph('clear')}      [b]Phases 0 to {cleared - 1}[/b]  [dim]{cleared} clear; Phases (4) lists them[/dim]")
         final = (m.get("config") or {}).get("checkpoints", {}).get("mvp_completion")
         for p in m["phases"]:
-            if 3 < cleared < total and p["number"] < cleared:
+            if fold and p["number"] < cleared:
                 continue
             if p["checkpoint"]:
                 waiting = n == p["number"] and (st.get("pending_approval") or (m.get("escalation") or {}).get("code") == "CHECKPOINT_REQUIRED")
@@ -1069,6 +1096,7 @@ class BuildctlTUI(App[None]):
             lines.append(f"{glyph(p['aspect'])} {p['number']:>4}  [b]{escape(p['name'])}[/b]{tags}")
             if outcomes.get(p["number"]):
                 lines.append(f"         {escape(outcomes[p['number']])}")
+            lines.extend(f"         {escape(pick['name'])} · {escape(pick['reason'])}" for pick in p.get("specialists", []))
             if final == p["number"] and notes["after"].get(p["number"]):
                 later = (n if n is not None else -1) > p["number"] or st.get("status") == "complete"
                 lines.append(f"{glyph('clear' if p['number'] in done and later else 'danger')}      Checkpoint after phase "
@@ -1080,6 +1108,11 @@ class BuildctlTUI(App[None]):
         if not plan.get("has_lines"):
             lines += ["", "[dim]docs/ROADMAP.md has no outcome lines yet; buildctl-discover writes them when a phase has an outcome.[/dim]"]
         await view.mount(Static("\n".join(lines)))
+        if roster := plan.get("specialists"):
+            await view.mount(Static("Specialist roster", classes="h2"), *[
+                Button(f"{entry['name']} brief", id=f"specialist-brief-{index}", tooltip=entry.get("reason"))
+                for index, entry in enumerate(roster)
+            ])
 
     async def render_setup(self, m: dict[str, Any]) -> None:
         view = find_widget(self, "#setup-view", VerticalScroll)
@@ -1107,6 +1140,15 @@ class BuildctlTUI(App[None]):
 
     @on(Button.Pressed)
     def pressed(self, event: Button.Pressed) -> None:
+        if event.button.id and event.button.id.startswith("specialist-brief-"):
+            index = int(event.button.id.removeprefix("specialist-brief-"))
+            roster = (self.model or {}).get("plan", {}).get("specialists", [])
+            if index < len(roster):
+                entry = roster[index]
+                text = "\n\n".join(part for part in (entry.get("reason"), entry["brief"],
+                                                   entry["brief_text"] or "Brief unavailable.") if part)
+                self.push_screen(ReadOnlyPane(entry["name"], text))
+            return
         if not event.button.id or not event.button.id.startswith("lever-"):
             return
         lever = self.levers_by_number.get(int(event.button.id.split("-", 1)[1]))
@@ -1114,14 +1156,19 @@ class BuildctlTUI(App[None]):
             return
         if lever["action"] == "decide":
             self.push_screen(Decide(lever), lambda ruling: self.pull(lever, "", *ruling) if ruling else None)
+        elif (lever["confirm"] or {}).get("kind") == "phase_cost":
+            generation = self.model["state"]["generation"]
+            self.push_screen(Confirm(lever), lambda typed: self.pull(lever, typed, generation=generation) if typed else None)
         elif lever["confirm"]:
             self.push_screen(Confirm(lever), lambda typed: self.pull(lever, typed) if typed else None)
         else:
             self.pull(lever, "")
 
     @work(thread=True, exclusive=True, group="pull")
-    def pull(self, lever: dict[str, Any], typed: str, answer: str | None = None, text: str = "") -> None:
-        generation = self.model["state"]["generation"] if self.model else -1
+    def pull(self, lever: dict[str, Any], typed: str, answer: str | None = None, text: str = "",
+             generation: int | None = None) -> None:
+        if generation is None:
+            generation = self.model["state"]["generation"] if self.model else -1
         try:
             job = self.build.pull(lever["action"], generation=generation, confirm=typed, operation=lever_operation(lever),
                                   answer=answer, text=text)
