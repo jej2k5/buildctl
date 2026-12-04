@@ -1,6 +1,6 @@
 # Spec: specialist sub-agents for the implementer and reviewer
 
-Status: captured 2026-12-03 against `07c42c8`. Not built.
+Status: captured 2026-12-03 against `07c42c8`. Scheduled for milestone 0.4.0 (phases 15 to 24). The 2026-12-04 decision below replaces the hand-written roster in "Declaring specialists"; where the two disagree, the decision wins.
 
 ## The goal
 
@@ -76,8 +76,66 @@ Writers are harder. Two agents editing one workspace at once collide, and splitt
 
 `buildctl/supervisor/` (routing, the parallel review step, the shared combining step with `large-changes.md`), the config schema, agent evidence (a specialist field on each record), both UIs (findings and activity labelled by specialist), `docs/08-reference.md`.
 
-## Open questions
+## Decided 2026-12-04: discovery picks the specialists
 
-- Which specialists ship as examples? Frontend, data, security and tests cover most repos buildctl runs today.
-- Does the security specialist run on every phase, or only phases touching declared trust boundaries?
-- Build order against `large-changes.md`: the combining step is shared, so whichever comes first builds it.
+JJ: sub-agents are milestone 0.4.0, and the discovery process determines which specialist roles each phase needs.
+
+Discovery already reads the repo and drafts the phases, so it knows what each phase will touch before any code exists. It proposes the specialists too. This replaces the hand-written `specialists:` block above and its "pick specialists from the paths a phase changes" default.
+
+### The flow
+
+1. **Discovery proposes the roster.** While drafting a roadmap, `buildctl-discover` reads the repo's stack (languages, frameworks, migrations, UI, CI, trust boundaries) and proposes the specialists this project needs. Each gets a brief file (`prompts/specialists/<name>.md`), the paths it covers, the skills it loads, and a one-line reason tied to something real in the repo ("`migrations/` has 40 Alembic revisions").
+2. **Discovery picks per phase.** Each phase in the draft names the specialists it uses, each with a reason, plus an estimate of the extra cost. A phase with no specialty work picks none and runs exactly as today.
+3. **The operator approves, as now.** The roster, the briefs and the picks appear in the roadmap diff with the rest of the draft. The roadmap review checks them (below).
+4. **Pinned, like everything else.** Approval commits the roster to `build.yaml` and the briefs to `prompts/specialists/`, and `trust init` pins them. Discovery only proposes. Nothing an agent writes at run time can add a specialist or change a pick.
+
+### The config shape
+
+All phases of 0.4.0 build against this shape. Any change to it is a spec change, not a phase's call.
+
+```json
+{
+  "limits": {"max_specialists_per_phase": 6},
+  "operation_cost_usd": {"review_specialist": 2, "review_combine": 2, "implement_brief": 1},
+  "specialists": {
+    "frontend": {
+      "paths": ["ui/**"],
+      "brief": "prompts/specialists/frontend.md",
+      "skills": ["impeccable"],
+      "reviewer_only": false,
+      "reason": "ui/ holds the web console and terminal UI"
+    }
+  },
+  "phases": [
+    {"number": 3, "name": "...", "specialists": [{"name": "frontend", "reason": "adds a console panel"}]}
+  ]
+}
+```
+
+- `specialists` is optional. Absent or `{}`, and no phase names any, means today's behaviour, byte for byte.
+- A phase's `specialists` names only roster entries, at most `max_specialists_per_phase`, each with a non-empty reason.
+- `paths` uses the same glob rules as `allowed_paths`. `brief` must be a file under `prompts/specialists/`, pinned like phase prompts. `skills` uses the existing skills mechanism.
+- `reviewer_only: true` means the specialist reviews but writes no implementer brief.
+
+### Run time
+
+- **Reviewer:** each changed file goes to every picked specialist whose `paths` match it. A file none of them covers goes to the generalist reviewer, so every file is read and the receipt says by whom. Specialists review in parallel, read-only, each with the phase brief, its own brief, its skills, its files, and an outline of the whole change. One combining review then looks only at what falls between areas, merges duplicate findings by `claim_key`, and gives the single verdict.
+- **Implementer, v1:** one writer. Before it starts, each picked specialist that isn't `reviewer_only` writes a short read-only brief for its area, and the implementer gets those with the phase prompt.
+- **Budget:** every specialist call is a recorded buildctl call, reserved against the daily cap before it runs. The CLIs' own helper features stay off.
+
+### The roadmap review checks
+
+A roadmap draft fails the check while any of these hold:
+- A pick names a specialist that isn't in the roster, or has no reason.
+- A phase picks more than `max_specialists_per_phase`.
+- A roster entry no phase picks.
+- A brief that tries to loosen a rule: widen allowed paths, turn on a tool, skip review or tests.
+
+And it raises a finding (the operator decides) when a phase whose allowed paths touch authentication, the sandbox, secrets, networking or governance code picks no security specialist.
+
+## Open questions, settled 2026-12-04
+
+- **Which specialists ship as examples?** None as fixed config. Discovery carries templates for frontend, data, security and tests and adapts them to the repo. A project can add others.
+- **Does security run on every phase?** No. Discovery picks it per phase like any specialist, and the roadmap review raises a finding when a phase touching trust boundaries leaves it out.
+- **Build order against `large-changes.md`?** Specialists come first. The combining review is built in 0.4.0 (phase 18) so that chunked review can feed the same step later.
+- **Discovery on an existing project.** Discovery v1 only drafts new roadmaps. Adding a roster and picks to a pinned roadmap needs the narrow part of amendment mode (`discovery-scope.md`): append to, or change, phases that haven't run, never completed ones. That's phase 22.

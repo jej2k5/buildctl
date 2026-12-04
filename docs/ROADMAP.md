@@ -1,26 +1,48 @@
 # Roadmap
 
-buildctl now builds itself. The supervisor runs from a pinned install of `bd57747`; this repository is only the thing being built, so a phase never edits the running supervisor. Milestone 0.3.0 takes three specified items from `docs/planning/` and ships them as a release. Earlier work (0.1 to 0.2 and everything up to `bd57747`) was built by hand and is outside this roadmap.
+buildctl builds itself. The supervisor runs from a pinned install of v0.3.0; this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
 
-0. Changelog
-   Start `CHANGELOG.md` with 0.2.0 and an Unreleased section, so the release has edges and each phase adds its own line.
-1. Declare generated files
-   A project can list the files its own command produces, and buildctl refuses a list an agent could exploit.
-2. Rebuild and compare generated files
-   At the gate, buildctl reruns each declared command in the sandbox and stops when the result doesn't match the agent's bytes.
-3. Show the reviewer what was rebuilt
-   The reviewer sees the source change and a line saying the generated file was rebuilt and matched, and agents keep new files under the review limit.
-4. Terminal phase detail: what agents did
-   The terminal UI's Phases tab shows every recorded agent action, with the full record one key away.
-5. Terminal phase detail: findings, calls, files, docs
-   The rest of what the web console shows for a phase, in the terminal, at 80 columns.
-6. Supervisor heartbeat
-   A running build says it is alive every few seconds, without touching its audited state.
-7. Live progress in the web console
-   The console shows working, quiet or not running from the heartbeat, with motion only while the build is really working.
-8. Live progress in the terminal UI
-   The same three states in the terminal, with a spinner that stops when the heartbeat does.
-9. Release 0.3.0
-   Version 0.3.0 across the packages, the changelog's release section, and a manual that matches.
-10. Fix the terminal UI startup crash and correct the release notes
-   A handler added in phase 5 can crash the terminal UI while it starts or closes, and the changelog claimed more of 0.3.0 was built by buildctl than was. Found in the operator's check after phase 9.
+## Milestone 0.4.0: specialist sub-agents, chosen by discovery
+
+First, four fixes for problems the 0.3.0 build exposed (phases 11 to 14). Then specialists: the reviewer splits a phase's review across specialists picked for it and combines their findings into one verdict, the implementer gets short briefs from them, and discovery decides which specialists a project needs and which phases use them (phases 15 to 24). Spec: `docs/planning/specialist-agents.md`.
+
+11. Guard every terminal UI lookup against startup and shutdown
+   No terminal UI lookup can crash the app while it starts or closes, so a UI test can't fail at random and stop a phase.
+12. The secret scan reads only what a phase added
+   buildctl's secret check looks only at what a phase added, not at fake secrets already in the file.
+13. The UIs run the installed buildctl, not the folder's
+   The web console and terminal UI always run the installed buildctl, whatever folder they were started from.
+14. A writable temp folder for every sandboxed role
+   Every sandboxed agent gets its own writable temp folder outside the workspace.
+15. Specialists in build.yaml, pinned
+   A project can list specialists and which phases use them, pinned by trust init.
+16. Route the review to specialists, with a coverage check
+   Each changed file goes to the specialists who cover it, and every file is read by someone.
+17. Specialist reviews in parallel, each budgeted
+   Specialists review in parallel, each one a recorded, budgeted call.
+18. One combining review gives the verdict
+   A final review looks at what falls between areas and gives the single verdict.
+19. Specialist briefs for the implementer
+   Before building, the implementer gets a short brief from each specialist.
+20. Discovery proposes specialists and per-phase picks
+   Discovery proposes the specialists a project needs and picks them per phase, with reasons.
+21. The roadmap review checks the picks
+   The roadmap check refuses picks without reasons, unused specialists and briefs that loosen rules.
+22. Discovery adds specialists to a pinned roadmap
+   Discovery can add specialists to an existing project's plan without touching finished phases.
+23. Specialists in both UIs
+   Both UIs show which specialist found what and who read each file.
+24. A seeded-bug benchmark for specialists
+   A benchmark with planted bugs measures whether specialists catch more, and at what cost.
+25. Release 0.4.0
+   Version 0.4.0, the changelog, and a manual that matches.
+
+## Milestone 0.3.0 (shipped)
+
+Phases 0 to 10: changelog, generated files, terminal phase detail, live progress, release. See `CHANGELOG.md`.
+
+## Later
+
+- Shared lessons across projects: `docs/planning/shared-lessons.md`.
+- Demos, posts and release notes made by buildctl: `docs/planning/self-hosted-launch.md`, `docs/planning/narrator-carryover.md`.
+- Chunked review for very large changes: `docs/planning/large-changes.md`.
