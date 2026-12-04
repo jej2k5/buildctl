@@ -133,6 +133,7 @@ An agent call failed. The stop detail starts with a detail code, then the reason
 | `<ROLE>_MUTATED_WORKSPACE` | The workspace changed during a read-only call: a review, or either side's [debate](#debates) turn. | For the reviewer, check its command still limits it to `--tools Read,Grep,Glob`. For a Codex turn, the sandbox's read-only workspace failed: run `isolation verify`. Then retry. |
 | `DEBATE_TURN_INVALID` | A debate turn broke the turn format: no argument, a proposal that doesn't settle exactly the debated findings, or accepting a proposal the other side never made. | Retry. If it repeats, look at the turn in What agents did. |
 | `IMPLEMENTER_OUTPUT_SCHEMA_INVALID` | The implementer's `PHASE_RESULT` didn't have the required fields. | Retry. If it repeats, check the phase prompt doesn't ask for another format. |
+| `IMPLEMENT_BRIEF_OUTPUT_INVALID` | A specialist returned a brief that buildctl could not read as non-empty text. | Retry the phase. If it repeats, check the specialist's pinned brief for conflicting format requests. |
 | `DOCUMENTER_OUTPUT_SCHEMA_INVALID` | The docs writer's `DOC_RESULT` broke its format. The detail says how: wrong keys, an `updated` result with no changes, or a `no_change` result with no reason. | Retry. If it repeats, check `prompts/documentation.md` doesn't ask for another format. |
 | `<KIND>_OUTPUT_MISSING` | The agent finished without writing a result. | Retry. If it repeats, check the agent command writes to `{output}` or prints its result. |
 | `<KIND>_OUTPUT_EMPTY` | The result file was empty. | Retry. |

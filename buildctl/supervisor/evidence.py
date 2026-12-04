@@ -595,7 +595,8 @@ def discrepancies(records: list[dict[str, Any]], changed: tuple[str, ...] | list
     # so counting its account against the change would flag every debate.
     # The documenter writes the same workspace, so its edits count as reported changes too.
     implementers = [record for record in records if record["header"].get("role") in {"implementer", "documenter"}
-                    and not is_debate_turn(record["header"].get("operation"))]
+                    and not is_debate_turn(record["header"].get("operation"))
+                    and ":implement-brief-" not in (record["header"].get("operation") or "")]
     actions = [action for record in implementers for action in actions_of(record)]
     written = {action["target"] for action in actions if action["kind"] == "edit"}
     commands = any(action["kind"] == "ran" for action in actions)
@@ -627,7 +628,7 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
         if name.startswith("REVIEW_ROUTING-") and not name.startswith(f"REVIEW_ROUTING-{attempt}-"):
             continue
         if any(name.startswith(prefix) and not name.startswith(f"{prefix}{attempt}-")
-               for prefix in ("REVIEW_ASSIGNMENT-", "REVIEW_COMBINE-")):
+               for prefix in ("REVIEW_ASSIGNMENT-", "REVIEW_COMBINE-", "IMPLEMENT_BRIEF-")):
             continue
         kind = next((label for prefix, label in (("GATE_RESULT", "gate"), ("REVIEW_RESULT", "review"),
                                                  ("REVIEW_ASSIGNMENT-", "review_assignment"),
@@ -636,6 +637,7 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
                                                  ("DEBATE_DECISION", "operator_decision"),
                                                  ("DEBATE_TURN", "debate_turn"), ("DEBATE_", "debate"),
                                                  ("PHASE_RESULT", "implementer_result"),
+                                                 ("IMPLEMENT_BRIEF-", "implement_brief"),
                                                  ("DOC_GATE_RESULT", "doc_gate"), ("DOC_RESULT", "documentation_result"))
                      if name.startswith(prefix)), None)
         if kind is None:
@@ -660,6 +662,8 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
                 entry["rebuilt_and_matched"] = matches
         if kind == "documentation_result":
             entry["status"] = value.get("status")
+        if kind == "implement_brief":
+            entry.update({key: value[key] for key in ("specialist", "truncated") if key in value})
         if kind in {"review", "review_assignment", "review_combine"}:
             entry["verdict"] = value.get("verdict")
         if kind == "review" and "merges" in value:

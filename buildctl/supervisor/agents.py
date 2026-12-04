@@ -241,9 +241,10 @@ class RoleRunner:
                 raise AgentError(f"{role.upper()}_SKILLS_UNSUPPORTED:{Path(configured[0]).name}")
         except skill_set.SkillError as exc:
             raise AgentError(f"{role.upper()}_SKILL_UNAVAILABLE:{exc}") from exc
+        read_only = self.context.read_only_workspace or role == "reviewer" or debate
         context = IsolationContext(role, self.context.workspace, self.context.control_root,
                                    self.context.authoritative_repo,
-                                   read_only_workspace=role == "reviewer" or debate,
+                                   read_only_workspace=read_only,
                                    output_dir=runtime_root, home_dir=None if host_authenticated_reviewer else isolated_home,
                                    network_allowed=bool(role_config.get("network", False)),
                                    host_home=Path.home(), host_session=host_authenticated_reviewer,
@@ -253,7 +254,6 @@ class RoleRunner:
         labelled = {name: value for name, value in (credentials or {}).items() if value}
         labelled.update(staged_secrets)
         secrets = list(labelled.values())
-        read_only = role == "reviewer" or debate
         before_digest = workspace_digest(self.context.workspace) if read_only else None
         try:
             with role_temp_dir(context) as launch_context:

@@ -13,6 +13,7 @@ Each release section says how it was made.
 - Buildctl runs picked specialist reviews in parallel. It reserves the cost of the whole review round up front and records each call in the receipt.
 
 - One combining review gives the phase verdict after the specialist reviews. The receipt records its cost and shows which findings it merged.
+- Picked specialists can brief the implementer from a read-only workspace. Buildctl reserves their costs up front and records each brief and any cut in the phase receipt.
 
 ### Fixed
 

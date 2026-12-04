@@ -5,6 +5,7 @@ from enum import Enum
 
 class PaidOperation(str, Enum):
     IMPLEMENTATION = "implementation"
+    IMPLEMENT_BRIEF = "implement_brief"
     REVIEW = "review"
     REVIEW_SPECIALIST = "review_specialist"
     REVIEW_COMBINE = "review_combine"

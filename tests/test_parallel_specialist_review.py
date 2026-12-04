@@ -108,8 +108,10 @@ class ParallelSpecialistReviewTests(unittest.TestCase):
         (skill / "SKILL.md").write_text("---\nname: python-review\ndescription: Check Python files\n---\n")
         run.config.update({
             "specialists": {
-                "python": {"paths": ["*.py"], "brief": "prompts/specialists/python.md", "skills": ["python-review"]},
-                "generator": {"paths": ["generate.py"], "brief": "prompts/specialists/generator.md"},
+                "python": {"paths": ["*.py"], "brief": "prompts/specialists/python.md",
+                           "skills": ["python-review"], "reviewer_only": True},
+                "generator": {"paths": ["generate.py"], "brief": "prompts/specialists/generator.md",
+                              "reviewer_only": True},
             },
             "skills": {"python-review": {}},
             "_skills_root": str(repo),

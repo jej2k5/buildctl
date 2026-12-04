@@ -42,6 +42,7 @@ from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED
                                 open_finding_obligations, operator_rulings, realign_findings_to_delta,
                                 reduce_review, strategic_findings, validate_review)
 from .supervisor.review_routing import coverage_gaps, review_outline, route_review
+from .supervisor.implement_brief import OPERATION_PREFIX, brief_names, brief_result, run_brief
 from .supervisor.combining_review import combine_reviews
 from .supervisor.specialist_review import ReviewAssignment, accept_reports, assignments
 from .supervisor import documentation, levers, requests, skills
@@ -339,6 +340,11 @@ class Supervisor:
                 untrusted = Path(operation.untrusted_output_path) if operation.untrusted_output_path else None
                 if trusted and not trusted.is_file() and untrusted and untrusted.is_file():
                     value = load_structured(untrusted, operation.kind.upper())
+                    if operation.kind.startswith(OPERATION_PREFIX):
+                        phase = next(phase for phase in self.phases if phase.number == operation.phase)
+                        index = int(operation.kind.removeprefix(OPERATION_PREFIX)) - 1
+                        name = brief_names(phase, self.config["specialists"])[index]
+                        value = brief_result(name, value)
                     trusted.parent.mkdir(parents=True, exist_ok=True)
                     trusted.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
                 if not trusted or not trusted.is_file():
@@ -551,10 +557,11 @@ class Supervisor:
         debate = DebateAdapter(role_runner, self.snapshot, self.config)
         documenter = DocumenterAdapter(role_runner, self.snapshot)
         paths = self._paths(phase)
+        briefs = self._implementer_briefs(state, phase, role_runner, paths["result"].parent)
         phase_result = self._implementer_result(state, self._agent_operation(
             state, phase, "implement", PaidOperation.IMPLEMENTATION, paths["result"],
             lambda timeout, pf=self._prior_failure(state, phase): codex.implement(
-                phase, paths["result"], timeout, prior_failure=pf)))
+                phase, paths["result"], timeout, prior_failure=pf, briefs=briefs)))
         phase_result = self._implementer_result(state, self._consume_interactive_debate_if_ready(
             state, phase, codex, workspace, paths, phase_result))
         phase_result = self._implementer_result(state, self._consume_debate_decision(
@@ -888,6 +895,60 @@ class Supervisor:
         self.store.event(state, "phase_completed", phase=phase.number, branch=branch, publication=publication)
         if phase.number == self.config["checkpoints"]["mvp_completion"]:
             self._require_approval(state, phase, "mvp_completion")
+
+    def _implementer_briefs(self, state: BuildState, phase: Phase, runner: RoleRunner,
+                            directory: Path) -> tuple[dict[str, Any], ...]:
+        roster = self.config.get("specialists", {})
+        names = brief_names(phase, roster)
+        if not names:
+            return ()
+        attempt = state.phase_attempts[str(phase.number)]
+        paid = PaidOperation.IMPLEMENT_BRIEF
+        context = replace(runner.context, read_only_workspace=True)
+        briefs = {}
+        pending = []
+        for index, name in enumerate(names, 1):
+            kind = f"{OPERATION_PREFIX}{index}"
+            operation_id = f"phase-{phase.number}:{kind}:{attempt}"
+            output = directory / f"IMPLEMENT_BRIEF-{attempt}-{index}.json"
+            operation = state.operations.get(operation_id)
+            if operation and operation.status == "completed":
+                briefs[name] = json.loads(Path(operation.output_path or output).read_text())
+                continue
+            if operation and operation.status in {"started", "unknown"}:
+                self._escalate(state, "UNKNOWN_EXTERNAL_OPERATION", operation_id)
+            if operation and operation.status == "failed" and operation.detail_code != "HUMAN_AUTHORIZED_RETRY":
+                self._escalate(state, "AGENT_OPERATION_FAILED", operation_id)
+            pending.append((name, kind, operation_id, output, operation is not None))
+        if pending:
+            try:
+                self._require_authentication("implementer")
+                cost = configured_cost(self.config, paid)
+                self.budget.reserve_batch([(paid.value, phase.number, operation_id, cost)
+                                           for _, _, operation_id, _, _ in pending])
+            except (AuthenticationRequired, HostAuthUnsupported) as exc:
+                self._escalate(state, "AUTHENTICATION_REQUIRED", str(exc))
+            except LimitExceeded as exc:
+                self._escalate(state, "DAILY_BUDGET_UNAVAILABLE", str(exc))
+        for name, kind, operation_id, output, retry in pending:
+            self._heartbeat_step(phase.number, kind)
+            timeout = self._remaining_seconds(state)
+            if retry:
+                runtime = operation_output_path(context.workspace, output).parent
+                if runtime.is_dir():
+                    shutil.rmtree(runtime)
+            record = None
+            if self.evidence is not None:
+                record = EvidenceStore(self.control_root, operation=(operation_id, phase.number, attempt),
+                                       assignment=f"specialist:{name}")
+            brief_runner = RoleRunner(self.config, self.backend, context, self.runner, record)
+            operation = self._start_agent_operation(state, phase, operation_id, kind, paid, output,
+                                                    "implementer", context.workspace)
+            briefs[name] = self._finish_agent_operation(
+                state, phase, operation, output,
+                lambda: run_brief(brief_runner, self.snapshot, phase, name, roster[name], output, timeout),
+                format_retry=False, records=record, stop=self._escalate)
+        return tuple(briefs[name] for name in names)
 
     def _review_assignments(self, state: BuildState, phase: Phase, runner: RoleRunner,
                             evidence: dict[str, Any], output: Path) -> list[ReviewAssignment]:

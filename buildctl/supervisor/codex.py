@@ -13,7 +13,7 @@ class CodexAdapter:
         self.role_runner, self.snapshot = role_runner, snapshot
 
     def prompt(self, phase: Any, review: str | None = None, adr: str | None = None,
-               prior_failure: str | None = None) -> str:
+               prior_failure: str | None = None, briefs: tuple[dict[str, Any], ...] = ()) -> str:
         acceptance = json.dumps({"required_files": phase.required_files, "commands": phase.commands,
                                  "invariants": phase.invariants, "allowed_paths": phase.allowed_paths}, indent=2)
         result = TRUSTED_PREAMBLE + "\nImplement only the requested phase and return the pinned PHASE_RESULT contract."
@@ -30,12 +30,15 @@ class CodexAdapter:
             result += untrusted("review_findings", review)
         if adr:
             result += untrusted("accepted_adr_data", adr)
+        for brief in briefs:
+            result += untrusted(f"implement_brief:{brief['specialist']}", brief["brief"])
         return result + "\nPINNED OUTPUT CONTRACT\n" + contract("PHASE_RESULT")
 
     def implement(self, phase: Any, output: Path, timeout: float, review: str | None = None,
-                  adr: str | None = None, prior_failure: str | None = None) -> dict[str, Any]:
-        value = self.role_runner.run("implementer", self.prompt(phase, review, adr, prior_failure), output, timeout,
-                                     phase=phase.number)
+                  adr: str | None = None, prior_failure: str | None = None,
+                  briefs: tuple[dict[str, Any], ...] = ()) -> dict[str, Any]:
+        value = self.role_runner.run("implementer", self.prompt(phase, review, adr, prior_failure, briefs),
+                                     output, timeout, phase=phase.number)
         required = {"status", "summary", "tests", "files_changed", "risks", "architecture_questions"}
         if set(value) != required or value["status"] not in {"complete", "blocked", "failed"} or any(
                 not isinstance(value[key], list) for key in required - {"status", "summary"}):
