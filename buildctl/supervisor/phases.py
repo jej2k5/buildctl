@@ -174,7 +174,7 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
     # Only a build whose arbiter runs debates pays per turn, so only it must price one; only a
     # build with documentation on pays for documentation.
     optional = (set() if debate else DEBATE_OPERATION_IDS) | (set() if documenting else DOCUMENTATION_OPERATION_IDS)
-    required = PAID_OPERATION_IDS - optional
+    required = PAID_OPERATION_IDS - optional - SPECIALIST_COST_KEYS
     if not isinstance(costs, dict) or not required <= set(costs) <= (PAID_OPERATION_IDS | SPECIALIST_COST_KEYS):
         raise ConfigurationError("operation_cost_usd must define exactly every paid operation")
     if any(not isinstance(value, (int, float)) or value < 0 for value in costs.values()):

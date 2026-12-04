@@ -10,6 +10,7 @@ Each release section says how it was made.
 - Buildctl validates and pins specialist rosters and briefs. `inspect` and `validate` show the specialists picked for each phase.
 
 - Buildctl records planned specialist assignments in review receipts, checks that every changed file has an assignment, and gives the reviewer a change outline.
+- Buildctl runs picked specialist reviews in parallel. It reserves the cost of the whole review round up front and records each call in the receipt.
 
 ### Fixed
 

@@ -49,6 +49,7 @@ class IsolationContext:
     loopback: bool = False
     source_workspace: Path | None = None
     temp_dir: Path | None = None
+    peer_workspaces: tuple[Path, ...] = ()
 
     def canonical(self) -> "IsolationContext":
         return IsolationContext(self.role, self.workspace.resolve(), self.control_root.resolve(),
@@ -58,7 +59,14 @@ class IsolationContext:
                                 self.network_allowed, self.host_home.resolve() if self.host_home else None,
                                 self.host_session, self.loopback,
                                 self.source_workspace.resolve() if self.source_workspace else None,
-                                self.temp_dir.resolve() if self.temp_dir else None)
+                                self.temp_dir.resolve() if self.temp_dir else None,
+                                tuple(path.resolve() for path in self.peer_workspaces))
+
+
+def _other_workspaces(context: IsolationContext) -> tuple[Path, ...]:
+    if context.source_workspace is None:
+        return context.peer_workspaces
+    return (context.source_workspace, *context.peer_workspaces)
 
 
 @contextmanager
@@ -166,6 +174,8 @@ class MacOSSandboxBackend(IsolationBackend):
         rules.append(f"(deny file-read* file-write* (subpath {literal(runtime_area)}))")
         rules.append(f"(allow file-read-metadata (literal {literal(runtime_area)}))")
         rules.append(f"(allow file-read* file-write* (subpath {literal(context.output_dir)}))")
+        rules.extend(f"(deny file-read* file-write* (subpath {literal(path)}))"
+                     for path in _other_workspaces(context))
         if context.network_allowed:
             rules.append("(allow network-outbound)")
         return ["/usr/bin/sandbox-exec", "-p", " ".join(rules), *argv]
@@ -211,8 +221,8 @@ class MacOSSandboxBackend(IsolationBackend):
         rules.extend((f"(deny file-read* file-write* (subpath {literal(context.control_root)}))",
                       f"(deny file-read* file-write* (subpath {literal(context.authoritative_repo)}))"))
         rules.append(f"(deny file-write* (subpath {literal(context.workspace / '.git')}))")
-        if context.source_workspace:
-            rules.append(f"(deny file-read* file-write* (subpath {literal(context.source_workspace)}))")
+        rules.extend(f"(deny file-read* file-write* (subpath {literal(path)}))"
+                     for path in _other_workspaces(context))
         if context.host_home:
             rules.append(f"(deny file-read* file-write* (subpath {literal(context.host_home)}))")
         if context.network_allowed:
@@ -386,8 +396,8 @@ class LinuxBubblewrapBackend(IsolationBackend):
             args.extend(("--remount-ro", str(runtime_area)))
         deny(context.control_root)
         deny(context.authoritative_repo)
-        if context.source_workspace:
-            deny(context.source_workspace)
+        for path in _other_workspaces(context):
+            deny(path)
         args.extend(("--ro-bind", str(git_dir), str(git_dir)))
         if context.host_home and context.host_home.exists():
             deny(context.host_home)

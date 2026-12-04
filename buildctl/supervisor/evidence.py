@@ -339,6 +339,7 @@ class EvidenceStore:
     control_root: Path
     operation: tuple[str, int, int] | None = None
     closed: list[dict[str, Any]] = field(default_factory=list)
+    assignment: str | None = None
 
     @property
     def directory(self) -> Path:
@@ -365,6 +366,7 @@ class EvidenceStore:
                 "cli": adapter_for(command).name, "binary_sha256": binary_sha,
                 "prompt_sha256": digest(prompt.encode()), "command": command,
                 "workspace": str(workspace.resolve()), "started_at": now(),
+                **({"assignment": self.assignment} if self.assignment is not None else {}),
                 # The pinned skills this call was offered, each with a digest of its files.
                 **({"skills": skills} if skills else {})})
             cleaned = redact(prompt, limit=len(prompt))
@@ -624,7 +626,10 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
         name = path.name
         if name.startswith("REVIEW_ROUTING-") and not name.startswith(f"REVIEW_ROUTING-{attempt}-"):
             continue
+        if name.startswith("REVIEW_ASSIGNMENT-") and not name.startswith(f"REVIEW_ASSIGNMENT-{attempt}-"):
+            continue
         kind = next((label for prefix, label in (("GATE_RESULT", "gate"), ("REVIEW_RESULT", "review"),
+                                                 ("REVIEW_ASSIGNMENT-", "review_assignment"),
                                                  ("REVIEW_ROUTING-", "review_routing"),
                                                  ("DEBATE_DECISION", "operator_decision"),
                                                  ("DEBATE_TURN", "debate_turn"), ("DEBATE_", "debate"),
@@ -653,7 +658,7 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
                 entry["rebuilt_and_matched"] = matches
         if kind == "documentation_result":
             entry["status"] = value.get("status")
-        if kind == "review":
+        if kind in {"review", "review_assignment"}:
             entry["verdict"] = value.get("verdict")
         if kind == "review_routing":
             entry.update({key: value[key] for key in ("attempt", "review", "delta_id", "routing")
@@ -691,6 +696,7 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
             "record_file": record["path"].name, "record_sha256": digest(record["path"].read_bytes()),
             "record_lines": len(record["rows"]), "unparsed_events": (footer or {}).get("unparsed_events", 0),
             "ledger_usd": charged.get(header.get("operation")), "actions": actions,
+            **({"assignment": header["assignment"]} if "assignment" in header else {}),
             **({"skills": header["skills"]} if header.get("skills") else {})})
     interactive = config.get("roles", {}).get("arbiter", {}).get("mode") == "interactive"
     return {"schema_version": MANIFEST_SCHEMA, "phase": phase, "code_commit": code_commit, "tree_hash": tree_hash,

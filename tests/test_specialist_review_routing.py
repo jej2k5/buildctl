@@ -53,12 +53,10 @@ class SpecialistReviewRoutingTests(unittest.TestCase):
         after = before.replace("return 1", "return 2")
         self.assertEqual(changed_symbols("build.ts", before, after), ["run"])
 
-    def test_coverage_and_receipt_record_routing_with_one_generalist_call(self):
+    def test_coverage_and_receipt_record_routing_without_picks(self):
         phase_run = self.phase_run
-        phase_run.phase.specialists = ("python", "generators")
         (phase_run.workspace / "generate.py").write_text(phase_run.source + "def check():\n    pass\n")
-        expected = {"generate.py": ["specialist:python", "specialist:generators"],
-                    "output.txt": ["generalist"]}
+        expected = {"generate.py": ["generalist"], "output.txt": ["generalist"]}
 
         def review(phase, evidence, phase_result, output, timeout):
             self.assertEqual(evidence["review_routing"], expected)

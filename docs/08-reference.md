@@ -66,7 +66,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `limits.max_consecutive_failures` | Stops in a row before [MAX_CONSECUTIVE_FAILURES_EXHAUSTED](#MAX_CONSECUTIVE_FAILURES_EXHAUSTED). |
 | `limits.max_specialists_per_phase` | Maximum number of specialist picks per phase. Defaults to 6. Use 0 to disallow picks. |
 | `operation_cost_usd` | Estimated cost of each paid call (`implementation`, `review`, `remediation`, `debate`, `debate_turn` when the arbiter's mode is `debate`, and `documentation` and `documentation_remediation` when documentation is on), reserved before the call runs. |
-| `operation_cost_usd.review_specialist` | Optional estimate for one specialist review. Buildctl reads and pins the estimate. Specialist calls are not yet available. |
+| `operation_cost_usd.review_specialist` | Estimate for one specialist review. Required to run a phase that picks specialists. Buildctl reserves every review in the round before starting any of them. |
 | `operation_cost_usd.review_combine` | Optional estimate for combining specialist reviews. |
 | `operation_cost_usd.implement_brief` | Optional estimate for one specialist brief for the implementer. |
 | `documentation.mode` | `off` (the default, and the same as leaving the section out), `optional` or `required`. See [Documentation](#documentation). |

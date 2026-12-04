@@ -5,9 +5,12 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -39,6 +42,7 @@ from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED
                                 open_finding_obligations, operator_rulings, realign_findings_to_delta,
                                 reduce_review, strategic_findings, validate_review)
 from .supervisor.review_routing import coverage_gaps, review_outline, route_review
+from .supervisor.specialist_review import ReviewAssignment, accept_reports, assignments, specialist_transition
 from .supervisor import documentation, levers, requests, skills
 from .supervisor.documentation import DocumenterAdapter
 from .supervisor.operations import PaidOperation
@@ -54,6 +58,14 @@ DIAGNOSTIC_LIMIT = 800
 
 class HumanEscalation(RuntimeError):
     pass
+
+
+class ReviewCallStopped(RuntimeError):
+    pass
+
+
+def _defer_review_stop(state: BuildState, code: str, detail: str) -> None:
+    raise ReviewCallStopped(code, detail)
 
 
 def control_root_for(repo: Path) -> Path:
@@ -633,11 +645,16 @@ class Supervisor:
             semantic = state.semantic_review_attempts.get(key, 0) + 1
             if semantic > self.config["limits"]["max_semantic_review_attempts"]:
                 self._ceiling_reached(state, phase, "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED", "the limit on reviews")
-            state.semantic_review_attempts[key] = semantic
             review_path = paths["review"].with_name(f"REVIEW_RESULT-{semantic}.json")
-            review = self._agent_operation(state, phase, f"review-{semantic}", PaidOperation.REVIEW, review_path,
-                                           lambda timeout, rp=review_path: claude.review(phase, evidence, phase_result, rp, timeout),
-                                           format_retry=True)
+            calls = []
+            if getattr(phase, "specialists", ()):
+                calls = self._review_assignments(state, phase, role_runner, evidence, review_path)
+                state.semantic_review_attempts[key] = semantic
+            else:
+                state.semantic_review_attempts[key] = semantic
+                review = self._agent_operation(state, phase, f"review-{semantic}", PaidOperation.REVIEW, review_path,
+                                               lambda timeout: claude.review(phase, evidence, phase_result, review_path, timeout),
+                                               format_retry=True)
             expected = {"governance_sha": state.governance_sha, "snapshot_digest": state.snapshot_digest,
                         "base_sha": state.base_sha, "phase": phase.number, "delta_id": delta.digest,
                         "evidence_digest": evidence["digest"],
@@ -651,8 +668,12 @@ class Supervisor:
                                              for item in evidence["coverage"]
                                              if item.get("disposition") == REBUILT_COVERAGE_DISPOSITION}}
             try:
-                validate_review(review, expected)
-                accumulate_findings(state.findings, review, state.snapshot_digest or "")
+                if calls:
+                    review = accept_reports(calls, expected, state.findings, state.snapshot_digest or "")
+                    review_path.write_text(json.dumps(review, indent=2, sort_keys=True) + "\n")
+                else:
+                    validate_review(review, expected)
+                    accumulate_findings(state.findings, review, state.snapshot_digest or "")
             except ReviewValidationError as exc:
                 formats = state.review_format_attempts.get(key, 0) + 1
                 state.review_format_attempts[key] = formats
@@ -667,13 +688,14 @@ class Supervisor:
             budget_available, approvals_valid = self._advance_preconditions(state, phase)
             # A debate cut short (a turn reconciled after a crash) is resumed, not counted as spent.
             unfinished = self._unfinished_debate(state, phase, paths)
-            transition = reduce_review(report=review, findings=findings, mechanical_passed=True, coverage_valid=True,
-                                       policy={"max_remediation_attempts": phase.max_remediation_attempts,
-                                               "debate_enabled": phase.debate_on_architecture_disagreement,
-                                               "max_debate_attempts": self.config["limits"]["max_debate_rounds"]},
-                                       attempts={"remediation": remediation,
-                                                 "debate": state.debate_attempts.get(key, 0) - bool(unfinished)},
-                                       budget_available=budget_available, approvals_valid=approvals_valid)
+            reduction = dict(report=review, findings=findings, mechanical_passed=True, coverage_valid=True,
+                             policy={"max_remediation_attempts": phase.max_remediation_attempts,
+                                     "debate_enabled": phase.debate_on_architecture_disagreement,
+                                     "max_debate_attempts": self.config["limits"]["max_debate_rounds"]},
+                             attempts={"remediation": remediation,
+                                       "debate": state.debate_attempts.get(key, 0) - bool(unfinished)},
+                             budget_available=budget_available, approvals_valid=approvals_valid)
+            transition = specialist_transition(calls, **reduction) if calls else reduce_review(**reduction)
             self.store.event(state, "review_reduced", rule=transition.rule_id, disposition=transition.disposition,
                              evidence_digest=evidence["digest"], delta_id=delta.digest,
                              reviewer=review["reviewer"])
@@ -836,13 +858,6 @@ class Supervisor:
             self._escalate(state, "AGENT_RECORD_INCOMPLETE", f"the receipt could not be sealed: {exc}")
         self.store.event(state, "evidence_sealed", phase=phase.number, code_commit=code_commit, manifest_sha256=sha)
 
-    def _note_closed_records(self, state: BuildState) -> None:
-        """The audit chain vouches for each record's hash. Actions stay out: `append` re-verifies the file."""
-        if self.evidence is None:
-            return
-        while self.evidence.closed:
-            self.store.event(state, "agent_record_closed", **self.evidence.closed.pop(0))
-
     def _finish_phase(self, state: BuildState, phase: Phase, branch: str) -> None:
         self._heartbeat_step(phase.number, "publish")
         publication = self.git.publish(phase)
@@ -854,6 +869,93 @@ class Supervisor:
         self.store.event(state, "phase_completed", phase=phase.number, branch=branch, publication=publication)
         if phase.number == self.config["checkpoints"]["mvp_completion"]:
             self._require_approval(state, phase, "mvp_completion")
+
+    def _review_assignments(self, state: BuildState, phase: Phase, runner: RoleRunner,
+                            evidence: dict[str, Any], output: Path) -> list[ReviewAssignment]:
+        attempt = state.phase_attempts[str(phase.number)]
+        source = runner.context.workspace.resolve()
+        directory = Path(tempfile.mkdtemp(prefix="review-", dir=source.parent))
+        retained = set()
+        try:
+            calls = assignments(phase.specialists, self.config["specialists"], evidence,
+                                self.snapshot, directory, output, attempt)
+            pending = []
+            reservations = []
+            try:
+                for call in calls:
+                    operation_id = f"phase-{phase.number}:{call.kind}:{attempt}"
+                    operation = state.operations.get(operation_id)
+                    if operation and operation.status == "completed":
+                        call.report = json.loads(Path(operation.output_path or call.output).read_text())
+                        continue
+                    if operation and operation.status in {"started", "unknown"}:
+                        self._escalate(state, "UNKNOWN_EXTERNAL_OPERATION", operation_id)
+                    if operation and operation.status == "failed":
+                        code = operation.detail_code or ""
+                        if code.endswith(FORMAT_RETRYABLE_SUFFIXES):
+                            call.report = {}
+                            continue
+                        if code != "HUMAN_AUTHORIZED_RETRY":
+                            self._escalate(state, "AGENT_OPERATION_FAILED", operation_id)
+                    paid = call.paid_operation
+                    reservations.append((paid.value, phase.number, operation_id, configured_cost(self.config, paid)))
+                    pending.append((call, operation_id))
+                if not pending:
+                    return calls
+                self._require_authentication("reviewer")
+                for call, _ in pending:
+                    call.stage(source)
+                    self.git.prepare_agent_workspace(call.workspace)
+                timeout = self._remaining_seconds(state)
+                self.budget.reserve_batch(reservations)
+            except (AuthenticationRequired, HostAuthUnsupported) as exc:
+                self._escalate(state, "AUTHENTICATION_REQUIRED", str(exc))
+            except LimitExceeded as exc:
+                self._escalate(state, "DAILY_BUDGET_UNAVAILABLE", str(exc))
+            self._heartbeat_step(phase.number, "review-assignments")
+            started = []
+            for call, operation_id in pending:
+                context = replace(runner.context, role="reviewer", workspace=call.workspace, source_workspace=source,
+                                  peer_workspaces=tuple(peer.workspace for peer, _ in pending if peer is not call))
+                record = None
+                if self.evidence is not None:
+                    record = EvidenceStore(self.control_root, operation=(operation_id, phase.number, attempt),
+                                           assignment=call.evidence["review_assignment"])
+                adapter = ClaudeAdapter(RoleRunner(self.config, self.backend, context, self.runner, record),
+                                         self.snapshot)
+                operation = self._start_agent_operation(state, phase, operation_id, call.kind, call.paid_operation,
+                                                        call.output, "reviewer", call.workspace)
+                started.append((call, adapter, operation, record))
+            stops = []
+            with ThreadPoolExecutor(max_workers=len(started)) as executor:
+                futures = [executor.submit(adapter.review, phase, call.evidence, {}, call.output, timeout,
+                                           extra_skills=call.skills) for call, adapter, _, _ in started]
+                for (call, _, operation, record), future in zip(started, futures):
+                    try:
+                        call.report = self._finish_agent_operation(
+                            state, phase, operation, call.output, future.result, format_retry=True,
+                            records=record, stop=_defer_review_stop)
+                    except ReviewCallStopped as exc:
+                        stops.append(exc.args)
+                    except Exception as exc:
+                        operation.status, operation.detail_code = "failed", "AGENT_OPERATION_FAILED"
+                        detail = redact(str(exc), limit=DIAGNOSTIC_LIMIT)
+                        self.store.event(state, "operation_failed", operation=operation.id,
+                                         code=operation.detail_code, diagnostic=detail)
+                        stops.append((operation.detail_code, detail))
+                    if operation.status == "unknown":
+                        retained.add(call.workspace)
+            if stops:
+                code, detail = next((stop for stop in stops if stop[0] == "OPERATION_TIMEOUT_UNKNOWN"), stops[0])
+                self._escalate(state, code, detail)
+            return calls
+        finally:
+            if retained:
+                for path in directory.iterdir():
+                    if path not in retained:
+                        shutil.rmtree(path)
+            else:
+                shutil.rmtree(directory)
 
     def _agent_operation(self, state: BuildState, phase: Phase, kind: str, paid_operation: PaidOperation,
                          output: Path, function: Any,
@@ -882,21 +984,37 @@ class Supervisor:
                                 configured_cost(self.config, paid_operation))
         except LimitExceeded as exc:
             self._escalate(state, "DAILY_BUDGET_UNAVAILABLE", str(exc))
+        operation = self._start_agent_operation(state, phase, operation_id, kind, paid_operation, output,
+                                                role_name, Path(state.workspace or self.root))
+        if self.evidence is not None:
+            self.evidence.operation = (operation_id, phase.number, state.phase_attempts[str(phase.number)])
+        return self._finish_agent_operation(state, phase, operation, output,
+                                            lambda: function(self._remaining_seconds(state)),
+                                            format_retry=format_retry, records=self.evidence, stop=self._escalate)
+
+    def _start_agent_operation(self, state: BuildState, phase: Phase, operation_id: str, kind: str,
+                               paid_operation: PaidOperation, output: Path, role_name: str,
+                               workspace: Path) -> Operation:
         operation = Operation(operation_id, kind, phase.number, status="started", output_path=str(output),
-                              untrusted_output_path=str(operation_output_path(Path(state.workspace or self.root), output)),
-                              started_at=now())
+                              untrusted_output_path=str(operation_output_path(workspace, output)), started_at=now())
         state.operations[operation_id] = operation
         self.store.event(state, "operation_started", operation=operation_id,
                          paid_operation=paid_operation.value, role=role_name,
                          network_allowed=self.config["roles"][role_name]["network"])
-        if self.evidence is not None:
-            self.evidence.operation = (operation_id, phase.number, state.phase_attempts[str(phase.number)])
+        return operation
+
+    def _finish_agent_operation(self, state: BuildState, phase: Phase, operation: Operation, output: Path,
+                                function: Any, *, format_retry: bool, records: EvidenceStore | None,
+                                stop: Any) -> dict[str, Any]:
+        operation_id = operation.id
         try:
             try:
-                result = function(self._remaining_seconds(state))
+                result = function()
             finally:
                 self._heartbeat_step(phase.number, "process-result")
-                self._note_closed_records(state)
+                if records is not None:
+                    while records.closed:
+                        self.store.event(state, "agent_record_closed", **records.closed.pop(0))
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
             operation.output_digest = digest_file(output)
@@ -905,12 +1023,12 @@ class Supervisor:
             return result
         except subprocess.TimeoutExpired:
             operation.status = "unknown"
-            self._escalate(state, "OPERATION_TIMEOUT_UNKNOWN", operation_id)
+            stop(state, "OPERATION_TIMEOUT_UNKNOWN", operation_id)
         except RecordIncomplete as exc:
             operation.status, operation.detail_code = "failed", "AGENT_RECORD_INCOMPLETE"
             self.store.event(state, "operation_failed", operation=operation_id, code=operation.detail_code,
                              diagnostic=redact(str(exc), limit=DIAGNOSTIC_LIMIT))
-            self._escalate(state, "AGENT_RECORD_INCOMPLETE", str(exc))
+            stop(state, "AGENT_RECORD_INCOMPLETE", str(exc))
         except DebateRequiresHuman as exc:
             # Not a failure: the request is written and waits for a human. The operation is
             # still closed as failed, so retry is not blocked as unknown, and the next run finds
@@ -932,7 +1050,7 @@ class Supervisor:
                              code=operation.detail_code, diagnostic=diagnostic)
             if format_retry and operation.detail_code.endswith(FORMAT_RETRYABLE_SUFFIXES):
                 return {}
-            self._escalate(state, "AGENT_OPERATION_FAILED", diagnostic)
+            stop(state, "AGENT_OPERATION_FAILED", diagnostic)
         raise AssertionError("unreachable")
 
     def _advance_preconditions(self, state: BuildState, phase: Phase) -> tuple[bool, bool]:

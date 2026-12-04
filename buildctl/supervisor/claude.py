@@ -29,6 +29,11 @@ class ClaudeAdapter:
             # Kernel-owned, so the criteria arrive even when the repository overrides review.md.
             prompt += "\n" + (SKIPPED_NOTE if documentation.get("skipped") else REVIEW_CRITERIA)
         prompt += untrusted("phase_prompt", phase.prompt.read_text())
+        if "review_assignment" in evidence:
+            prompt += "\nReview only the paths in coverage_obligations. The outline is context for the whole change."
+            prompt += "\nAgent configuration files are included in the evidence and kept out of the workspace."
+            if "specialist_brief" in evidence:
+                prompt += untrusted("specialist_brief", evidence["specialist_brief"])
         prompt += untrusted("architecture_docs", architecture)
         prompt += "\nTRUSTED DELTA BINDING\n" + json.dumps({"protocol_version": REVIEW_PROTOCOL_VERSION,
                     "delta_id": evidence["delta_id"], "evidence_digest": evidence["digest"],
@@ -67,7 +72,8 @@ class ClaudeAdapter:
         prompt += untrusted("changed_files", json.dumps(evidence["changed_files"], indent=2))
         prompt += untrusted("gate_artifacts", json.dumps(evidence["gates"], indent=2))
         prompt += untrusted("relevant_tests", evidence["tests"])
-        prompt += untrusted("implementer_claims", json.dumps(phase_result, indent=2))
+        if "review_assignment" not in evidence:
+            prompt += untrusted("implementer_claims", json.dumps(phase_result, indent=2))
         if documentation is not None and not documentation.get("skipped"):
             prompt += untrusted("doc_result", json.dumps(documentation, indent=2, sort_keys=True))
         if "evidence_discrepancies" in evidence:
@@ -77,6 +83,6 @@ class ClaudeAdapter:
         return prompt + "\nPINNED OUTPUT CONTRACT\n" + contract("REVIEW_RESULT")
 
     def review(self, phase: Any, evidence: dict[str, Any], phase_result: dict[str, Any],
-               output: Path, timeout: float) -> dict[str, Any]:
+               output: Path, timeout: float, *, extra_skills: tuple[str, ...] = ()) -> dict[str, Any]:
         return self.role_runner.run("reviewer", self.build_prompt(phase, evidence, phase_result), output, timeout,
-                                     phase=phase.number)
+                                     phase=phase.number, **({"extra_skills": extra_skills} if extra_skills else {}))

@@ -52,6 +52,8 @@ class Transition:
 
 def stable_finding_id(finding: dict[str, Any]) -> str:
     value = [finding["path"], finding["claim_key"], finding["evidence_digest"], finding["violated_invariant"]]
+    if "specialist" in finding:
+        value.append(finding["specialist"])
     return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -187,7 +189,8 @@ def open_finding_obligations(register: dict[str, dict[str, Any]], claim_limit: i
         obligations.append({"path": entry.get("path"), "claim_key": entry.get("claim_key"),
                             "severity": entry.get("severity"), "kind": entry.get("kind"),
                             "status": entry.get("status", "open"),
-                            "claim": str(entry.get("claim", ""))[:claim_limit]})
+                            "claim": str(entry.get("claim", ""))[:claim_limit],
+                            **({"specialist": entry["specialist"]} if "specialist" in entry else {})})
     return sorted(obligations, key=lambda item: (item["path"] or "", item["claim_key"] or ""))
 
 
@@ -249,16 +252,21 @@ def realign_findings_to_delta(register: dict[str, dict[str, Any]],
     return tuple(sorted(set(parked))), tuple(sorted(set(restored)))
 
 
-def accumulate_findings(register: dict[str, dict[str, Any]], report: dict[str, Any], policy_digest: str) -> None:
+def accumulate_findings(register: dict[str, dict[str, Any]], report: dict[str, Any], policy_digest: str,
+                        *, routed_reviewers: dict[str, set[str | None]] | None = None) -> None:
     candidate = {key: dict(value) for key, value in register.items()}
     evidence = report["evidence_digest"]
     for finding in report["findings"]:
         related = [item for item in candidate.values()
                    if item.get("path") == finding["path"] and item.get("claim_key") == finding["claim_key"]]
+        same_reviewer = [item for item in related if item.get("specialist") == finding.get("specialist")]
         if finding["status"] == "resolved":
+            active = routed_reviewers[finding["path"]] if routed_reviewers is not None else set()
             for previous in related:
-                previous["status"] = "resolved"
-                previous["resolved_by_evidence"] = evidence
+                owner = previous.get("specialist")
+                if owner == finding.get("specialist") or owner not in active:
+                    previous["status"] = "resolved"
+                    previous["resolved_by_evidence"] = evidence
         key = f"{evidence}:{policy_digest}:{REDUCER_VERSION}:{finding['id']}"
         previous = candidate.get(key)
         if previous:
@@ -270,7 +278,7 @@ def accumulate_findings(register: dict[str, dict[str, Any]], report: dict[str, A
             candidate[key] = merged
         else:
             stored = dict(finding)
-            stored["occurrences"] = 1 + max((int(item.get("occurrences", 1)) for item in related), default=0)
+            stored["occurrences"] = 1 + max((int(item.get("occurrences", 1)) for item in same_reviewer), default=0)
             if any(item.get("status") == OPERATOR_ACCEPTED_STATUS for item in related):
                 # The operator has already ruled on this claim. A reviewer restating it cannot reopen it.
                 stored["status"] = OPERATOR_ACCEPTED_STATUS

@@ -6,6 +6,7 @@ from enum import Enum
 class PaidOperation(str, Enum):
     IMPLEMENTATION = "implementation"
     REVIEW = "review"
+    REVIEW_SPECIALIST = "review_specialist"
     REMEDIATION = "remediation"
     DEBATE = "debate"
     DEBATE_TURN = "debate_turn"
@@ -19,5 +20,5 @@ PAID_OPERATION_IDS = {item.value for item in PaidOperation}
 DEBATE_OPERATION_IDS = {PaidOperation.DEBATE_TURN.value}
 DOCUMENTATION_OPERATION_IDS = {PaidOperation.DOCUMENTATION.value, PaidOperation.DOCUMENTATION_REMEDIATION.value}
 
-# Accepted in the config before any specialist calls are available.
+# Optional cost keys for specialist workflows.
 SPECIALIST_COST_KEYS = {"review_specialist", "review_combine", "implement_brief"}

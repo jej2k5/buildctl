@@ -101,7 +101,9 @@ Most of a record is the agent's own account. Every row says who vouches for it:
 
 **Receipts.** Each commit's receipt is a manifest on the `buildctl/evidence` branch, which never merges with your code, so the code branch still holds only reviewed bytes. It lists every attempt, every agent call's actions and a hash of the full record. Prompts, command output and reasoning stay on your machine, in the [state directory](#state). With `git.push` on, the branch is pushed before the code. With it off, push it yourself to share it.
 
-**Review routing.** Buildctl assigns each changed path to every picked specialist whose paths match. Paths with no match go to the generalist, including all paths in a phase with no picks. A missing assignment stops the phase at [REVIEW_COVERAGE_GAP](#REVIEW_COVERAGE_GAP). Receipts list the planned assignments. One generalist still reviews the full change and receives an outline of changed paths and recognized symbols.
+**Review routing.** Buildctl assigns each changed path to every picked specialist whose paths match. Paths with no match go to the generalist. A missing assignment stops the phase at [REVIEW_COVERAGE_GAP](#REVIEW_COVERAGE_GAP). A phase with no picks runs one generalist review.
+
+For a phase with picks, buildctl reserves the cost of the whole review round before starting any reviewer. If the budget falls short, no reviewer starts. The reviewers run in parallel in separate read-only workspaces. Each gets its assigned files and an outline of the whole change. A specialist also gets its pinned brief and skills. Receipts list the routing and record each call and its cost. Findings name the specialist that raised them. The strictest reviewer verdict governs the round, subject to the usual checks for findings, coverage and approvals.
 
 **Checking one.** `buildctl evidence verify <commit>` works on any clone with the branch. It proves the receipt matches the commit, links to the receipt before it and, given the full record, matches that too. After a squash merge it falls back to matching the commit's tree and says so.
 

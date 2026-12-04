@@ -37,15 +37,26 @@ class BudgetLedger:
         return sum(float(item["cost_usd"]) for item in self._entries() if item["at"].startswith(today))
 
     def reserve(self, provider: str, phase: int, operation_id: str, cost_usd: float) -> None:
-        if any(item["operation_id"] == operation_id for item in self._entries()):
+        self.reserve_batch([(provider, phase, operation_id, cost_usd)])
+
+    def reserve_batch(self, reservations: list[tuple[str, int, str, float]]) -> None:
+        entries = self._entries()
+        seen = {item["operation_id"] for item in entries}
+        timestamp = datetime.now(timezone.utc).isoformat()
+        spent = sum(float(item["cost_usd"]) for item in entries if item["at"].startswith(timestamp[:10]))
+        pending = []
+        for provider, phase, operation_id, cost_usd in reservations:
+            if operation_id not in seen:
+                pending.append({"at": timestamp, "provider": provider, "phase": phase,
+                                "operation_id": operation_id, "cost_usd": max(0.0, cost_usd)})
+                seen.add(operation_id)
+        if not pending:
             return
-        if self.spent_today() + cost_usd > self.daily_limit:
+        if spent + sum(item["cost_usd"] for item in pending) > self.daily_limit:
             raise LimitExceeded(f"operation would exceed daily cost limit of ${self.daily_limit:.2f}")
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        item = {"at": datetime.now(timezone.utc).isoformat(), "provider": provider,
-                "phase": phase, "operation_id": operation_id, "cost_usd": max(0.0, cost_usd)}
         with self.path.open("a") as stream:
-            stream.write(json.dumps(item, sort_keys=True) + "\n")
+            stream.write("".join(json.dumps(item, sort_keys=True) + "\n" for item in pending))
             stream.flush()
             os.fsync(stream.fileno())
 

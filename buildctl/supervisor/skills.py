@@ -120,12 +120,17 @@ def phase_skills(config: dict[str, Any], number: int | None, role: str) -> list[
 
 
 def reviewer_names(config: dict[str, Any]) -> set[str]:
-    """Every skill the reviewer can get, from its role or any phase."""
+    """Every skill a reviewer can get from the role, a phase or the specialist roster."""
     names = set(role_skills(config, "reviewer"))
     for item in config.get("phases", []):
         extra = item.get("skills")
         if isinstance(extra, dict) and isinstance(extra.get("reviewer"), list):
             names.update(name for name in extra["reviewer"] if isinstance(name, str))
+    roster = config.get("specialists")
+    if isinstance(roster, dict):
+        for entry in roster.values():
+            if isinstance(entry, dict) and isinstance(entry.get("skills"), list):
+                names.update(name for name in entry["skills"] if isinstance(name, str))
     return names
 
 

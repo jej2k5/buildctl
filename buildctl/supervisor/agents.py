@@ -168,7 +168,7 @@ class RoleRunner:
 
     def run(self, role: str, prompt: str, output: Path, timeout: float,
             credentials: dict[str, str] | None = None, debate: bool = False,
-            phase: int | None = None) -> dict[str, Any]:
+            phase: int | None = None, extra_skills: tuple[str, ...] = ()) -> dict[str, Any]:
         """Launch one agent call. A debate turn runs either role against a read-only workspace."""
         role_config = self.config["roles"][role]
         if credentials is None:
@@ -209,6 +209,11 @@ class RoleRunner:
         # Claude and Codex read the prompt from standard input, so a large review prompt never
         # meets the operating system's limit on command-line length (1 MB on macOS).
         configured, stdin_prompt = prompt_on_stdin(configured)
+        if self.context.peer_workspaces or (role == "reviewer" and self.context.source_workspace):
+            if cli == "claude":
+                configured += ["--disallowedTools", "Agent,Task"]
+            elif cli == "codex":
+                configured[1:1] = ["-c", "features.multi_agent=false"]
         prompt_file = None
         if stdin_prompt:
             prompt_file = runtime_root / "prompt.txt"
@@ -218,7 +223,7 @@ class RoleRunner:
         argv = [part.format(prompt=prompt, output=str(agent_output)) for part in argv]
         # Pinned skills, copied from the trusted snapshot into this call's own scratch space. A
         # debate turn gets none: it argues from the record, not from instructions.
-        names = [] if debate else skill_set.for_call(self.config, role, phase)
+        names = [] if debate else list(dict.fromkeys([*skill_set.for_call(self.config, role, phase), *extra_skills]))
         kind = skill_set.harness(configured)
         offered: list[dict[str, Any]] = []
         launched = list(configured)  # what the record shows: the command as actually launched
@@ -240,7 +245,9 @@ class RoleRunner:
                                    read_only_workspace=role == "reviewer" or debate,
                                    output_dir=runtime_root, home_dir=None if host_authenticated_reviewer else isolated_home,
                                    network_allowed=bool(role_config.get("network", False)),
-                                   host_home=Path.home(), host_session=host_authenticated_reviewer)
+                                   host_home=Path.home(), host_session=host_authenticated_reviewer,
+                                   source_workspace=self.context.source_workspace,
+                                   peer_workspaces=self.context.peer_workspaces)
         # Labelled so a leak can be classified by kind without ever naming the value.
         labelled = {name: value for name, value in (credentials or {}).items() if value}
         labelled.update(staged_secrets)
