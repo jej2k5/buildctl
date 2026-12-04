@@ -6,7 +6,7 @@ Signals keep their shapes so they survive a 16-colour terminal: ■ stopped, ◆
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from rich.markup import escape
@@ -17,13 +17,14 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.theme import Theme
+from textual.timer import Timer
 from textual.widgets import (Button, DataTable, Footer, Input, Label, RadioButton, RadioSet, Static, TabbedContent,
                              TabPane, TextArea)
 
 from buildctl.supervisor.review import NON_BLOCKING_FINDING_STATUSES, SEVERITY
 
 from .actions import Build, Refused
-from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, OP_STATUS_WORDS, PHASE_DETAIL_WORDS, TREATMENT_WORDS,
+from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, HEARTBEAT_WORDS, OP_STATUS_WORDS, PHASE_DETAIL_WORDS, TREATMENT_WORDS,
                     VERDICT_WORDS,
                     config_source, event_words, op_words, step_words)
 
@@ -59,20 +60,117 @@ def glyph(aspect: str) -> str:
 DOC_MODE_WORDS = {"required": "docs required", "optional": "docs optional", "off": "docs off for this phase"}
 
 
-def steps_text(p: dict[str, Any] | None) -> str:
+SPINNER = "|/-\\"
+SPINNER_INTERVALS = {"working": 0.125, "quiet": 0.5}
+
+
+def heartbeat_status(heartbeat: dict[str, Any], now: datetime) -> str:
+    status = heartbeat.get("status", "absent")
+    if status in SPINNER_INTERVALS and now - datetime.fromisoformat(heartbeat["at"]) >= timedelta(seconds=15):
+        return "stopped_responding"
+    return status
+
+
+def stopped_message(heartbeat: dict[str, Any]) -> str:
+    if at := heartbeat.get("at"):
+        return HEARTBEAT_WORDS["stopped_at"].format(time=datetime.fromisoformat(at).astimezone().strftime("%H:%M"))
+    return HEARTBEAT_WORDS["stopped_responding"]
+
+
+def elapsed(start: datetime, end: datetime) -> str:
+    hours, remainder = divmod(max(0, int((end - start).total_seconds())), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return (f"{hours}h " if hours else "") + f"{minutes}m {seconds:02d}s"
+
+
+def steps_text(p: dict[str, Any] | None, model: dict[str, Any] | None = None,
+               now: datetime | None = None, frame: str | None = None) -> str:
     """The phase's step track, one step per row, with the same glyphs as the web console."""
     track = (p or {}).get("track") or {}
     steps = track.get("steps") or []
-    if not steps or not any(st["aspect"] != "pending" or st.get("skipped") for st in steps):
-        return ""
-    head = " · ".join(part for part in (f"attempt {track.get('attempt') or 1}",
-                                         DOC_MODE_WORDS.get(track.get("documentation") or "", "")) if part)
-    rows = [f"[b]Phase {p['number']}[/b]  [dim]{escape(head)}[/dim]"]
-    for st in steps:
-        meta = escape(st.get("meta") or "")
-        meta = f"[{DANGER}]{meta}[/]" if st["aspect"] == "danger" else f"[dim]{meta}[/dim]"
-        rows.append(f"  {glyph(st['aspect'])} {st['name']:<10} {meta}")
+    model = model or {}
+    heartbeat = model.get("heartbeat") or {}
+    now = now or datetime.now(timezone.utc)
+    status = heartbeat_status(heartbeat, now)
+    stopped = status == "stopped_responding"
+    rows = [f"{stopped_message(heartbeat)}. {HEARTBEAT_WORDS['status_hint']}"] if stopped else []
+    h = heartbeat if p and heartbeat.get("phase") == p["number"] else {}
+    if not steps or (not h and not any(st["aspect"] != "pending" or st.get("skipped") for st in steps)):
+        return "\n".join(rows)
+    live = status in SPINNER_INTERVALS
+    head = [f"attempt {track.get('attempt') or 1}", DOC_MODE_WORDS.get(track.get("documentation") or "", "")]
+    title = f"Phase {p['number']}"
+    current = None
+    end = datetime.fromisoformat(h["at"]) if stopped and h.get("at") else now
+    if h:
+        current = next((i for i, st in enumerate(steps) if st["name"] == h.get("track_step") and not st.get("skipped")),
+                       next((i for i, st in enumerate(steps) if st["aspect"] == "occupied"), None))
+        position = next(i for i, phase in enumerate(model["phases"], 1) if phase["number"] == p["number"])
+        title = f"Phase {position} of {len(model['phases'])}"
+        if current is not None:
+            title += f" · step {current + 1} of {len(steps)} ({steps[current]['name']})"
+        phase = model.get("current") or {}
+        limit = (model["config"].get("limits") or {}).get("max_phase_minutes")
+        if phase.get("number") == p["number"] and phase.get("deadline_at") and limit:
+            # The recorded deadline is set when the phase attempt starts.
+            start = datetime.fromisoformat(phase["deadline_at"]) - timedelta(minutes=limit)
+            head.append(f"Phase elapsed {elapsed(start, end)}")
+    rows.insert(0, f"[b]{escape(title)}[/b]  [dim]{escape(' · '.join(filter(None, head)))}[/dim]")
+    for i, st in enumerate(steps):
+        active = i == current
+        aspect = st["aspect"]
+        if active and live:
+            aspect = "occupied"
+        elif (active and stopped) or (h and aspect == "occupied"):
+            aspect = "unknown"
+        marker = f"[{OCCUPIED}]{escape(frame)}[/]" if active and live and frame else glyph(aspect)
+        details = [st.get("meta") or ""]
+        if active:
+            if start := h.get("step_started_at"):
+                details.append(f"Step elapsed {elapsed(datetime.fromisoformat(start), end)}")
+            if status == "quiet":
+                minutes = int((now - datetime.fromisoformat(h["last_activity_at"])).total_seconds() // 60)
+                details.append(HEARTBEAT_WORDS["quiet"].format(minutes=minutes))
+            elif live:
+                details.append(HEARTBEAT_WORDS["working"])
+        meta = escape(" · ".join(filter(None, details)))
+        meta = f"[{DANGER}]{meta}[/]" if aspect == "danger" else f"[dim]{meta}[/dim]"
+        rows.append(f"  {marker} {st['name']:<10} {meta}")
     return "\n".join(rows)
+
+
+class ProgressTrack(Static):
+    def __init__(self, phase: dict[str, Any] | None, model: dict[str, Any]):
+        super().__init__(classes="steps", id="progress-steps")
+        self.phase = phase
+        self.model = model
+        self.spinner_timer: Timer | None = None
+        self.frame = 0
+
+    def on_mount(self) -> None:
+        heartbeat = self.model.get("heartbeat") or {}
+        status = heartbeat_status(heartbeat, datetime.now(timezone.utc))
+        if (self.app.animation_level != "none" and status in SPINNER_INTERVALS
+                and self.phase and heartbeat.get("phase") == self.phase["number"]):
+            self.spinner_timer = self.set_interval(SPINNER_INTERVALS[status], self.advance)
+        if status in SPINNER_INTERVALS and self.spinner_timer is None:
+            self.set_interval(1, self.refresh_progress)
+        self.refresh_progress()
+
+    def advance(self) -> None:
+        self.frame = (self.frame + 1) % len(SPINNER)
+        self.refresh_progress()
+
+    def refresh_progress(self) -> None:
+        now = datetime.now(timezone.utc)
+        heartbeat = self.model.get("heartbeat") or {}
+        if self.spinner_timer and heartbeat_status(heartbeat, now) == "stopped_responding":
+            self.spinner_timer.stop()
+            self.spinner_timer = None
+        frame = SPINNER[self.frame] if self.spinner_timer else None
+        track = steps_text(self.phase, self.model, now, frame)
+        self.update(track)
+        self.display = bool(track)
 
 
 def ago(iso: str | None) -> str:
@@ -93,6 +191,9 @@ def build_aspect(m: dict[str, Any]) -> tuple[str, str, str]:
     if not m["bootstrapped"]:
         return "pending", "Not set up", "finish setup to create the build"
     where = f"phase {st['current_phase']}" if st.get("current_phase") is not None else ""
+    heartbeat = m.get("heartbeat") or {}
+    if heartbeat_status(heartbeat, datetime.now(timezone.utc)) == "stopped_responding":
+        return "unknown", stopped_message(heartbeat), HEARTBEAT_WORDS["status_hint"]
     if st["status"] == "running" and m["lock"]["held"]:
         return "occupied", "Running", f"phase {st['current_phase']} · {step_words(st['phase_step'])}"
     if st["status"] == "running":
@@ -486,10 +587,11 @@ class BuildctlTUI(App[None]):
         if m["escalation"]:
             widgets.append(self.stop_panel(m, compact=True))
         widgets.append(Static(self.line_text(m), id="line"))
-        current = next((p for p in m["phases"] if p["number"] == m["state"]["current_phase"]), None)
-        track = steps_text(current)
-        if track:
-            widgets.append(Static(track, classes="steps"))
+        number = (m.get("heartbeat") or {}).get("phase")
+        if number is None:
+            number = m["state"]["current_phase"]
+        current = next((p for p in m["phases"] if p["number"] == number), None)
+        widgets.append(ProgressTrack(current, m))
         widgets.append(Static("What you can do  [dim]each action unlocks only when everything under it is true[/dim]", classes="h2"))
         widgets.extend(self.lever_widgets(m, PRIMARY, always=("start", "recover")))
         if self.result:
@@ -755,6 +857,7 @@ class BuildctlTUI(App[None]):
         same_phase = phase == self.activity_phase
         cursor = table.cursor_row
         selected = self.activity_rows[cursor] if same_phase and cursor < len(self.activity_rows) else None
+        previous = {(row["record"], row["seq"]) for row in self.activity_rows}
         self.activity_phase, self.activity_rows = phase, rows
         table.clear()
         for row in rows:
@@ -770,7 +873,20 @@ class BuildctlTUI(App[None]):
                 cells.append(cell)
             if row["source"] == "observed":
                 cells[-1].stylize("bold")
-            table.add_row(*cells)
+            if same_phase and (row["record"], row["seq"]) not in previous:
+                highlighted = [cell.copy() for cell in cells]
+                for cell in highlighted:
+                    cell.stylize("reverse")
+                key = table.add_row(*highlighted)
+
+                def clear_highlight(key=key, cells=cells) -> None:
+                    if key in table.rows:
+                        for column, cell in zip(table.columns, cells):
+                            table.update_cell(key, column, cell)
+
+                self.set_timer(1, clear_highlight)
+            else:
+                table.add_row(*cells)
         if rows:
             table.move_cursor(row=rows.index(selected) if selected in rows else 0)
 

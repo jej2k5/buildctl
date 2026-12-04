@@ -7,6 +7,8 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Added
 
+- The terminal Progress tab shows a heartbeat-driven spinner, elapsed clocks, and phase and step counts. New activity rows are highlighted once.
+
 - The web console shows live step and phase clocks, progress counts, and a heartbeat-driven pulse. New activity rows slide in once.
 - The supervisor writes a heartbeat during builds. `buildctl inspect` reports whether the supervisor is working, quiet, stopped responding, or absent.
 
