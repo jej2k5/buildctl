@@ -3,6 +3,8 @@
 ![buildctl: a supervisor for agent-built software. Codex builds each phase, Claude reviews it, acceptance runs sandboxed, and only reviewed work is committed.](.github/banner.png)
 # buildctl
 
+This README covers buildctl 0.3.0.
+
 A supervisor for agent-built software. You write a roadmap of phases. buildctl has one agent implement each phase, another review it adversarially, runs your acceptance commands in a sandbox, and commits only what passed. A human approves the phases that matter.
 
 buildctl owns the state, the git history and the budget. Agents never touch any of them. They work in a disposable clone with no remote, and their output is checked before a single byte reaches your repository.
@@ -93,9 +95,15 @@ Agents can use skills, the `SKILL.md` folders Claude Code and Codex share. `buil
 
 Writing `build.yaml` and phase prompts is covered in the manual's [Writing a roadmap](https://jej2k5.github.io/buildctl/#roadmap). When a build stops, `buildctl status` names the code; the manual's [When it stops](https://jej2k5.github.io/buildctl/#stops) says what clears it.
 
+### Checking generated files
+
+Declare generated files and their commands in `build.yaml`. The gate rebuilds changed outputs offline and stops if a command fails, leaves out the output, or writes different bytes. See [Generated files](https://jej2k5.github.io/buildctl/#generated-files).
+
 ## The console
 
 `buildctl-ui` opens a local web console over your build, and `buildctl-ui tui` the same in the terminal. It shows the plan, the phase track, every stop with what happened and what to do, the phases, the history log and setup, and offers only the actions buildctl will accept, with a typed confirmation where they pin or approve something. `buildctl-ui --demo` shows a synthetic build without spending anything; `--demo` takes a scenario: `blocked` (the default), `checkpoint`, `ceiling`, `unknown`, `running`, `debate`, `docs`, `drafts` or `fresh`.
+
+The web console and terminal Progress tab show elapsed phase and step times, progress counts, and a heartbeat indicator. In the terminal, press 4 for Phases to read agent activity, open findings, call timings, files, and the docs writer's report. Press Enter on an activity row or file to open it. See [The console](https://jej2k5.github.io/buildctl/#console).
 
 ![A stop in the console: the plan names what waits on you, the Stop view says what happened and what to do, the findings, and only the actions buildctl accepts.](ui/buildctl_ui/web/docs/media/stop.gif)
 

@@ -6,23 +6,28 @@ Signals keep their shapes so they survive a 16-colour terminal: ■ stopped, ◆
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from rich.markup import escape
 from rich.text import Text
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, ScreenStackError
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
+from textual.timer import Timer
 from textual.widgets import (Button, DataTable, Footer, Input, Label, RadioButton, RadioSet, Static, TabbedContent,
                              TabPane, TextArea)
 
+from buildctl.supervisor.review import NON_BLOCKING_FINDING_STATUSES, SEVERITY
+
 from .actions import Build, Refused
-from .words import (FINDING_STATUS_WORDS, OP_STATUS_WORDS, TREATMENT_WORDS, VERDICT_WORDS, config_source, event_words,
-                    op_words, step_words)
+from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, HEARTBEAT_WORDS, OP_STATUS_WORDS, PHASE_DETAIL_WORDS, TREATMENT_WORDS,
+                    VERDICT_WORDS,
+                    config_source, event_words, op_words, step_words)
 
 # One colour per aspect, from the web console's dark palette (the README banner's hues). Shapes still
 # carry the state on terminals that cannot show these colours.
@@ -45,6 +50,7 @@ ANSWERS = (("finding-stands", "The finding stands", "The builder makes the chang
            ("code-stands", "The code stands", "The findings close. The phase is reviewed once more, then commits."),
            ("own", "My own ruling", "The builder implements what you write below."))
 SETUP_LEVERS = ("trust", "isolation", "auth", "bootstrap")
+ACTIVITY_WIDTHS = (8, 11, 8, 19, 4, 12)
 
 
 def glyph(aspect: str) -> str:
@@ -55,20 +61,117 @@ def glyph(aspect: str) -> str:
 DOC_MODE_WORDS = {"required": "docs required", "optional": "docs optional", "off": "docs off for this phase"}
 
 
-def steps_text(p: dict[str, Any] | None) -> str:
+SPINNER = "|/-\\"
+SPINNER_INTERVALS = {"working": 0.125, "quiet": 0.5}
+
+
+def heartbeat_status(heartbeat: dict[str, Any], now: datetime) -> str:
+    status = heartbeat.get("status", "absent")
+    if status in SPINNER_INTERVALS and now - datetime.fromisoformat(heartbeat["at"]) >= timedelta(seconds=15):
+        return "stopped_responding"
+    return status
+
+
+def stopped_message(heartbeat: dict[str, Any]) -> str:
+    if at := heartbeat.get("at"):
+        return HEARTBEAT_WORDS["stopped_at"].format(time=datetime.fromisoformat(at).astimezone().strftime("%H:%M"))
+    return HEARTBEAT_WORDS["stopped_responding"]
+
+
+def elapsed(start: datetime, end: datetime) -> str:
+    hours, remainder = divmod(max(0, int((end - start).total_seconds())), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return (f"{hours}h " if hours else "") + f"{minutes}m {seconds:02d}s"
+
+
+def steps_text(p: dict[str, Any] | None, model: dict[str, Any] | None = None,
+               now: datetime | None = None, frame: str | None = None) -> str:
     """The phase's step track, one step per row, with the same glyphs as the web console."""
     track = (p or {}).get("track") or {}
     steps = track.get("steps") or []
-    if not steps or not any(st["aspect"] != "pending" or st.get("skipped") for st in steps):
-        return ""
-    head = " · ".join(part for part in (f"attempt {track.get('attempt') or 1}",
-                                         DOC_MODE_WORDS.get(track.get("documentation") or "", "")) if part)
-    rows = [f"[b]Phase {p['number']}[/b]  [dim]{escape(head)}[/dim]"]
-    for st in steps:
-        meta = escape(st.get("meta") or "")
-        meta = f"[{DANGER}]{meta}[/]" if st["aspect"] == "danger" else f"[dim]{meta}[/dim]"
-        rows.append(f"  {glyph(st['aspect'])} {st['name']:<10} {meta}")
+    model = model or {}
+    heartbeat = model.get("heartbeat") or {}
+    now = now or datetime.now(timezone.utc)
+    status = heartbeat_status(heartbeat, now)
+    stopped = status == "stopped_responding"
+    rows = [f"{stopped_message(heartbeat)}. {HEARTBEAT_WORDS['status_hint']}"] if stopped else []
+    h = heartbeat if p and heartbeat.get("phase") == p["number"] else {}
+    if not steps or (not h and not any(st["aspect"] != "pending" or st.get("skipped") for st in steps)):
+        return "\n".join(rows)
+    live = status in SPINNER_INTERVALS
+    head = [f"attempt {track.get('attempt') or 1}", DOC_MODE_WORDS.get(track.get("documentation") or "", "")]
+    title = f"Phase {p['number']}"
+    current = None
+    end = datetime.fromisoformat(h["at"]) if stopped and h.get("at") else now
+    if h:
+        current = next((i for i, st in enumerate(steps) if st["name"] == h.get("track_step") and not st.get("skipped")),
+                       next((i for i, st in enumerate(steps) if st["aspect"] == "occupied"), None))
+        position = next(i for i, phase in enumerate(model["phases"], 1) if phase["number"] == p["number"])
+        title = f"Phase {position} of {len(model['phases'])}"
+        if current is not None:
+            title += f" · step {current + 1} of {len(steps)} ({steps[current]['name']})"
+        phase = model.get("current") or {}
+        limit = (model["config"].get("limits") or {}).get("max_phase_minutes")
+        if phase.get("number") == p["number"] and phase.get("deadline_at") and limit:
+            # The recorded deadline is set when the phase attempt starts.
+            start = datetime.fromisoformat(phase["deadline_at"]) - timedelta(minutes=limit)
+            head.append(f"Phase elapsed {elapsed(start, end)}")
+    rows.insert(0, f"[b]{escape(title)}[/b]  [dim]{escape(' · '.join(filter(None, head)))}[/dim]")
+    for i, st in enumerate(steps):
+        active = i == current
+        aspect = st["aspect"]
+        if active and live:
+            aspect = "occupied"
+        elif (active and stopped) or (h and aspect == "occupied"):
+            aspect = "unknown"
+        marker = f"[{OCCUPIED}]{escape(frame)}[/]" if active and live and frame else glyph(aspect)
+        details = [st.get("meta") or ""]
+        if active:
+            if start := h.get("step_started_at"):
+                details.append(f"Step elapsed {elapsed(datetime.fromisoformat(start), end)}")
+            if status == "quiet":
+                minutes = int((now - datetime.fromisoformat(h["last_activity_at"])).total_seconds() // 60)
+                details.append(HEARTBEAT_WORDS["quiet"].format(minutes=minutes))
+            elif live:
+                details.append(HEARTBEAT_WORDS["working"])
+        meta = escape(" · ".join(filter(None, details)))
+        meta = f"[{DANGER}]{meta}[/]" if aspect == "danger" else f"[dim]{meta}[/dim]"
+        rows.append(f"  {marker} {st['name']:<10} {meta}")
     return "\n".join(rows)
+
+
+class ProgressTrack(Static):
+    def __init__(self, phase: dict[str, Any] | None, model: dict[str, Any]):
+        super().__init__(classes="steps", id="progress-steps")
+        self.phase = phase
+        self.model = model
+        self.spinner_timer: Timer | None = None
+        self.frame = 0
+
+    def on_mount(self) -> None:
+        heartbeat = self.model.get("heartbeat") or {}
+        status = heartbeat_status(heartbeat, datetime.now(timezone.utc))
+        if (self.app.animation_level != "none" and status in SPINNER_INTERVALS
+                and self.phase and heartbeat.get("phase") == self.phase["number"]):
+            self.spinner_timer = self.set_interval(SPINNER_INTERVALS[status], self.advance)
+        if status in SPINNER_INTERVALS and self.spinner_timer is None:
+            self.set_interval(1, self.refresh_progress)
+        self.refresh_progress()
+
+    def advance(self) -> None:
+        self.frame = (self.frame + 1) % len(SPINNER)
+        self.refresh_progress()
+
+    def refresh_progress(self) -> None:
+        now = datetime.now(timezone.utc)
+        heartbeat = self.model.get("heartbeat") or {}
+        if self.spinner_timer and heartbeat_status(heartbeat, now) == "stopped_responding":
+            self.spinner_timer.stop()
+            self.spinner_timer = None
+        frame = SPINNER[self.frame] if self.spinner_timer else None
+        track = steps_text(self.phase, self.model, now, frame)
+        self.update(track)
+        self.display = bool(track)
 
 
 def ago(iso: str | None) -> str:
@@ -89,6 +192,9 @@ def build_aspect(m: dict[str, Any]) -> tuple[str, str, str]:
     if not m["bootstrapped"]:
         return "pending", "Not set up", "finish setup to create the build"
     where = f"phase {st['current_phase']}" if st.get("current_phase") is not None else ""
+    heartbeat = m.get("heartbeat") or {}
+    if heartbeat_status(heartbeat, datetime.now(timezone.utc)) == "stopped_responding":
+        return "unknown", stopped_message(heartbeat), HEARTBEAT_WORDS["status_hint"]
     if st["status"] == "running" and m["lock"]["held"]:
         return "occupied", "Running", f"phase {st['current_phase']} · {step_words(st['phase_step'])}"
     if st["status"] == "running":
@@ -245,6 +351,30 @@ class Lever(Vertical):
             yield Static("\n".join(lines), classes="conds")
 
 
+class ReadOnlyPane(ModalScreen[None]):
+    BINDINGS = [Binding("escape", "close_record", "Back", priority=True)]
+
+    def __init__(self, title: str, text: str):
+        super().__init__()
+        self.heading = title
+        self.text = text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="record-pane"):
+            yield Label(self.heading, classes="h2", markup=False)
+            with VerticalScroll():
+                yield Static(self.text, id="record-text", markup=False)
+        yield Footer()
+
+    def action_close_record(self) -> None:
+        self.dismiss()
+
+
+class ActivityRecord(ReadOnlyPane):
+    def __init__(self, text: str):
+        super().__init__(ACTIVITY_WORDS["record"], text)
+
+
 class BuildctlTUI(App[None]):
     TITLE = "buildctl"
     CSS = """
@@ -268,7 +398,10 @@ class BuildctlTUI(App[None]):
     #stop.unknown { border: dashed #8e9bb8; }
     #line { height: auto; padding: 1 1; border: solid $panel-lighten-1; margin: 0 0 1 0; }
     .h2 { text-style: bold; margin: 1 0 0 0; height: auto; }
-    #phase-detail { height: auto; padding: 0 1; }
+    #phase-detail, #phase-findings, #phase-calls, #phase-files-empty, #phase-docs { height: auto; padding: 0 1; }
+    #activity-table, #phase-files { max-height: 12; }
+    ReadOnlyPane { align: center middle; }
+    #record-pane { width: 95%; height: 85%; border: solid $primary; padding: 0 1; background: $surface; }
     DataTable { height: auto; max-height: 30; }
     #ceremony { width: 72; height: auto; padding: 1 2; border: thick #a259ff; background: $surface; }
     Confirm { align: center middle; }
@@ -290,6 +423,9 @@ class BuildctlTUI(App[None]):
         self.fingerprint = ""
         self.result = ""
         self.levers_by_number: dict[int, dict[str, Any]] = {}
+        self.activity_phase: int | None = None
+        self.activity_rows: list[dict[str, Any]] = []
+        self.phase_files: list[dict[str, Any]] = []
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="bar"):
@@ -307,6 +443,19 @@ class BuildctlTUI(App[None]):
                 with VerticalScroll():
                     yield DataTable(id="phases", cursor_type="row", zebra_stripes=False)
                     yield Static("", id="phase-detail")
+                    yield Static(ACTIVITY_WORDS["title"], classes="h2")
+                    yield Static("", id="activity-flags", markup=False)
+                    yield Static("", id="activity-status", markup=False)
+                    yield DataTable(id="activity-table", cursor_type="row", zebra_stripes=True)
+                    yield Static(PHASE_DETAIL_WORDS["findings"], classes="h2")
+                    yield Static("", id="phase-findings", markup=False)
+                    yield Static(PHASE_DETAIL_WORDS["calls"], classes="h2")
+                    yield Static("", id="phase-calls")
+                    yield Static(PHASE_DETAIL_WORDS["files"], classes="h2")
+                    yield Static("", id="phase-files-empty", markup=False)
+                    yield DataTable(id="phase-files", cursor_type="row", zebra_stripes=True)
+                    yield Static(PHASE_DETAIL_WORDS["docs"], id="phase-docs-heading", classes="h2")
+                    yield Static("", id="phase-docs", markup=False)
             with TabPane("History", id="ledger-tab"):
                 with VerticalScroll():
                     yield Static("", id="chain")
@@ -320,6 +469,16 @@ class BuildctlTUI(App[None]):
         self.theme = "interlocking"
         phases = self.query_one("#phases", DataTable)
         phases.add_columns("#", " ", "Phase", "Attempts", "Reviews", "Fixes", "Debates", "Cost", "Merge")
+        activity = self.query_one("#activity-table", DataTable)
+        for label, width in zip(ACTIVITY_WORDS["columns"], ACTIVITY_WIDTHS):
+            activity.add_column(label, width=width)
+        activity.display = False
+        files = self.query_one("#phase-files", DataTable)
+        files.add_column(PHASE_DETAIL_WORDS["file"], width=57)
+        files.add_column(PHASE_DETAIL_WORDS["bytes"], width=13)
+        files.display = False
+        self.query_one("#phase-docs-heading").display = False
+        self.query_one("#phase-docs").display = False
         ledger = self.query_one("#ledger", DataTable)
         ledger.add_columns("#", "Time", "Event", "Phase", "Detail")
         self.action_refresh()
@@ -336,6 +495,18 @@ class BuildctlTUI(App[None]):
         if fingerprint != self.fingerprint:
             self.fingerprint = fingerprint
             self.call_from_thread(self.render_model, model)
+        else:
+            self.call_from_thread(self.refresh_phase_detail)
+
+    @on(TabbedContent.TabActivated)
+    def refresh_phase_detail(self) -> None:
+        try:
+            if self.query_one(TabbedContent).active != "phases-tab":
+                return
+            table = self.query_one("#phases", DataTable)
+        except (NoMatches, ScreenStackError):
+            return
+        self.show_phase(table.cursor_row)
 
     async def render_model(self, m: dict[str, Any]) -> None:
         first = self.model is None
@@ -422,10 +593,11 @@ class BuildctlTUI(App[None]):
         if m["escalation"]:
             widgets.append(self.stop_panel(m, compact=True))
         widgets.append(Static(self.line_text(m), id="line"))
-        current = next((p for p in m["phases"] if p["number"] == m["state"]["current_phase"]), None)
-        track = steps_text(current)
-        if track:
-            widgets.append(Static(track, classes="steps"))
+        number = (m.get("heartbeat") or {}).get("phase")
+        if number is None:
+            number = m["state"]["current_phase"]
+        current = next((p for p in m["phases"] if p["number"] == number), None)
+        widgets.append(ProgressTrack(current, m))
         widgets.append(Static("What you can do  [dim]each action unlocks only when everything under it is true[/dim]", classes="h2"))
         widgets.extend(self.lever_widgets(m, PRIMARY, always=("start", "recover")))
         if self.result:
@@ -517,29 +689,233 @@ class BuildctlTUI(App[None]):
                           key=str(p["number"]))
         if cursor is not None and cursor < table.row_count:
             table.move_cursor(row=cursor)
-        self.show_phase(cursor if cursor is not None else 0)
+        self.refresh_phase_detail()
 
     @on(DataTable.RowHighlighted, "#phases")
     def phase_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        self.show_phase(event.cursor_row)
+        try:
+            tabs = self.query_one(TabbedContent)
+        except (NoMatches, ScreenStackError):
+            return
+        if tabs.active == "phases-tab":
+            self.show_phase(event.data_table.cursor_row)
 
     def show_phase(self, row: int) -> None:
-        if not self.model or row >= len(self.model["phases"]):
-            return
-        p = self.model["phases"][row]
-        ops = sorted(p["operations"], key=lambda o: o.get("started_at") or "")
-        lines = [f"{glyph(p['aspect'])} [b]{p['number']} · {escape(p['name'])}[/b]  [dim]{WORDS[p['aspect']]}[/dim]"]
-        track = steps_text(p)
-        if track:
-            lines += [track, ""]
-        status_aspect = {"completed": "clear", "started": "occupied", "unknown": "unknown", "failed": "danger"}
-        for op in ops:
-            lines.append(f"  {glyph(status_aspect.get(op['status'], 'pending'))} {op_words(op['kind']):<16} "
-                         f"{OP_STATUS_WORDS.get(op['status'], op['status']):<10} "
-                         f"[dim]{(op.get('output_digest') or '')[:12]}[/dim]")
-        if not ops:
-            lines.append("  [dim]No agent calls yet.[/dim]")
+        phases = self.model["phases"] if self.model else []
+        phase = phases[row] if 0 <= row < len(phases) else None
+        lines = []
+        if phase:
+            aspect = phase["aspect"]
+            lines.append(f"{glyph(aspect)} [b]{phase['number']} · {escape(phase['name'])}[/b]  [dim]{WORDS[aspect]}[/dim]")
+            if track := steps_text(phase):
+                lines.append(track)
         self.query_one("#phase-detail", Static).update("\n".join(lines))
+        if self.model is None:
+            return
+        number = phase["number"] if phase else None
+        self.show_activity(number)
+        self.show_phase_findings(number)
+        self.show_phase_calls(phase["operations"] if phase else [])
+        self.show_phase_files(number)
+        self.show_phase_docs(number if phase and phase.get("documentation") not in (None, "off") else None)
+
+    def show_phase_findings(self, number: int | None) -> None:
+        current = self.model["current"]
+        if number is None:
+            review = None
+        elif current and current["number"] == number:
+            review = current["review"]
+        else:
+            review = self.build.phase_review(number)
+        findings = [f for f in (review or {}).get("findings", [])
+                    if f.get("status", "open") not in NON_BLOCKING_FINDING_STATUSES]
+        if not findings and number is not None:
+            findings = [f for f in self.model["findings"]["open"] if f.get("phase") == number]
+        lines = []
+        for finding in sorted(findings, key=lambda f: -SEVERITY.get(f["severity"], 0)):
+            location = finding["path"]
+            if finding.get("line"):
+                location += f":{finding['line']}"
+            lines.append(f"{finding['severity']}  {finding['claim']}\n  {location}")
+        self.query_one("#phase-findings", Static).update("\n".join(lines) or PHASE_DETAIL_WORDS["no_findings"])
+
+    def show_phase_calls(self, operations: list[dict[str, Any]]) -> None:
+        lines = []
+        status_aspect = {"completed": "clear", "started": "occupied", "unknown": "unknown", "failed": "danger"}
+        for op in sorted(operations, key=lambda item: item.get("started_at") or ""):
+            status = op["status"]
+            call = f"  {glyph(status_aspect.get(status, 'pending'))} {escape(op_words(op['kind']))} · "
+            call += escape(OP_STATUS_WORDS.get(status, status))
+            details = []
+            if op.get("started_at"):
+                start = datetime.fromisoformat(op["started_at"])
+                end = datetime.fromisoformat(op["completed_at"]) if op.get("completed_at") else datetime.now(start.tzinfo)
+                seconds = max(0, int((end - start).total_seconds()))
+                hours, remainder = divmod(seconds, 3600)
+                minutes, seconds = divmod(remainder, 60)
+                duration = f"{hours}h {minutes:02}m" if hours else f"{minutes}m {seconds:02}s"
+                details.extend((start.astimezone().strftime("%H:%M:%S"), duration))
+            if digest := op.get("output_digest"):
+                details.append(escape(digest[:12]))
+            if details:
+                call += "  [dim]" + "  ".join(details) + "[/dim]"
+            lines.append(call)
+        self.query_one("#phase-calls", Static).update("\n".join(lines) or PHASE_DETAIL_WORDS["no_calls"])
+
+    def show_phase_files(self, number: int | None) -> None:
+        message = PHASE_DETAIL_WORDS["no_files"]
+        try:
+            files = self.build.phase_artifacts(number) if number is not None else []
+        except OSError:
+            files = []
+            message = "The files could not be listed. Try again in a moment."
+        empty = self.query_one("#phase-files-empty", Static)
+        empty.update(message)
+        empty.display = not files
+        table = self.query_one("#phase-files", DataTable)
+        table.display = bool(files)
+        if files == self.phase_files:
+            return
+        selected = self.phase_files[table.cursor_row]["path"] if table.cursor_row < len(self.phase_files) else None
+        self.phase_files = files
+        table.clear()
+        cursor = 0
+        for index, file in enumerate(files):
+            name = Text(" ".join(file["name"].splitlines()).replace("\t", " "), no_wrap=True)
+            name.truncate(57, overflow="ellipsis")
+            table.add_row(name, Text(f"{file['bytes']:,}", justify="right"), key=file["path"])
+            if file["path"] == selected:
+                cursor = index
+        if files:
+            table.move_cursor(row=cursor)
+
+    @on(DataTable.RowSelected, "#phase-files")
+    def open_phase_file(self, event: DataTable.RowSelected) -> None:
+        if event.row_key not in event.data_table.rows:
+            return
+        path = event.row_key.value
+        file = next(file for file in self.phase_files if file["path"] == path)
+        try:
+            text = self.build.read_artifact(file["path"])
+        except (OSError, Refused, ValueError):
+            text = "The file could not be read. It may have been cleaned up."
+        self.push_screen(ReadOnlyPane(file["name"], text))
+
+    def show_phase_docs(self, number: int | None) -> None:
+        body = self.query_one("#phase-docs", Static)
+        self.query_one("#phase-docs-heading").display = body.display = number is not None
+        if number is None:
+            body.update("")
+            return
+        try:
+            results = self.build.documentation(number)["results"]
+        except (OSError, Refused, ValueError):
+            body.update("The docs report could not be read. Try again in a moment.")
+            return
+        if not results:
+            body.update(PHASE_DETAIL_WORDS["no_docs"])
+            return
+        report = results[-1]
+        lines = [report["file"]]
+        if summary := report.get("summary"):
+            lines.append(summary)
+        if report.get("status") == "no_change" and report.get("reason"):
+            lines.append(report["reason"])
+        kinds = PHASE_DETAIL_WORDS["doc_change_kinds"]
+        for change in report.get("changes") or []:
+            kind = change.get("kind", "")
+            lines.append(" · ".join(part for part in (change["path"], kinds.get(kind, kind), change.get("reflects")) if part))
+        body.update("\n".join(lines))
+
+    def show_activity(self, phase: int | None) -> None:
+        rows, flags, message = [], [], ""
+        if not (self.model.get("evidence") or {}).get("recording"):
+            message = ACTIVITY_WORDS["off"]
+        elif phase is not None:
+            try:
+                feed = self.build.activity(phase)
+                rows = list(reversed(feed["rows"]))
+                if not rows:
+                    message = ACTIVITY_WORDS["empty"]
+                elif feed["truncated"]:
+                    message = ACTIVITY_WORDS["truncated"]
+            except (OSError, ValueError):
+                message = "The activity feed could not be read. Try again in a moment."
+            if phase == self.model["state"]["current_phase"]:
+                flags = (self.model["current"] or {}).get("evidence_flags") or []
+            else:
+                flags = self.build.activity_flags(phase)
+
+        flag_lines = Text()
+        for flag in flags:
+            detail = flag.get("path") or flag.get("tool") or flag.get("operation")
+            flag_lines.append("◆ ", style=CAUTION)
+            flag_lines.append(ACTIVITY_WORDS["flag_words"].get(flag["flag"], flag["flag"]))
+            if detail:
+                flag_lines.append(f"  {detail}")
+            flag_lines.append("\n")
+        flag_lines.rstrip()
+        for selector, content in (("#activity-flags", flag_lines), ("#activity-status", message)):
+            line = self.query_one(selector, Static)
+            line.update(content)
+            line.display = bool(content)
+
+        table = self.query_one("#activity-table", DataTable)
+        table.display = bool(rows)
+        if phase == self.activity_phase and rows == self.activity_rows:
+            return
+        same_phase = phase == self.activity_phase
+        cursor = table.cursor_row
+        selected = self.activity_rows[cursor] if same_phase and cursor < len(self.activity_rows) else None
+        previous = {(row["record"], row["seq"]) for row in self.activity_rows}
+        self.activity_phase, self.activity_rows = phase, rows
+        table.clear()
+        for row in rows:
+            at = datetime.fromisoformat(row["at"]).astimezone().strftime("%H:%M:%S") if row["at"] else ""
+            kind = ACTIVITY_WORDS["kind_words"].get(row["kind"], row["kind"])
+            source = ACTIVITY_WORDS["source_words"].get(row["source"], row["source"])
+            values = (at, row["role"], kind, row["target"], row["exit_code"], source)
+            cells = []
+            for value, width in zip(values, ACTIVITY_WIDTHS):
+                plain = str(value) if value is not None else ""
+                cell = Text(" ".join(plain.splitlines()).replace("\t", " "), no_wrap=True)
+                cell.truncate(width, overflow="ellipsis")
+                cells.append(cell)
+            if row["source"] == "observed":
+                cells[-1].stylize("bold")
+            if same_phase and (row["record"], row["seq"]) not in previous:
+                highlighted = [cell.copy() for cell in cells]
+                for cell in highlighted:
+                    cell.stylize("reverse")
+                key = table.add_row(*highlighted)
+
+                def clear_highlight(key=key, cells=cells) -> None:
+                    if key in table.rows:
+                        for column, cell in zip(table.columns, cells):
+                            table.update_cell(key, column, cell)
+
+                self.set_timer(1, clear_highlight)
+            else:
+                table.add_row(*cells)
+        if rows:
+            table.move_cursor(row=rows.index(selected) if selected in rows else 0)
+
+    @on(DataTable.RowSelected, "#activity-table")
+    def open_activity_record(self, event: DataTable.RowSelected) -> None:
+        if event.row_key not in event.data_table.rows or self.activity_phase is None:
+            return
+        row = self.activity_rows[event.cursor_row]
+        try:
+            records = self.build.record(self.activity_phase, row["record"], row["seq"])
+            text = "\n\n".join(f"{r['at']}  {r['stream']}{'  [redacted]' if r['redacted'] else ''}\n{r['text']}"
+                                for r in records)
+            if not records:
+                kind = ACTIVITY_WORDS["kind_words"].get(row["kind"], row["kind"])
+                source = ACTIVITY_WORDS["source_words"].get(row["source"], row["source"])
+                text = f"{row['at']}  {row['role']}  {kind}  {source}\n{row['target']}"
+        except (Refused, OSError, ValueError):
+            text = "The record could not be read. It may have been cleaned up."
+        self.push_screen(ActivityRecord(text))
 
     def render_ledger(self, m: dict[str, Any]) -> None:
         audit = m["audit"]

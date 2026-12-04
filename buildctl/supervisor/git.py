@@ -14,6 +14,7 @@ from .safety import (UnsafeCleanup, ensure_safe_relative, matches_secret_pattern
                      secret_shaped)
 from .evidence import EVIDENCE_BRANCH, recording_enabled
 from .governance import governance_documents, is_governance_path
+from .review import REBUILT_COVERAGE_DISPOSITION
 
 
 class GitSafetyError(RuntimeError):
@@ -35,13 +36,14 @@ class GitManager:
     def __init__(self, root: Path, config: dict[str, Any], runner: Callable[..., Any] = subprocess.run):
         self.root, self.config, self.runner = root.resolve(), config, runner
 
-    def _git(self, *args: str, cwd: Path | None = None, check: bool = True) -> Any:
+    def _git(self, *args: str, cwd: Path | None = None, check: bool = True,
+             text: bool = True) -> Any:
         env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
         env.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
         result = self.runner(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd or self.root,
-                             text=True, capture_output=True, env=env)
+                             text=text, capture_output=True, env=env)
         if check and result.returncode:
-            raise GitSafetyError(result.stderr.strip() or f"git {' '.join(args)} failed")
+            raise GitSafetyError(os.fsdecode(result.stderr).strip() or f"git {' '.join(args)} failed")
         return result
 
     def current_sha(self) -> str:
@@ -197,11 +199,23 @@ class GitManager:
         workspace = workspace.resolve()
         if max_text_bytes is None:
             max_text_bytes = int(self.config.get("limits", {}).get("max_review_file_bytes", DEFAULT_REVIEW_FILE_BYTES))
+        declared = {entry["path"] for entry in self.config.get("generated", [])}
+        rebuilt = {item["target"]: item for item in gate.get("details", [])
+                   if item.get("gate") == "generated_file" and item["passed"]}
         changed_files = []
         tests = []
         for change in delta.changes:
             item = dict(change)
-            if change["change_type"] == "deleted":
+            path = change["path"]
+            if path in declared:
+                match = rebuilt.get(path)
+                if not (gate["passed"] and match and change["change_type"] != "deleted" and
+                        match["agent_digest"] == match["rebuilt_digest"] == change["digest"]):
+                    raise GitSafetyError(f"Changed generated file has no matching rebuild: {path}")
+                item.update(reviewable=True, content=None, content_encoding=REBUILT_COVERAGE_DISPOSITION,
+                            summary="Rebuilt by the declared command and matched.",
+                            **{key: match[key] for key in ("command", "agent_digest", "rebuilt_digest")})
+            elif change["change_type"] == "deleted":
                 item.update({"reviewable": True, "content": None, "content_encoding": "deleted"})
             else:
                 target = ensure_safe_relative(workspace, change["path"])
@@ -227,12 +241,17 @@ class GitManager:
                     tests.append(content or "")
             changed_files.append(item)
         coverage = [{"path": item["path"], "digest": item["digest"],
-                     "change_type": item["change_type"], "reviewable": item["reviewable"]}
+                     "change_type": item["change_type"], "reviewable": item["reviewable"],
+                     **({"disposition": REBUILT_COVERAGE_DISPOSITION}
+                        if item["content_encoding"] == REBUILT_COVERAGE_DISPOSITION else {})}
                     for item in changed_files]
         return {"delta_id": delta.digest, "diff": json_like(changed_files),
                 "changed_files": changed_files, "gates": gate, "tests": "\n\n".join(tests),
                 "digest": delta.digest, "coverage": coverage,
                 "unreviewable": [item["path"] for item in changed_files if not item["reviewable"]]}
+
+    def base_file(self, base_sha: str, path: str) -> bytes:
+        return self._git("show", f"{base_sha}:{path}", text=False).stdout
 
     def _text_diff(self, base_sha: str, change: dict[str, Any], content: str) -> str | None:
         """The change to one text file as a unified diff against the phase base, or None.

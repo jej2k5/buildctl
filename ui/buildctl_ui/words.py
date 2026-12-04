@@ -63,3 +63,53 @@ def op_words(kind: str | None) -> str:
     if k.startswith(("gate", "doc-gate")):
         return "tests"
     return re.sub(r"[-_]", " ", k)
+
+
+# Shared by the terminal and web activity feeds.
+ACTIVITY_WORDS = {
+    "kind_words": {
+        "launched": "launched", "exited": "exited", "ran": "ran", "edit": "edited", "read": "read",
+        "search": "searched", "tool": "tool", "message": "said", "reasoning": "thought",
+    },
+    "source_words": {"observed": "buildctl saw", "agent_reported": "agent says"},
+    "flag_words": {
+        "changed_unreported": "Changed, and the agent never mentioned it",
+        "changed_possibly_by_command": "Changed with no file report. A command it ran may have written it",
+        "reported_no_net_change": "The agent reported writing this, but it did not change",
+        "reviewer_tool_outside_allowlist": "The reviewer used a tool outside its allowed list",
+        "events_unparsed": "Some of the agent's events could not be read, so this comparison is weaker",
+    },
+    "title": "What agents did",
+    "columns": ["Time", "Agent", "Did", "What", "Exit", "Source"],
+    "off": ("Recording is off for this build, so there is no feed and no receipts. To turn it on, set "
+            "evidence.recording in build.yaml, commit, and pin the new commit."),
+    "empty": "Nothing recorded for this phase. Its records may have been cleaned up, or no agent has started.",
+    "truncated": "Showing the most recent rows.",
+    "record": "Full record for this row",
+}
+
+
+# Supervisor liveness words for both console surfaces.
+HEARTBEAT_WORDS = {
+    "working": "in progress",
+    "quiet": "no output for {minutes}m",
+    "stopped_responding": "buildctl stopped responding",
+    "stopped_at": "buildctl stopped responding at {time}",
+    "status_hint": "Run buildctl status to check the build.",
+}
+
+
+# Shared by the terminal and web phase detail.
+PHASE_DETAIL_WORDS = {
+    "findings": "Findings",
+    "no_findings": "No open findings.",
+    "calls": "Agent calls",
+    "no_calls": "No agent calls yet.",
+    "files": "Files",
+    "file": "File",
+    "bytes": "Bytes",
+    "no_files": "The agents haven't written any files for this phase.",
+    "docs": "Docs",
+    "no_docs": "The docs writer hasn't reported yet.",
+    "doc_change_kinds": {"added": "added", "updated": "updated", "removed": "removed", "fixed_stale": "fixed stale"},
+}

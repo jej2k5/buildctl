@@ -8,6 +8,7 @@ const S = {
   audit: [], auditSeq: 0, ledger: { phase: "", event: "" },
   cells: {}, trustDiff: null, trustDiffKey: "", artifact: null, error: null,
   activity: null, activityKey: "", recordRow: null, decision: { answer: "" },
+  newActivityRows: new Set(), renderedHeartbeat: null, serverClock: null,
   docs: null, docsKey: "", docOpen: {},
   drafts: null, draftsKey: "", draftRun: "", draftMilestone: "",
   skills: null, skillsKey: "", skillAdd: {}, skillBusy: "", skillMsg: null, skillFilter: "",
@@ -82,9 +83,9 @@ function span(fromIso, toIso) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h ? `${h}h ${pad(m)}m` : `${m}m ${pad(s % 60)}s`;
 }
-function clock(iso) {
+function clock(iso, seconds = true) {
   const d = new Date(iso);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? ":" + pad(d.getSeconds()) : ""}`;
 }
 function day(iso) {
   return new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -118,6 +119,9 @@ function buildAspect(m) {
   const st = m.state;
   if (m.state_error || !m.audit.ok) return { aspect: "danger", word: "State unreadable", sub: m.state_error || m.audit.error };
   if (!m.bootstrapped) return { aspect: "pending", word: "Not set up", sub: "finish setup to create the build" };
+  if (heartbeatStatus(m.heartbeat) === "stopped_responding") {
+    return { aspect: "unknown", word: heartbeatMessage(m.heartbeat), sub: HEARTBEAT_WORDS.status_hint };
+  }
   const unknown = (m.levers || []).some((l) => l.action === "reconcile-retry");
   const where = st.current_phase != null ? `phase ${st.current_phase}` : "";
   if (st.status === "running" && m.lock.held) {
@@ -203,7 +207,9 @@ function renderLine(m) {
   let station = 0;
   rest.forEach((p, i) => {
     const x0 = x + i * unitW, x1 = x0 + unitW;
-    const cls = p.aspect === "clear" ? "track-done" : p.aspect === "pending" ? "track-todo" : `track-${p.aspect}`;
+    const aspect = p.aspect === "occupied" && m.heartbeat?.phase === p.number
+      && heartbeatStatus(m.heartbeat) === "stopped_responding" ? "unknown" : p.aspect;
+    const cls = aspect === "clear" ? "track-done" : aspect === "pending" ? "track-todo" : `track-${aspect}`;
     parts.push(`<line class="${cls}" x1="${x0 + 1.5}" y1="${trackY}" x2="${x1 - 1.5}" y2="${trackY}"/>`);
     parts.push(`<line class="joint" x1="${x0}" y1="${trackY - 6}" x2="${x0}" y2="${trackY + 6}"/>`);
     if (p.checkpoint) {
@@ -407,7 +413,7 @@ function stopBlock(m, compact) {
     ${sig(a.aspect, a.word, "lg")}
     <div>
       <h2 class="stop-meaning" id="stop-code">${esc(e.meaning)}</h2>
-      <p class="stop-remedy"><b>What to do:</b> ${esc(e.remedy)}</p>
+      <p class="stop-remedy"><b>What to do:</b> ${esc(e.remedy)}${["STALE_RUN", "STALE_RUN_UNKNOWN_OPERATION"].includes(e.code) ? " " + esc(HEARTBEAT_WORDS.status_hint) : ""}</p>
       ${!compact && e.detail && e.code !== "CHECKPOINT_REQUIRED" ? `<p class="stop-detail"><span class="muted">Detail</span> ${esc(e.detail)}</p>` : ""}
       <p class="stop-code-line"><span class="muted">Code</span> <code class="stop-code">${esc(e.code)}</code> · <a href="/docs/#${encodeURIComponent(e.code)}" target="_blank" rel="noopener">what it means</a></p>
       ${compact ? `<p class="stop-remedy"><a href="#/stop">Open the stop: what happened and what you can do</a></p>` : ""}
@@ -419,33 +425,33 @@ function stopBlock(m, compact) {
 function opCard(m) {
   const op = currentOperation(m);
   const n = m.state.current_phase;
+  const track = stepTrack(m, phaseByNumber(m.heartbeat?.phase ?? n), { vertical: true });
   if (n == null || !op) {
     const last = m.state.completed_phases.at(-1);
-    return `<div class="panel"><div class="empty"><p>No phase is in progress.</p>
+    return track || `<div class="panel"><div class="empty"><p>No phase is in progress.</p>
       <p>${last != null ? `Phase ${last} was the last to clear.` : "Nothing has run yet."} Start runs the next phase.</p></div></div>`;
   }
-  const running = op.status === "started" && m.lock.held;
-  const aspect = op.status === "unknown" ? "unknown" : op.status === "failed" ? "danger" : running ? "occupied" : op.status === "completed" ? "clear" : "danger";
+  const stopped = heartbeatStatus(m.heartbeat) === "stopped_responding";
+  const running = op.status === "started" && m.lock.held && !stopped;
+  const status = stopped && op.status === "started" ? "unknown" : op.status;
+  const statusWords = OP_STATUS_WORDS[status] || status;
+  const aspect = status === "unknown" ? "unknown" : status === "failed" ? "danger" : running ? "occupied" : status === "completed" ? "clear" : "danger";
   const limit = m.config.limits?.max_phase_minutes || 0;
   const deadline = m.current?.deadline_at;
-  let deadlineBar = "";
-  if (deadline && limit && running) {
-    const total = limit * 60000, left = Date.parse(deadline) - Date.now();
-    const used = Math.min(1, Math.max(0, 1 - left / total));
-    deadlineBar = `<div class="deadline"><span class="muted">Phase time limit</span>
-      <div class="bar-track ${left < 0 ? "danger" : ""}" role="img" aria-label="${Math.round(used * 100)} percent of the phase time used"><i data-w="${used}"></i></div>
-      <span class="mono muted">${left > 0 ? `${span(new Date().toISOString(), deadline)} left of ${limit}m` : "time limit passed"}</span></div>`;
-  }
+  const timeLimit = deadline && limit && running ? `<p class="muted panel-pad">Phase time limit · ${limit}m</p>` : "";
+  const duration = op.started_at && (op.completed_at || !stopped)
+    ? ` · <span data-since="${esc(op.started_at)}"${op.completed_at ? ` data-until="${esc(op.completed_at)}"` : ""}>${esc(span(op.started_at, op.completed_at))}</span>`
+    : "";
   const documenter = op.id.includes(":document-") && m.documentation?.documenter;
   return `<div class="panel op">
-    <div class="op-head">${sig(aspect, OP_STATUS_WORDS[op.status] || op.status)}<h3>${running ? "Running now" : op.status === "unknown" ? "May or may not have finished" : "Last agent call"}: ${esc(opWords(op.kind))}</h3></div>
-    ${stepTrack(phaseByNumber(n), { vertical: true })}
+    <div class="op-head">${sig(aspect, statusWords)}<h3>${running ? "Running now" : status === "unknown" ? "May or may not have finished" : "Last agent call"}: ${esc(opWords(op.kind))}</h3></div>
+    ${track}
     <dl>${documenter ? `<dt>Role</dt><dd>docs writer · ${esc([documenter.model_family, documenter.prompt_lineage].filter(Boolean).join(" · "))}</dd>` : ""}
       <dt>Call</dt><dd><code>${esc(op.id)}</code></dd>
-      <dt>Status</dt><dd>${esc(OP_STATUS_WORDS[op.status] || op.status)}${op.detail_code ? ` · <code>${esc(op.detail_code)}</code>` : ""}</dd>
-      <dt>Started</dt><dd>${op.started_at ? `${esc(clock(op.started_at))} · <span data-since="${esc(op.started_at)}" ${op.completed_at ? `data-until="${esc(op.completed_at)}"` : ""}>${esc(span(op.started_at, op.completed_at))}</span>` : "not started"}</dd>
+      <dt>Status</dt><dd>${esc(statusWords)}${op.detail_code ? ` · <code>${esc(op.detail_code)}</code>` : ""}</dd>
+      <dt>Started</dt><dd>${op.started_at ? esc(clock(op.started_at)) + duration : "not started"}</dd>
       ${op.output_digest ? `<dt>Output</dt><dd><code>${esc(short(op.output_digest, 16))}</code></dd>` : ""}
-    </dl>${activityStrip(m, op)}${deadlineBar || (deadline && !running ? `<p class="muted">Nothing is running. A retry starts a new try with a fresh ${limit}-minute time limit.</p>` : "")}</div>`;
+    </dl>${activityStrip(m, op)}${timeLimit || (deadline && !running && !stopped ? `<p class="muted">Nothing is running. A retry starts a new try with a fresh ${limit}-minute time limit.</p>` : "")}</div>`;
 }
 
 function costList(m) {
@@ -453,7 +459,7 @@ function costList(m) {
   if (!rows.length) return `<div class="panel"><p class="empty">Nothing spent yet.</p></div>`;
   const max = Math.max(...rows.map((p) => p.cost_usd));
   const recent = rows.slice(-12);
-  const live = m.state.status === "running" && m.lock.held;
+  const live = m.state.status === "running" && m.lock.held && heartbeatStatus(m.heartbeat) !== "stopped_responding";
   return `<div class="panel panel-pad">${recent.length < rows.length ? `<p class="muted costs-head">Latest ${recent.length} of ${rows.length} phases with spend</p>` : ""}
     <ul class="costs" aria-label="Cost by phase">
     ${recent.map((p) => `<li><span class="n">${p.number}</span><span class="b ${live && p.number === m.state.current_phase ? "now" : ""}" data-w="${p.cost_usd / max}"></span><span class="v">${money(p.cost_usd)}</span></li>`).join("")}
@@ -469,15 +475,7 @@ function jobsList(m) {
 }
 
 // ---------- what agents did ----------
-const KIND_WORDS = { launched: "launched", exited: "exited", ran: "ran", edit: "edited", read: "read", search: "searched", tool: "tool", message: "said", reasoning: "thought" };
-const SOURCE_WORDS = { observed: "buildctl saw", agent_reported: "agent says" };
-const FLAG_WORDS = {
-  changed_unreported: "Changed, and the agent never mentioned it",
-  changed_possibly_by_command: "Changed with no file report. A command it ran may have written it",
-  reported_no_net_change: "The agent reported writing this, but it did not change",
-  reviewer_tool_outside_allowlist: "The reviewer used a tool outside its allowed list",
-  events_unparsed: "Some of the agent's events could not be read, so this comparison is weaker",
-};
+const { kind_words: KIND_WORDS, source_words: SOURCE_WORDS, flag_words: FLAG_WORDS } = ACTIVITY_WORDS;
 
 function activityPhase(m) {
   if (S.route.view === "phases" && S.route.arg != null && S.route.arg !== "") return Number(S.route.arg);
@@ -503,13 +501,13 @@ function activityStrip(m, op) {
   const record = currentRecord(m, op);
   if (!record) return "";
   const open = record.state === "open";
-  // Quiet is all it can honestly say: a long test run and a hang look the same from here.
+  // This timestamp is specific to the agent record. The step track also sees gate output.
   const quiet = open && record.last_output_at ? `<dt>Last output</dt><dd><span data-since="${esc(record.last_output_at)}"></span> ago</dd>` : "";
   const usage = usageText(record.reported_usage);
   return `<dl class="strip">${quiet}
     <dt>Agent</dt><dd>${esc(record.role)} (${esc(record.cli)})</dd>
-    <dt>Reported</dt><dd>${record.files_reported} ${record.files_reported === 1 ? "file" : "files"} changed · ${record.commands_reported} ${record.commands_reported === 1 ? "command" : "commands"} <span class="tag">agent says</span></dd>
-    ${usage ? `<dt>Usage</dt><dd>${esc(usage)} <span class="tag">agent says</span></dd>` : ""}
+    <dt>Reported</dt><dd>${record.files_reported} ${record.files_reported === 1 ? "file" : "files"} changed · ${record.commands_reported} ${record.commands_reported === 1 ? "command" : "commands"} <span class="tag">${esc(SOURCE_WORDS.agent_reported)}</span></dd>
+    ${usage ? `<dt>Usage</dt><dd>${esc(usage)} <span class="tag">${esc(SOURCE_WORDS.agent_reported)}</span></dd>` : ""}
     </dl>`;
 }
 
@@ -530,13 +528,13 @@ function receiptsNote(m) {
 }
 
 function activityPanel(m, number, flags) {
-  if (!m.evidence?.recording) return `<p class="empty">Recording is off for this build, so there is no feed and no receipts. To turn it on, set <code>evidence.recording</code> in <code>build.yaml</code>, commit, and pin the new commit.</p>`;
+  if (!m.evidence?.recording) return `<p class="empty">${esc(ACTIVITY_WORDS.off).replace("evidence.recording", "<code>evidence.recording</code>").replace("build.yaml", "<code>build.yaml</code>")}</p>`;
   const rows = S.activity?.phase === number ? S.activity.rows : [];
-  const head = `${receiptsNote(m)}${flags?.length ? `<div class="panel-pad">${flagsList(flags)}</div>` : ""}`;
-  if (!rows.length) return `${head}<p class="empty">Nothing recorded for this phase. Its records may have been cleaned up, or no agent has started.</p>`;
+  const head = `<span hidden data-activity-phase="${number}"></span>${receiptsNote(m)}${flags?.length ? `<div class="panel-pad">${flagsList(flags)}</div>` : ""}`;
+  if (!rows.length) return `${head}<p class="empty">${esc(ACTIVITY_WORDS.empty)}</p>`;
   const selected = S.recordRow;
-  return `${head}${S.activity.truncated ? `<p class="muted panel-pad source">Showing the most recent rows.</p>` : ""}${selected ? `<pre class="file record-row" aria-label="Full record for this row">${esc(selected.text)}</pre>` : `<p class="muted panel-pad source">Choose a row to read the full record for it.</p>`}<div class="table-wrap flush feed-wrap"><table class="feed"><thead><tr><th>Time</th><th>Agent</th><th>Did</th><th>What</th><th class="num">Exit</th><th>Source</th></tr></thead><tbody>
-    ${rows.slice().reverse().map((r) => `<tr class="row-link" tabindex="0" data-record="${esc(r.record)}" data-seq="${r.seq}" aria-selected="${selected?.record === r.record && selected?.seq === r.seq}">
+  return `${head}${S.activity.truncated ? `<p class="muted panel-pad source">${esc(ACTIVITY_WORDS.truncated)}</p>` : ""}${selected ? `<pre class="file record-row" aria-label="${esc(ACTIVITY_WORDS.record)}">${esc(selected.text)}</pre>` : `<p class="muted panel-pad source">Choose a row to read the full record for it.</p>`}<div class="table-wrap flush feed-wrap"><table class="feed"><thead><tr>${ACTIVITY_WORDS.columns.map((label, i) => `<th${i === 4 ? " class=\"num\"" : ""}>${esc(label)}</th>`).join("")}</tr></thead><tbody>
+    ${rows.slice().reverse().map((r) => `<tr class="row-link${S.newActivityRows.has(activityRowKey(r)) ? " activity-arrived" : ""}" tabindex="0" data-record="${esc(r.record)}" data-seq="${r.seq}" aria-selected="${selected?.record === r.record && selected?.seq === r.seq}">
       <td class="mono">${esc(clock(r.at))}</td><td>${esc(r.role)}</td><td>${esc(KIND_WORDS[r.kind] || r.kind)}</td><td class="mono what">${esc(r.target)}</td>
       <td class="num mono">${r.exit_code ?? ""}</td><td><span class="tag ${r.source === "observed" ? "observed" : ""}">${esc(SOURCE_WORDS[r.source] || r.source)}</span></td></tr>`).join("")}
   </tbody></table></div>`;
@@ -544,18 +542,70 @@ function activityPanel(m, number, flags) {
 
 // ---------- the step track: one phase attempt, drawn like the phase line ----------
 const DOC_MODE_WORDS = { required: "docs required", optional: "docs optional", off: "docs off for this phase" };
-function stepTrack(p, { vertical = false, note = "" } = {}) {
-  const t = p?.track;
-  if (!t || !t.steps?.length) return "";
-  const head = [`attempt ${t.attempt || 1}`, t.documentation ? DOC_MODE_WORDS[t.documentation] : "", note].filter(Boolean).join(" · ");
-  return `<div class="steps${vertical ? " v" : ""}">
-    <p class="steps-head"><b>Phase ${p.number}</b><span>${esc(head)}</span></p>
-    <ol aria-label="Steps of phase ${p.number}">${t.steps.map((st) => `<li class="${st.aspect === "clear" ? "done" : ""}${st.skipped ? " skipped" : ""}">
-      ${sig(st.aspect, st.skipped ? "off" : ASPECT_WORDS[st.aspect])}<span class="name">${esc(st.name)}</span>
-      <span class="meta${st.aspect === "danger" ? " blocked" : ""}">${esc(st.meta || "")}</span></li>`).join("")}</ol></div>`;
+function heartbeatNow() {
+  const clock = S.serverClock;
+  return clock ? clock.at + performance.now() - clock.received : Date.now();
 }
 
-const KIND_LABELS = { added: "added", updated: "updated", removed: "removed", fixed_stale: "fixed stale" };
+function heartbeatStatus(heartbeat, now = heartbeatNow()) {
+  const status = heartbeat?.status || "absent";
+  if (["working", "quiet"].includes(status) && now - Date.parse(heartbeat.at) >= 15000) {
+    return "stopped_responding";
+  }
+  return status;
+}
+
+function heartbeatMessage(heartbeat, now = heartbeatNow()) {
+  switch (heartbeatStatus(heartbeat, now)) {
+    case "working": return HEARTBEAT_WORDS.working;
+    case "quiet": return HEARTBEAT_WORDS.quiet.replace("{minutes}", Math.floor((now - Date.parse(heartbeat.last_activity_at)) / 60000));
+    case "stopped_responding": return heartbeat.at
+      ? HEARTBEAT_WORDS.stopped_at.replace("{time}", clock(heartbeat.at, false))
+      : HEARTBEAT_WORDS.stopped_responding;
+    default: return "";
+  }
+}
+
+function progressClock(start, end) {
+  if (!start) return "";
+  return `<time data-progress-start="${esc(start)}"${end ? ` data-until="${esc(end)}"` : ""}></time>`;
+}
+
+function stepTrack(m, p, { vertical = false } = {}) {
+  const t = p?.track;
+  if (!t || !t.steps?.length) return "";
+  const h = m.heartbeat?.phase === p.number ? m.heartbeat : null;
+  const status = heartbeatStatus(h);
+  const live = status === "working" || status === "quiet";
+  const stopped = status === "stopped_responding";
+  const index = h ? t.steps.findIndex((st) => st.name === h.track_step && !st.skipped) : -1;
+  const current = index >= 0 ? index : h ? t.steps.findIndex((st) => st.aspect === "occupied") : -1;
+  const position = m.phases.findIndex((phase) => phase.number === p.number) + 1;
+  const count = h ? `Phase ${position} of ${m.phases.length}${current >= 0 ? ` · step ${current + 1} of ${t.steps.length} (${t.steps[current].name})` : ""}` : `Phase ${p.number}`;
+  const head = [`attempt ${t.attempt || 1}`, DOC_MODE_WORDS[t.documentation]].filter(Boolean).join(" · ");
+  const ended = stopped ? h.at : null;
+  // The supervisor sets the deadline when it starts the phase attempt.
+  const limit = m.config.limits?.max_phase_minutes;
+  const deadline = m.current?.number === p.number ? Date.parse(m.current.deadline_at) : NaN;
+  const phaseStart = h && limit && Number.isFinite(deadline) ? new Date(deadline - limit * 60000).toISOString() : null;
+  return `<div class="steps${vertical ? " v" : ""}">
+    <p class="steps-head"><b>${esc(count)}</b><span>${esc(head)}</span>${phaseStart ? `<span>Phase elapsed ${progressClock(phaseStart, ended)}</span>` : ""}</p>
+    ${stopped ? `<p class="steps-status">${esc(heartbeatMessage(h))}. ${esc(HEARTBEAT_WORDS.status_hint)}</p>` : ""}
+    <ol aria-label="Steps of phase ${p.number}">${t.steps.map((st, i) => {
+      const active = current === i;
+      let aspect = st.aspect;
+      if (active && live) aspect = "occupied";
+      else if ((active && stopped) || (h && aspect === "occupied")) aspect = "unknown";
+      const pulse = active && live ? ` step-pulse${status === "quiet" ? " step-quiet" : ""}` : "";
+      return `<li class="${aspect === "clear" ? "done" : ""}${st.skipped ? " skipped" : ""}${pulse}"${active ? ' aria-current="step"' : ""}>
+        ${sig(aspect, st.skipped ? "off" : ASPECT_WORDS[aspect])}<span class="name">${esc(st.name)}</span>
+        <span class="meta${aspect === "danger" ? " blocked" : ""}">${esc(st.meta || "")}${active ? `
+          ${h.step_started_at ? `<span class="step-clock">Step elapsed ${progressClock(h.step_started_at, ended)}</span>` : ""}
+          ${live ? `<span class="${status === "quiet" ? "step-clock" : "motion-label"}" data-heartbeat-message>${esc(heartbeatMessage(h))}</span>` : ""}` : ""}</span></li>`;
+    }).join("")}</ol></div>`;
+}
+
+const KIND_LABELS = PHASE_DETAIL_WORDS.doc_change_kinds;
 function diffBlock(path, d) {
   if (!d) return "";
   if (!d.available) return `<p class="muted diff-note">${esc(d.reason)}</p>`;
@@ -611,7 +661,7 @@ function docsPanel(m, number) {
   const listed = changes.filter((c) => !d.out_of_scope.includes(c.path));
   return `<dl class="docs-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v || "")}</dd></div>`).join("")}</dl>
     ${out}
-    ${result ? `<p class="docs-summary">${inline(result.summary || "")}<small>What the docs writer says it did (<span class="mono">${esc(result.file)}</span>). The changes below are what it actually did.${result.status === "no_change" ? ` It changed nothing: ${esc(result.reason)}` : ""}</small></p>` : `<p class="empty">The docs writer hasn't reported yet.</p>`}
+    ${result ? `<p class="docs-summary">${inline(result.summary || "")}<small>What the docs writer says it did (<span class="mono">${esc(result.file)}</span>). The changes below are what it actually did.${result.status === "no_change" ? ` It changed nothing: ${esc(result.reason)}` : ""}</small></p>` : `<p class="empty">${PHASE_DETAIL_WORDS.no_docs}</p>`}
     ${listed.length ? `<h3 class="docs-sub">${d.out_of_scope.length ? "Reported changes" : "Changes"} <small>${listed.length} file${listed.length > 1 ? "s" : ""} · choose one to read its change</small></h3>
       ${listed.map((c) => changeRow(number, c.path, d.diffs[c.path], { kind: KIND_LABELS[c.kind] || c.kind, reflects: c.reflects })).join("")}` : ""}
     <h3 class="docs-sub">Docs checks <small>${gate ? `<span class="mono">${esc(gate.file)}</span>` : ""}${sum.mode === "optional" ? " · optional: failures go to the reviewer and don't stop the phase" : ""}</small></h3>
@@ -638,7 +688,7 @@ function findingsPanel(m) {
   const review = m.current?.review;
   const register = m.findings.open;
   const items = (review?.findings || []).filter((f) => !["resolved", "superseded"].includes(f.status));
-  if (!items.length && !register.length) return `<p class="empty">No open findings.</p>`;
+  if (!items.length && !register.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_findings}</p>`;
   const list = items.length ? items : register;
   const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
   list.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
@@ -665,8 +715,8 @@ function gatesPanel(m) {
 }
 
 function artifactsPanel(m, files) {
-  if (!files?.length) return `<p class="empty">The agents haven't written any files for this phase.</p>`;
-  return `<div class="split"><div class="table-wrap flush"><table><thead><tr><th>File</th><th class="num">Bytes</th></tr></thead><tbody>
+  if (!files?.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_files}</p>`;
+  return `<div class="split"><div class="table-wrap flush"><table><thead><tr><th>${PHASE_DETAIL_WORDS.file}</th><th class="num">${PHASE_DETAIL_WORDS.bytes}</th></tr></thead><tbody>
     ${files.map((f) => `<tr class="row-link" tabindex="0" data-artifact="${esc(f.path)}" aria-selected="${S.artifact?.path === f.path}"><td class="mono">${esc(f.name)}</td><td class="num mono">${f.bytes.toLocaleString()}</td></tr>`).join("")}
   </tbody></table></div><pre class="file" aria-label="File contents">${S.artifact ? esc(S.artifact.text) : "Choose a file to read it here."}</pre></div>`;
 }
@@ -681,7 +731,7 @@ function approvalPanel(m) {
 }
 
 function operationsPanel(ops) {
-  if (!ops?.length) return `<p class="empty">No agent calls yet.</p>`;
+  if (!ops?.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_calls}</p>`;
   ops = ops.slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)));
   return `<div class="table-wrap flush"><table><thead><tr><th><span class="announce">Status</span></th><th>Call</th><th>Status</th><th>Started</th><th class="num">Took</th><th>Output</th></tr></thead><tbody>
     ${ops.map((o) => {
@@ -702,6 +752,10 @@ function tabs(id, entries) {
 function viewStop(m) {
   if (!m.escalation) {
     const a = buildAspect(m);
+    if (heartbeatStatus(m.heartbeat) === "stopped_responding") {
+      return `<div class="view-head"><h1>Stop</h1></div>${receipt()}<div class="panel"><div class="empty">
+        <p>${sig(a.aspect, a.word)} ${esc(a.word)}.</p><p>${esc(HEARTBEAT_WORDS.status_hint)}</p></div></div>`;
+    }
     return `<div class="view-head"><h1>Stop</h1></div>${receipt()}<div class="panel"><div class="empty">
       <p>${sig(a.aspect, a.word)} Nothing is stopped. The build is ${esc(a.word.toLowerCase())}.</p>
       <p>When buildctl stops, this page says why, shows what happened, and offers only the actions buildctl will accept.</p></div></div>`;
@@ -714,20 +768,20 @@ function viewStop(m) {
   if (debate?.awaiting_decision) entries.push({ id: "debate-turns", label: "Debate", count: debate.turns.length, render: () => debatePanel(debate) });
   const docCode = /^DOC(UMENTATION)?_/.test(m.escalation.code);
   if (p?.documentation && p.documentation !== "off" && docCode)
-    entries.unshift({ id: "docs", label: "Docs", count: m.escalation.code === "DOC_SCOPE_VIOLATION" ? "outside the paths" : null, render: () => docsPanel(m, n) });
-  entries.push({ id: "findings", label: "Findings", count: (m.current?.review?.findings || m.findings.open).filter((f) => !["resolved", "superseded", "operator_accepted"].includes(f.status)).length, render: () => findingsPanel(m) });
+    entries.unshift({ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: m.escalation.code === "DOC_SCOPE_VIOLATION" ? "outside the paths" : null, render: () => docsPanel(m, n) });
+  entries.push({ id: "findings", label: PHASE_DETAIL_WORDS.findings, count: (m.current?.review?.findings || m.findings.open).filter((f) => !["resolved", "superseded", "operator_accepted"].includes(f.status)).length, render: () => findingsPanel(m) });
   if (debate && !debate.awaiting_decision) entries.push({ id: "debate-turns", label: "Debate", count: debate.turns.length, render: () => debatePanel(debate) });
   if (p?.documentation && p.documentation !== "off" && !docCode && p.doc_passes)
-    entries.push({ id: "docs", label: "Docs", count: p.doc_passes, render: () => docsPanel(m, n) });
-  entries.push({ id: "activity", label: "What agents did", count: m.current?.evidence_flags?.length || null, render: () => activityPanel(m, n, m.current?.evidence_flags) });
-  entries.push({ id: "operations", label: "Agent calls", count: p?.operations.length || 0, render: () => operationsPanel(p?.operations) });
+    entries.push({ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: p.doc_passes, render: () => docsPanel(m, n) });
+  entries.push({ id: "activity", label: ACTIVITY_WORDS.title, count: m.current?.evidence_flags?.length || null, render: () => activityPanel(m, n, m.current?.evidence_flags) });
+  entries.push({ id: "operations", label: PHASE_DETAIL_WORDS.calls, count: p?.operations.length || 0, render: () => operationsPanel(p?.operations) });
   entries.push({ id: "gates", label: "Tests", render: () => gatesPanel(m) });
-  entries.push({ id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
+  entries.push({ id: "artifacts", label: PHASE_DETAIL_WORDS.files, count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
   if (m.current?.debate_request) entries.push({ id: "debate", label: "Debate request", render: () => `<p class="panel-pad">Run the debate, write the result to the path the request names, then retry.<br><code>${esc(m.current.debate_request)}</code></p>` });
   const levers = m.levers.filter((l) => STOP_LEVERS.includes(l.action));
   return `<div class="view-head"><h1>Stop</h1><p>${esc(ago(m.state.updated_at))}</p></div>
     ${stopBlock(m, false)}
-    ${p && p.track?.steps.some((st) => st.aspect !== "pending" || st.skipped) ? `<div class="section">${stepTrack(p)}</div>` : ""}
+    ${p && p.track?.steps.some((st) => st.aspect !== "pending" || st.skipped) ? `<div class="section">${stepTrack(m, p)}</div>` : ""}
     <div class="cols section">
       <section><h2 class="h2">What happened</h2>${tabs("stop", entries)}</section>
       <aside><h2 class="h2">What you can do <small>Only what buildctl will accept right now.</small></h2>${renderLevers(levers, { emptyText: "Nothing to do here. Fix the cause outside buildctl, then come back." })}</aside>
@@ -754,12 +808,12 @@ function viewPhases(m) {
         <dt>Reviews</dt><dd>${selected.reviews} of ${limits.max_semantic_review_attempts ?? "?"}</dd>
         <dt>Fix rounds</dt><dd>${selected.remediations}</dd><dt>Debates</dt><dd>${selected.debates} of ${limits.max_debate_rounds ?? "?"}</dd>
         <dt>Merge</dt><dd>${esc(selected.merge_policy)}${selected.checkpoint ? " · needs approval before it starts" : ""}</dd></dl>
-      ${selected.track?.steps.some((st) => st.aspect !== "pending") ? `<div class="section">${stepTrack(selected)}</div>` : ""}
+      ${m.heartbeat?.phase === selected.number || selected.track?.steps.some((st) => st.aspect !== "pending") ? `<div class="section">${stepTrack(m, selected)}</div>` : ""}
       <div class="section">${tabs("phase", [
-        ...(selected.documentation && selected.documentation !== "off" && selected.doc_passes ? [{ id: "docs", label: "Docs", count: selected.doc_passes, render: () => docsPanel(m, selected.number) }] : []),
-        { id: "activity", label: "What agents did", render: () => activityPanel(m, selected.number, isCurrent ? m.current?.evidence_flags : null) },
-        { id: "operations", label: "Agent calls", count: selected.operations.length, render: () => operationsPanel(selected.operations) },
-        ...(isCurrent ? [{ id: "findings", label: "Findings", render: () => findingsPanel(m) }, { id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
+        ...(selected.documentation && selected.documentation !== "off" && selected.doc_passes ? [{ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: selected.doc_passes, render: () => docsPanel(m, selected.number) }] : []),
+        { id: "activity", label: ACTIVITY_WORDS.title, render: () => activityPanel(m, selected.number, isCurrent ? m.current?.evidence_flags : null) },
+        { id: "operations", label: PHASE_DETAIL_WORDS.calls, count: selected.operations.length, render: () => operationsPanel(selected.operations) },
+        ...(isCurrent ? [{ id: "findings", label: PHASE_DETAIL_WORDS.findings, render: () => findingsPanel(m) }, { id: "artifacts", label: PHASE_DETAIL_WORDS.files, count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
       ])}</div></section>`;
   }
   return `<div class="view-head"><h1>Phases</h1><p>${m.phases.length} in build.yaml (${esc(configSource(m.config.source))})</p></div>${detail}<div class="section">${table}</div>`;
@@ -821,6 +875,7 @@ function checkpointRow(m, p, where) {
 function viewPlan(m) {
   const plan = m.plan || { outcomes: {}, notes: { before: {}, after: {} }, decisions: [], risks: [], has_lines: false };
   const a = buildAspect(m), needs = planNeeds(m);
+  const liveTrack = m.heartbeat?.phase != null ? stepTrack(m, phaseByNumber(m.heartbeat.phase)) : "";
   const finalAt = m.config?.checkpoints?.mvp_completion;
   const rows = [];
   // Like the Phase Line, the cleared run from phase 0 folds into one row once it gets long.
@@ -853,6 +908,7 @@ function viewPlan(m) {
           : `<p class="muted">Nothing waits on you.</p>`}</div>
     </section>
     <div class="section">${renderLine(m)}</div>
+    ${liveTrack ? `<div class="section">${liveTrack}</div>` : ""}
     <section class="section" aria-labelledby="plan-steps"><h2 class="h2" id="plan-steps">Phases <small>${plan.has_lines ? "In plain words, from docs/ROADMAP.md." : "docs/ROADMAP.md has no outcome lines yet; buildctl-discover writes them when a phase has an outcome."}</small></h2>
       <ol class="plan-list panel">${rows.join("")}</ol></section>
     <div class="cols section">
@@ -1300,6 +1356,7 @@ function viewSetup(m) {
 function render() {
   const m = S.model;
   if (!m) return;
+  S.renderedHeartbeat = heartbeatStatus(m.heartbeat);
   renderBar(m);
   const focused = document.activeElement;
   const focusKey = focused?.dataset?.typed || focused?.dataset?.lever || focused?.dataset?.tabId || focused?.id;
@@ -1307,6 +1364,7 @@ function render() {
   const view = m.draft ? viewDraft : { line: viewLine, stop: viewStop, phases: viewPhases, ledger: viewLedger, setup: viewSetup, plan: viewPlan, drafts: viewDrafts }[S.route.view] || viewPlan;
   const main = $("#main");
   main.innerHTML = view(m);
+  S.newActivityRows.clear();
   for (const el of main.querySelectorAll("[data-w]")) el.style.width = `${Math.max(0.02, Number(el.dataset.w)) * 100}%`;
   for (const el of main.querySelectorAll("[data-cell]")) {
     const key = el.dataset.cell, value = el.textContent;
@@ -1322,17 +1380,34 @@ function render() {
 }
 
 function tick() {
+  const h = S.model?.heartbeat;
+  const now = heartbeatNow();
+  if (S.model && heartbeatStatus(h, now) !== S.renderedHeartbeat) {
+    render();
+    return;
+  }
+  for (const el of document.querySelectorAll("[data-progress-start]")) {
+    const end = el.dataset.until ? Date.parse(el.dataset.until) : now;
+    const seconds = Math.max(0, Math.floor((end - Date.parse(el.dataset.progressStart)) / 1000));
+    const hours = Math.floor(seconds / 3600);
+    el.textContent = `${hours ? hours + "h " : ""}${Math.floor(seconds / 60) % 60}m ${pad(seconds % 60)}s`;
+  }
+  for (const el of document.querySelectorAll("[data-heartbeat-message]")) el.textContent = heartbeatMessage(h, now);
   for (const el of document.querySelectorAll("[data-since]")) el.textContent = span(el.dataset.since, el.dataset.until);
 }
 
 function fingerprint(m) {
   const copy = { ...m, generated_at: null, isolation: { ...m.isolation, age_hours: Math.round((m.isolation.age_hours || 0) * 60) } };
+  if (m.heartbeat && ["working", "quiet"].includes(m.heartbeat.status)) {
+    copy.heartbeat = { ...m.heartbeat, at: null, last_activity_at: null };
+  }
   return JSON.stringify(copy);
 }
 
 async function refresh(force = false) {
   try {
     const { body } = await api("/api/model");
+    S.serverClock = { at: Date.parse(body.generated_at), received: performance.now() };
     const fp = fingerprint(body);
     const changed = force || fp !== S.fingerprint;
     S.model = body; S.fingerprint = fp; S.error = null;
@@ -1362,9 +1437,15 @@ async function loadActivity(m) {
   const { body } = await api(`/api/activity?phase=${number}`);
   const key = JSON.stringify(body);
   if (key === S.activityKey) return false;
+  if (S.activity?.phase === body.phase && $("[data-activity-phase]")?.dataset.activityPhase === String(body.phase)) {
+    const known = new Set(S.activity.rows.map(activityRowKey));
+    S.newActivityRows = new Set(body.rows.map(activityRowKey).filter((id) => !known.has(id)));
+  }
   S.activity = body; S.activityKey = key;
   return true;
 }
+
+const activityRowKey = (row) => JSON.stringify([row.record, row.seq]);
 
 async function loadDocs(m) {
   // Only where a Docs tab can show; each read runs git for every documented file.

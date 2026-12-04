@@ -1,0 +1,70 @@
+# Changelog
+
+This file follows Keep a Changelog, and buildctl uses Semantic Versioning.
+Each release section says how it was made.
+
+## [Unreleased]
+
+## [0.3.0] - 2026-12-03
+
+buildctl built the changelog, generated-file support (declarations, gate rebuilds, and reviewer reports), and terminal phase detail in phases 0 to 10 of milestone 0.3.0. It also built the supervisor heartbeat, live progress in both UIs, and the phase 10 fixes.
+
+Pull requests #1 to #30 were built by hand before the milestone and merged into `main` through `bd57747`. They added agent evidence, debate mode and the Decide button, the documentation role, buildctl-drafts and recorded demos, skills, and support for either CLI in either role. They also added plain words, large-file diffs for review, uv installation, the banner branding, and the fixes marked below.
+
+Four settings-only commits were made by hand on the build branch during the milestone. `eaac75d` raised buildctl's own review limit to 250 KB. `716d847` kept test runner temporary files out of the workspace. `78dbacb` steered phase prompts away from files holding fake secrets. `8f87946` added phase 10.
+
+### Added
+
+- The terminal Progress tab shows a heartbeat-driven spinner, elapsed clocks, and phase and step counts. The Phases tab highlights new activity rows once.
+- The web console shows live step and phase clocks, progress counts, and a heartbeat-driven pulse. New activity rows slide in once.
+- The supervisor writes a heartbeat during builds. `buildctl inspect` reports whether the supervisor is working, quiet, stopped responding, or absent.
+- The terminal Phases tab shows what agents did. Press Enter on a feed row to read its full record. The tab also shows open findings, agent call timing, files you can open, and the docs writer's report.
+- Declare generated files and their rebuild commands in `build.yaml`. Gates rebuild changed outputs offline and stop if a command fails, leaves out the output, or writes different bytes.
+- The changelog records releases and their user-visible changes.
+- Agent evidence records what each agent does as it works and saves a receipt for each commit that `buildctl evidence verify` checks. (built by hand)
+- In debate mode, the builder and reviewer argue a finding. The operator decides in the console, the terminal UI, or with `buildctl debate decide`. (built by hand)
+- The documentation role keeps the docs in sync with the code after each phase. (built by hand)
+- `buildctl-drafts` checks every claim in release notes and posts, and records demos. (built by hand)
+- Roles can load skills from instruction folders pinned like the plan. (built by hand)
+- Either Claude or Codex can serve as the builder or reviewer. (built by hand)
+
+### Changed
+
+- Review coverage and evidence receipts list generated files whose rebuilds matched. Reviewers receive the rebuild command and digests in place of the generated contents.
+- Screens, stop messages, and agent output use plain words. (built by hand)
+- Edits to large existing files reach the reviewer as a diff so review can proceed. (built by hand)
+- Install buildctl with uv. (built by hand)
+- The console, terminal UI, and manual use the branding from the README banner. (built by hand)
+
+### Fixed
+
+- Fixed a terminal UI crash when a phase row is highlighted while the tabs are absent.
+- Fixed how buildctl tracks requests, chooses the baseline for an attempt, integrates phase branches, and tracks the commit that pins the plan. (built by hand)
+- Fixed a terminal UI crash when a notification is too long. (built by hand)
+
+## [0.2.0] - 2026-10-14
+
+This release was built by hand.
+
+### Added
+
+- buildctl runs on Linux with bubblewrap and refuses to run on hosts where it cannot prove isolation.
+- `buildctl-discover` v1 drafts the roadmap. It was added on 2026-10-07.
+- The buildctl manual was added on 2026-10-07.
+
+### Changed
+
+- The project went public under the Apache License 2.0 on 2026-10-12.
+
+## [0.1.0] - 2026-10-06
+
+This release was built by hand.
+
+### Added
+
+- The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
+
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jej2k5/buildctl/tree/v0.3.0
+[0.2.0]: https://github.com/jej2k5/buildctl/tree/v0.2.0
+[0.1.0]: https://github.com/jej2k5/buildctl/tree/ee1468d85ae3209c1f80292d62625df368284a40

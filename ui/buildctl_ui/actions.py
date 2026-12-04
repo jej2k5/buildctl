@@ -23,9 +23,9 @@ from typing import Any
 from buildctl.buildctl import control_root_for
 from buildctl.supervisor.debate import OPERATOR_ANSWERS
 from buildctl.supervisor.evidence import EvidenceError, activity as evidence_activity, record_lines
-from buildctl.supervisor.inspect import audit_events, inspect
+from buildctl.supervisor.inspect import _artifacts, _latest_review, audit_events, inspect
 from buildctl.supervisor.phases import load_config
-from buildctl.supervisor.phaseview import documentation_detail
+from buildctl.supervisor.phaseview import documentation_detail, step_of
 from buildctl.supervisor.state import BuildState, StateStore
 from buildctl.supervisor.trust import TrustStore
 
@@ -109,6 +109,21 @@ class Build:
 
     def model(self) -> dict[str, Any]:
         value = inspect(self.repo, self.control_root)
+        if self.demo == "running":
+            from .demo import running_heartbeat
+
+            value["heartbeat"] = running_heartbeat(value)
+        heartbeat = value["heartbeat"]
+        if step := heartbeat.get("step"):
+            if step == "process-result":
+                phase = next((p for p in value["phases"] if p["number"] == heartbeat["phase"]), {})
+                latest = max((op for op in phase.get("operations", []) if op.get("started_at")),
+                             key=lambda op: op["started_at"], default={})
+                step = latest.get("id", step)
+            kind = step.split(":")[1] if step.count(":") >= 2 else step
+            heartbeat["track_step"] = {
+                "prepare": "Implement", "commit": "Commit", "publish": "Commit",
+            }.get(kind) or ("Review" if kind.startswith("debate") else step_of(kind))
         value["demo"] = self.demo
         value["plan"] = self.plan(self.trusted_sha(value))
         value["jobs"] = [self._job_view(job) for job in self.jobs[-8:]]
@@ -146,6 +161,12 @@ class Build:
 
     def audit(self, after: int = 0, limit: int = 500) -> list[dict[str, Any]]:
         return audit_events(self.control_root, after, limit)
+
+    def phase_artifacts(self, phase: int) -> list[dict[str, Any]]:
+        return _artifacts(self.control_root, phase)
+
+    def phase_review(self, phase: int) -> dict[str, Any] | None:
+        return _latest_review(self.control_root, phase)
 
     def read_artifact(self, path: str, limit: int = 200_000) -> str:
         """An artifact file, only from this build's artifacts directory."""
@@ -210,6 +231,14 @@ class Build:
     def activity(self, phase: int, operation: str | None = None) -> dict[str, Any]:
         """What agents reported doing in a phase, and what buildctl saw. Read-only."""
         return evidence_activity(self.control_root, phase, operation)
+
+    def activity_flags(self, phase: int) -> list[dict[str, Any]]:
+        """Read the saved comparison for a phase that is no longer current."""
+        path = self.control_root / "artifacts" / f"phase-{phase}" / "EVIDENCE_FLAGS.json"
+        try:
+            return json.loads(self.read_artifact(str(path)))["flags"]
+        except (OSError, Refused, ValueError, KeyError):
+            return []
 
     def record(self, phase: int, record: str, seq: int) -> list[dict[str, Any]]:
         """One row of a full record. The name selects a file; it is never treated as a path."""

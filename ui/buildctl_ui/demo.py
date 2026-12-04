@@ -205,6 +205,7 @@ def build(root: Path, scenario: str = "blocked") -> tuple[Path, Path]:
             elif scenario == "running":
                 op_id = "phase-12:remediate-3:1"
                 clock.value = now - timedelta(minutes=14)
+                state.deadline_at = (now + timedelta(minutes=config["limits"]["max_phase_minutes"] - 25)).isoformat()
                 state.operations[op_id] = Operation(op_id, "remediate-3", 12, status="started", started_at=clock())
                 _running_record(control, op_id)
                 costs.append(_cost(clock, "remediation", 12, op_id))
@@ -213,12 +214,28 @@ def build(root: Path, scenario: str = "blocked") -> tuple[Path, Path]:
                 # Stand-in for the run process: alive, holding the lock, killed by the OS after an hour.
                 runner = subprocess.Popen(["sleep", "3600"], start_new_session=True)
                 (control / "supervisor.lock").write_text(json.dumps(
-                    {"pid": runner.pid, "host": "demo", "at": clock()}))
+                    {"pid": runner.pid, "host": "demo", "at": now.isoformat()}))
     finally:
         state_module.now = original
 
     (control / "costs.jsonl").write_text("".join(json.dumps(item, sort_keys=True) + "\n" for item in costs))
     return repo, control
+
+
+def running_heartbeat(model: dict) -> dict:
+    """Cycle the running demo through four 20-second heartbeat states."""
+    if not model["lock"]["held"]:
+        return {"status": "absent"}
+    now = datetime.fromisoformat(model["generated_at"])
+    launch = datetime.fromisoformat(model["lock"]["at"])
+    elapsed = max(0, (now - launch).total_seconds()) % 80
+    status = ("working", "quiet", "stopped_responding", "absent")[int(elapsed // 20)]
+    if status == "absent":
+        return {"status": status}
+    at = now - timedelta(seconds=elapsed - 24) if status == "stopped_responding" else now
+    return {"status": status, "at": at.isoformat(), "pid": model["lock"]["pid"],
+            "phase": 12, "step": "remediate-3", "step_started_at": (launch - timedelta(minutes=14)).isoformat(),
+            "last_activity_at": (launch - timedelta(minutes=6) if status == "quiet" else launch).isoformat()}
 
 
 def _running_record(control: Path, operation: str) -> None:

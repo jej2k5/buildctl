@@ -12,7 +12,7 @@ from typing import Any, Callable
 from .governance import GOVERNANCE_PATHS, is_governance_path
 from .skills import governed_prefixes
 from .kernel import kernel_identity
-from .phases import load_config_text
+from .phases import ConfigurationError, load_config_text
 
 
 
@@ -56,7 +56,7 @@ class TrustStore:
 
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
-        files = self._git("ls-tree", "-r", "--name-only", sha).stdout.splitlines()
+        files = self._git("ls-tree", "-r", "-z", "--name-only", sha).stdout.rstrip("\0").split("\0")
         if "build.yaml" not in files:
             raise TrustError("trusted commit does not contain build.yaml")
         # The governed set depends on the commit's own build.yaml, which is read here only to
@@ -100,6 +100,12 @@ class TrustStore:
 
             digest = sha256_bytes(json.dumps(manifest, sort_keys=True).encode())
             config = load_config_text((staging / "build.yaml").read_text(), staging)
+            # The snapshot holds only governed files. Check output directories against the
+            # pinned commit, which may differ from the working tree.
+            for entry in config["generated"]:
+                path = entry["path"]
+                if any(file.startswith(path + "/") for file in files):
+                    raise ConfigurationError(f"generated path must name a file ({path})")
 
             executables: dict[str, dict[str, str]] = {}
             for role, role_config in config["roles"].items():

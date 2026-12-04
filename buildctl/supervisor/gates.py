@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import locale
 import os
 import re
 import subprocess
@@ -9,10 +10,12 @@ import sys
 import time
 import tempfile
 import tomllib
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable
 
+from . import generated
 from .isolation import IsolationBackend, IsolationContext, sanitized_environment
 from .safety import contains_secret, ensure_safe_relative, redact, suppress_ephemeral_artifacts
 
@@ -223,11 +226,19 @@ def provisioning_environment() -> dict[str, str]:
 class MechanicalGates:
     def __init__(self, workspace: Path, control_root: Path, authoritative_repo: Path,
                  backend: IsolationBackend, runner: Callable[..., Any] = subprocess.run, *,
-                 python: dict[str, Any] | None = None, snapshot: Path | None = None):
+                 python: dict[str, Any] | None = None, snapshot: Path | None = None,
+                 generated_entries: list[dict[str, Any]] | None = None,
+                 baseline: dict[str, str] | None = None,
+                 allowed_paths: tuple[str, ...] = (),
+                 read_base: Callable[[str], bytes] | None = None,
+                 watch_output: Callable[..., AbstractContextManager[None]] | None = None):
         self.workspace, self.control_root, self.authoritative_repo = workspace, control_root, authoritative_repo
+        self.watch_output = watch_output
         self.backend, self.runner = backend, runner
         # build.yaml's `python` section, and the trusted snapshot its constraints file is read from.
         self.python, self.snapshot = python or {}, snapshot
+        self.generated_entries = generated_entries or []
+        self.baseline, self.allowed_paths, self.read_base = baseline or {}, allowed_paths, read_base
         # (manifest digest, interpreter). Rebuilt when the agent edits the manifest between
         # remediation rounds, reused otherwise so one phase installs its dependencies once.
         self._environment: tuple[str, Path] | None = None
@@ -335,14 +346,22 @@ class MechanicalGates:
             (site_packages / "_buildctl_product_src.pth").write_text(f"{source}\n")
 
     def run(self, phase: Any, timeout: float) -> GateResult:
+        with tempfile.TemporaryDirectory(prefix="buildctl-gate-runtime-") as directory:
+            return self._run(phase, timeout, Path(directory).resolve())
+
+    def _run(self, phase: Any, timeout: float, runtime: Path) -> GateResult:
         details: list[dict[str, Any]] = []
-        runtime = Path(tempfile.mkdtemp(prefix="buildctl-gate-runtime-")).resolve()
-        isolated_home = runtime / "home"; isolated_home.mkdir(mode=0o700)
+        isolated_home = runtime / "home"
+        isolated_home.mkdir(mode=0o700)
         state_before = _digest_if_exists(self.control_root / "state.json")
         # Provisioning runs before the command deadline opens, so a slow dependency install
         # cannot consume the time budget the acceptance tests are entitled to.
+        commands = [*phase.commands]
+        commands.extend(entry["command"] for entry in self.generated_entries
+                        if generated.output_changed(self.workspace, entry["path"],
+                                                    self.baseline.get(entry["path"])))
         interpreter: Path | None = None
-        if any(PYTHON_PLACEHOLDER in part for argv in phase.commands for part in argv):
+        if any(PYTHON_PLACEHOLDER in part for argv in commands for part in argv):
             try:
                 interpreter, requirements = self.product_interpreter()
                 details.append({"gate": "dependency_provision", "target": PRODUCT_MANIFEST,
@@ -353,7 +372,7 @@ class MechanicalGates:
                                 "passed": False, "output": redact(str(exc), limit=2000)})
         node_tools: dict[str, str] | None = None
         node_link: Path | None = None
-        if any(token in part for argv in phase.commands for part in argv for token in NODE_PLACEHOLDERS):
+        if any(token in part for argv in commands for part in argv for token in NODE_PLACEHOLDERS):
             try:
                 modules, count = self.node_environment()
                 link = self.workspace / NODE_MODULES
@@ -388,37 +407,86 @@ class MechanicalGates:
             except (ValueError, OSError):
                 passed = False
             details.append({"gate": "required_file", "target": required, "passed": passed})
+        rebuilt = []
+        if self.generated_entries:
+            if self.read_base is None:
+                raise ValueError("Generated checks require a phase base.")
+
+            def rebuild_command(argv: list[str], scratch: Path, output: Path) -> dict[str, Any]:
+                home = output / "home"
+                home.mkdir(mode=0o700)
+                return self._run_command(argv, scratch, output, home, deadline, interpreter, node_tools,
+                                         source_workspace=self.workspace)
+
+            rebuilt = generated.rebuild(self.workspace, runtime, self.generated_entries,
+                                        self.baseline, self.allowed_paths, self.read_base, rebuild_command)
+            details.extend(rebuilt)
+            if any(not item["passed"] for item in rebuilt):
+                return
         for argv in phase.commands:
-            resolved = _resolve_command(list(argv), interpreter, node_tools)
-            if resolved is None:
-                # Fail closed. Falling back to a system interpreter would let a phase pass
-                # against whatever happens to be installed on the host.
-                details.append({"gate": "command", "target": list(argv), "passed": False,
-                                "output": "product dependency environment unavailable"})
-                continue
-            context = IsolationContext("gate", self.workspace, self.control_root, self.authoritative_repo,
-                                       output_dir=runtime, home_dir=isolated_home,
-                                       network_allowed=False, host_home=Path.home())
-            command = self.backend.command(resolved, context)
-            try:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    details.append({"gate": "command", "target": list(argv), "passed": False, "output": "TIMEOUT"})
-                    continue
-                # Bytecode written beside the sources would enter the phase delta as ignored
-                # __pycache__ paths and be refused when the phase is committed.
-                env = suppress_ephemeral_artifacts(sanitized_environment("gate", home=isolated_home))
-                completed = self.runner(command, cwd=self.workspace, text=True, capture_output=True,
-                                        timeout=max(0.01, remaining), env=env)
-                raw = completed.stdout + completed.stderr
-                if contains_secret(raw):
-                    details.append({"gate": "command", "target": list(argv), "passed": False,
-                                    "output": "[REDACTED: secret-like output]"})
-                else:
-                    details.append({"gate": "command", "target": list(argv),
-                                    "passed": completed.returncode == 0, "output": redact(raw, limit=2000)})
-            except subprocess.TimeoutExpired:
-                details.append({"gate": "command", "target": list(argv), "passed": False, "output": "TIMEOUT"})
+            details.append(self._run_command(list(argv), self.workspace, runtime, isolated_home,
+                                             deadline, interpreter, node_tools))
+
+        # Acceptance commands run in the phase workspace. Check that the bytes
+        # they leave behind still match what was checked.
+        checked = {item["target"]: item for item in rebuilt}
+        for entry in self.generated_entries:
+            path = entry["path"]
+            record = checked.get(path)
+            expected = record["agent_digest"] if record else self.baseline.get(path)
+            if generated.output_changed(self.workspace, path, expected):
+                if record is None:
+                    record = {"gate": "generated_file", "target": path, "command": entry["command"],
+                              "agent_digest": expected, "rebuilt_digest": None}
+                    details.append(record)
+                record.update(passed=False, output="The acceptance commands changed the file after the rebuild check.")
+
+    def _run_command(self, argv: list[str], workspace: Path, runtime: Path, home: Path, deadline: float,
+                     interpreter: Path | None, node_tools: dict[str, str] | None, *,
+                     source_workspace: Path | None = None) -> dict[str, Any]:
+        result = {"gate": "command", "target": argv, "passed": False}
+        resolved = _resolve_command(argv, interpreter, node_tools)
+        if resolved is None:
+            return {**result, "output": "product dependency environment unavailable"}
+        context = IsolationContext("gate", workspace, self.control_root, self.authoritative_repo,
+                                   output_dir=runtime, home_dir=home, network_allowed=False,
+                                   host_home=Path.home(), source_workspace=source_workspace)
+        command = self.backend.command(resolved, context)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {**result, "output": "TIMEOUT"}
+        env = suppress_ephemeral_artifacts(sanitized_environment("gate", home=home))
+        if source_workspace is not None:
+            env["PYTHONPATH"] = str(workspace / "src")
+        try:
+            completed = self._capture_command(command, workspace, runtime, max(0.01, remaining), env)
+        except subprocess.TimeoutExpired:
+            return {**result, "output": "TIMEOUT"}
+        except OSError as exc:
+            if source_workspace is None:
+                raise
+            return {**result, "output": redact(str(exc), limit=1600)}
+        raw = completed.stdout + completed.stderr
+        if contains_secret(raw):
+            return {**result, "output": "[REDACTED: secret-like output]"}
+        return {**result, "passed": completed.returncode == 0, "output": redact(raw, limit=2000)}
+
+    def _capture_command(self, command: list[str], workspace: Path, runtime: Path, timeout: float,
+                         env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        if self.watch_output is None or self.runner is not subprocess.run:
+            return self.runner(command, cwd=workspace, text=True, capture_output=True, timeout=timeout, env=env)
+        with (tempfile.TemporaryFile(dir=runtime) as stdout, tempfile.TemporaryFile(dir=runtime) as stderr,
+              self.watch_output(stdout, stderr)):
+            completed = self.runner(command, cwd=workspace, stdout=stdout, stderr=stderr, timeout=timeout, env=env)
+            return subprocess.CompletedProcess(command, completed.returncode,
+                                               _captured_text(stdout), _captured_text(stderr))
+
+
+def _captured_text(stream: BinaryIO) -> str:
+    stream.seek(0)
+    # Match subprocess.run(text=True) decoding and universal newlines.
+    encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
+    return stream.read().decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _resolve_command(argv: list[str], interpreter: Path | None,

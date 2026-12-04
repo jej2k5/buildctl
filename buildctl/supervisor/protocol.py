@@ -37,6 +37,10 @@ def writing() -> str:
     return (PROTOCOL_ROOT / "prompts" / "writing.md").read_text()
 
 
+IMPLEMENTER_FILE_LIMIT = ("Keep each new hand-written file under `limits.max_review_file_bytes`. "
+                          "Split a module before it grows past the limit.")
+
+
 REVIEW_POLICY_HEADING = "## Project review policy"
 
 

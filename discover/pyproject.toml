@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "buildctl-discover"
-version = "0.1.0"
+version = "0.3.0"
 description = "Discovery that drafts a buildctl roadmap over MCP, for the operator to commit and trust"
 requires-python = ">=3.11"
 license = "Apache-2.0"

@@ -21,7 +21,6 @@
 - On Linux, the host must allow unprivileged user namespaces. Stock containers do not, so buildctl refuses to run in them. See [Running on Linux](#linux).
 - Receipts are not signed. `evidence verify` shows a receipt matches its commit, not that nobody with your machine rewrote it first.
 - "I ran the tests" stays agent-reported. buildctl does not trace processes inside the sandbox, so it can only check an agent's reported writes against what changed.
-- The feed of what agents did is not in the terminal UI yet.
 - [Recorded demos](#demos) have limits of their own. Recording works on macOS only for now; Linux refuses, because Chrome cannot run inside the offline sandbox. On macOS, Chrome runs on your machine, held to the demo by a dead proxy rather than a sandbox. The demo itself runs sandboxed with loopback only, and `isolation verify` checks that mode. You write each scenario by hand, no agent checks the frames, and recording needs a local Chrome, plus `ffmpeg` for the GIF.
 - A role with network access reaches the whole network, on macOS and Linux alike. There is no per-host allowlist yet.
 - Only `codex` and `claude` are understood as roles' CLIs. Either can fill either role ([Swapping the roles](#swap-roles)), but a Claude implementer or documenter must log in with a token from `claude setup-token`, not your CLI session. A role can't switch CLIs by itself when one hits its usage limit, and a phase can't override a role.

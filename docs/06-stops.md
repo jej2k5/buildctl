@@ -64,11 +64,17 @@ The reviewer won't pass this phase yet. It is one of: a `CRITICAL` finding; a se
 
 **Clear it:** read the findings in the console's Stop view, or in `artifacts/phase-N/REVIEW_RESULT-<n>.json` in the [state directory](#state). Change the phase prompt or decide the question yourself, then `buildctl retry`.
 
+#### GENERATED_FILE_MISMATCH {#GENERATED_FILE_MISMATCH signal=danger}
+
+A declared output failed its rebuild check. The command failed, did not write the declared file, or wrote different bytes. The stop names the file and shows the first differing lines when available.
+
+**Clear it:** read the gate result in `artifacts/phase-N/`. Fix the generator or its inputs and regenerate the file. If the declared command needs to change, update `build.yaml`, commit, and pin it with `buildctl trust init`. Then run `buildctl retry`.
+
 #### UNREVIEWABLE_DELTA {#UNREVIEWABLE_DELTA signal=danger}
 
-The change has binary or very large files the reviewer can't read. With `claude_review_required` true, that is a binary file, a new text file over `limits.max_review_file_bytes`, or an edit to a large file whose diff is itself over that limit. An edit to an existing large text file is shown to the reviewer as its diff, so it doesn't stop here.
+With `claude_review_required` true, buildctl stops here for an undeclared binary file, a new text file over `limits.max_review_file_bytes`, or an edit to a large text file whose diff exceeds that limit. A diff within the limit goes to the reviewer. Declared generated files that match at the gate count as covered at any size. A failed rebuild stops at [GENERATED_FILE_MISMATCH](#GENERATED_FILE_MISMATCH) before review.
 
-**Clear it:** change the phase so it only writes files a reviewer can read, or raise `limits.max_review_file_bytes` and pin the new commit. Then `buildctl retry`.
+**Clear it:** split large hand-written files, declare reproducible generated outputs in `build.yaml`, or raise `limits.max_review_file_bytes`. Pin any configuration change, then run `buildctl retry`.
 
 #### DEBATE_UNRESOLVED {#DEBATE_UNRESOLVED signal=danger}
 

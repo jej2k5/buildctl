@@ -10,7 +10,7 @@ from typing import Any
 from . import documentation, skills
 from .evidence import validate_evidence_config
 from .gates import ALLOWED_DIRECT_REFERENCE, ProvisioningError, constraint_bounds
-from .governance import is_governance_path
+from .governance import governance_documents, is_governance_path
 from .safety import ensure_safe_relative
 from .operations import DEBATE_OPERATION_IDS, DOCUMENTATION_OPERATION_IDS, PAID_OPERATION_IDS
 from .review import REVIEW_PROTOCOL_VERSION
@@ -50,6 +50,7 @@ def load_config_text(text: str, root: Path) -> dict[str, Any]:
     except json.JSONDecodeError as exc:
         raise ConfigurationError(f"invalid JSON-compatible YAML: {exc}") from exc
     validate_config(config, root)
+    config.setdefault("generated", [])
     documentation.materialize_documenter(config)
     return config
 
@@ -162,6 +163,7 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
     problems = skills.validate(config, root)
     if problems:
         raise ConfigurationError("; ".join(problems))
+    validate_generated(config, root)
     validate_python(config, root)
     validate_demo(config, root)
     costs = config.get("operation_cost_usd")
@@ -173,6 +175,39 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
         raise ConfigurationError("operation_cost_usd must define exactly every paid operation")
     if any(not isinstance(value, (int, float)) or value < 0 for value in costs.values()):
         raise ConfigurationError("operation costs must be explicit non-negative numbers")
+
+
+def validate_generated(config: dict[str, Any], root: Path) -> None:
+    entries = config.get("generated", [])
+    if not isinstance(entries, list):
+        raise ConfigurationError("generated must be a list of file declarations")
+    documents = governance_documents(config)
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        field = f"generated[{index}]"
+        if not isinstance(entry, dict) or set(entry) != {"path", "command"}:
+            raise ConfigurationError(f"{field} must contain a path and a command")
+        path = entry["path"]
+        if (not isinstance(path, str) or any(part in {"", ".", ".."} for part in path.split("/"))
+                or any(char in path for char in "*?[]\\\0") or re.match(r"^[A-Za-z]:", path)):
+            raise ConfigurationError(f"{field}.path must be a plain relative file path without globs")
+        try:
+            target = ensure_safe_relative(root, path)
+            resolved = target.resolve().relative_to(root.resolve()).as_posix()
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise ConfigurationError(f"{field}.path must stay inside the repository ({path})") from exc
+        if any(is_governance_path(name, documents) or is_governance_path(name + "/", documents)
+               for name in (path, resolved)):
+            raise ConfigurationError(f"{field}.path is pinned by trust init ({path})")
+        if target.exists() and not target.is_file():
+            raise ConfigurationError(f"{field}.path must name a file ({path})")
+        if path in seen or resolved in seen:
+            raise ConfigurationError(f"{field}.path is listed twice ({path})")
+        seen.update((path, resolved))
+        command = entry["command"]
+        if (not isinstance(command, list) or not command or not command[0]
+                or not all(isinstance(arg, str) and "\0" not in arg for arg in command)):
+            raise ConfigurationError(f"{field}.command must be a list of strings with an executable first")
 
 
 def _governed_file(root: Path, path: Any, documents: tuple[str, ...], what: str) -> None:

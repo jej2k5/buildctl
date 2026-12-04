@@ -384,10 +384,6 @@ pre.record-row { max-height: 280px; border-bottom: 1px solid var(--rule-strong);
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--s5); align-items: start; }
 pre.file { margin: 0; padding: var(--s3) var(--s4); font: var(--t-xs)/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; background: var(--surface); }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
-}
-
 @media (max-width: 1100px) {
   .cols, .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .bar { flex-wrap: wrap; row-gap: 0; }
@@ -494,6 +490,28 @@ pre.draft-cmd { margin-top: var(--s3); border: 1px solid var(--rule); max-height
 .steps .meta { font: var(--t-xs)/1.4 var(--mono); color: var(--ink-3); display: block; margin-top: 2px; overflow-wrap: anywhere; }
 .steps .meta.blocked { color: var(--danger-ink); font-weight: 600; }
 .steps li.skipped .name { color: var(--ink-3); font-weight: 500; }
+.steps .step-pulse .sig { animation: step-pulse 3s ease-out infinite; }
+.steps .step-quiet .sig { animation-duration: 7s; }
+.step-clock { display: block; }
+.motion-label { display: none; }
+.steps-status { font-size: var(--t-sm); }
+.feed .activity-arrived { animation: activity-arrival 240ms ease-out both; }
+
+@keyframes step-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
+
+@keyframes activity-arrival {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  .steps .step-pulse .sig, .feed .activity-arrived { animation: none; }
+  .steps .motion-label { display: block; }
+}
 /* In a narrow card the track runs down the left edge, one step per row. */
 .steps.v ol { grid-auto-flow: row; grid-template-columns: 1fr; }
 .steps.v li { padding: 0 0 10px 26px; display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 0 8px; align-items: baseline; }

@@ -19,8 +19,9 @@ REVIEW_PROTOCOL_VERSION = "buildctl-review-v2"
 CLEAN_COVERAGE_DISPOSITION = "clear"
 FINDING_COVERAGE_DISPOSITION = "finding_refs"
 DELETED_COVERAGE_DISPOSITION = "deletion_acknowledged"
+REBUILT_COVERAGE_DISPOSITION = "rebuilt_and_matched"
 COVERAGE_DISPOSITIONS = (CLEAN_COVERAGE_DISPOSITION, FINDING_COVERAGE_DISPOSITION,
-                         DELETED_COVERAGE_DISPOSITION)
+                         DELETED_COVERAGE_DISPOSITION, REBUILT_COVERAGE_DISPOSITION)
 COVERAGE_RECORD_KEYS = ("path", "digest", "change_type", "disposition", "finding_refs", "unreviewed")
 
 # Statuses a reviewer may author. The supervisor-owned statuses below are deliberately
@@ -139,6 +140,7 @@ def validate_review(report: dict[str, Any], expected: dict[str, Any]) -> None:
     actual = {(item.get("path"), item.get("digest"), item.get("change_type")): item for item in report["coverage"]}
     if set(actual) != set(expected_coverage):
         raise ReviewValidationError("coverage is incomplete or contains unknown bytes")
+    rebuilt_coverage = expected.get("rebuilt_coverage", set())
     for key, item in actual.items():
         if set(item) != set(COVERAGE_RECORD_KEYS):
             raise ReviewValidationError("invalid coverage schema")
@@ -150,6 +152,8 @@ def validate_review(report: dict[str, Any], expected: dict[str, Any]) -> None:
             raise ReviewValidationError("coverage finding_refs must be a list")
         if (key[2] == "deleted") != (item["disposition"] == DELETED_COVERAGE_DISPOSITION):
             raise ReviewValidationError("deleted paths require explicit deletion acknowledgement")
+        if (key in rebuilt_coverage) != (item["disposition"] == REBUILT_COVERAGE_DISPOSITION):
+            raise ReviewValidationError(f"coverage disposition does not match the rebuild evidence for {key[0]!r}")
     ids: set[str] = set()
     for finding in report["findings"]:
         keys = {"id", "severity", "kind", "path", "line", "claim_key", "claim", "rationale",

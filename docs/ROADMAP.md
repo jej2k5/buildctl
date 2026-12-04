@@ -22,3 +22,5 @@ buildctl now builds itself. The supervisor runs from a pinned install of `bd5774
    The same three states in the terminal, with a spinner that stops when the heartbeat does.
 9. Release 0.3.0
    Version 0.3.0 across the packages, the changelog's release section, and a manual that matches.
+10. Fix the terminal UI startup crash and correct the release notes
+   A handler added in phase 5 can crash the terminal UI while it starts or closes, and the changelog claimed more of 0.3.0 was built by buildctl than was. Found in the operator's check after phase 9.

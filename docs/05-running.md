@@ -12,6 +12,17 @@ Only one buildctl command changes the build at a time. A second one is refused w
 
 The console shows the same information live: the phase track, the agent call running now and its time limit, and spending by phase. See [The console](#console).
 
+While a build runs, the supervisor updates `heartbeat.json` every five seconds. It records the write time, supervisor process ID, phase, step and step start time in UTC. The file is separate from canonical state and the audit log. The supervisor removes it when the run exits cleanly.
+
+The `heartbeat` field in `buildctl inspect` gives the status and, when the file is readable, the step start time for the elapsed clock.
+
+| Status | What it means |
+|---|---|
+| `working` | The heartbeat is under 15 seconds old, the supervisor process is alive, and the step has not gone quiet. |
+| `quiet` | The heartbeat is fresh and the supervisor process is alive. More than five minutes have passed since the last gate output or recorded agent output for this step. If there is no output to track, the clock starts when the step starts. |
+| `stopped_responding` | The heartbeat is at least 15 seconds old, the process is gone, or the file cannot be read. Use `buildctl status` to check the run. |
+| `absent` | There is no heartbeat file. |
+
 ### Pausing {#pausing}
 
 `buildctl pause` stops buildctl starting new work. `buildctl resume` lets new work start again. Only one buildctl command runs at a time, and a running `start`, `run` or `phase` counts until it returns, so `pause` is refused while one runs. It takes effect between runs.
@@ -29,6 +40,7 @@ The build's state, the history log, the spending record, the pinned copy and eve
 | File | What it holds |
 |---|---|
 | `state.json` | The build state: status, current phase, step, attempts, pending approval, operations. |
+| `heartbeat.json` | The running supervisor and its current step. |
 | `audit.jsonl` | The history log: every state change, each entry chained by hash to the one before. |
 | `costs.jsonl` | The spending record: one line per paid agent call, set aside against the budget. |
 | `trust.json` and `snapshot/` | What you pinned, and the read-only pinned copy of the pinned files. |

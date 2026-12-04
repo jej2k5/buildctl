@@ -24,3 +24,5 @@ Entries whose path isn't in the change don't run. A generated path must still be
 Kernel tests with a small generator script: a match passes and is recorded; a hand-edited generated file stops at `GENERATED_FILE_MISMATCH`; a failing command stops; a command that writes nothing stops; the rebuild doesn't see the agent's version of the file; an undeclared file is untouched by this step. Every existing test still passes.
 
 Write the handoff at `docs/handoffs/PHASE_2.md`.
+
+**Tests (operator note, 2026-12-03):** run tests only with `python scripts/run_tests.py`, never `unittest` or `pytest` directly. It keeps temporary files out of the workspace. Leave nothing in the workspace the phase didn't mean to write; buildctl stops a phase that does.
