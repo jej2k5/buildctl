@@ -547,7 +547,7 @@ function stepTrack(p, { vertical = false, note = "" } = {}) {
       <span class="meta${st.aspect === "danger" ? " blocked" : ""}">${esc(st.meta || "")}</span></li>`).join("")}</ol></div>`;
 }
 
-const KIND_LABELS = { added: "added", updated: "updated", removed: "removed", fixed_stale: "fixed stale" };
+const KIND_LABELS = PHASE_DETAIL_WORDS.doc_change_kinds;
 function diffBlock(path, d) {
   if (!d) return "";
   if (!d.available) return `<p class="muted diff-note">${esc(d.reason)}</p>`;
@@ -603,7 +603,7 @@ function docsPanel(m, number) {
   const listed = changes.filter((c) => !d.out_of_scope.includes(c.path));
   return `<dl class="docs-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v || "")}</dd></div>`).join("")}</dl>
     ${out}
-    ${result ? `<p class="docs-summary">${inline(result.summary || "")}<small>What the docs writer says it did (<span class="mono">${esc(result.file)}</span>). The changes below are what it actually did.${result.status === "no_change" ? ` It changed nothing: ${esc(result.reason)}` : ""}</small></p>` : `<p class="empty">The docs writer hasn't reported yet.</p>`}
+    ${result ? `<p class="docs-summary">${inline(result.summary || "")}<small>What the docs writer says it did (<span class="mono">${esc(result.file)}</span>). The changes below are what it actually did.${result.status === "no_change" ? ` It changed nothing: ${esc(result.reason)}` : ""}</small></p>` : `<p class="empty">${PHASE_DETAIL_WORDS.no_docs}</p>`}
     ${listed.length ? `<h3 class="docs-sub">${d.out_of_scope.length ? "Reported changes" : "Changes"} <small>${listed.length} file${listed.length > 1 ? "s" : ""} · choose one to read its change</small></h3>
       ${listed.map((c) => changeRow(number, c.path, d.diffs[c.path], { kind: KIND_LABELS[c.kind] || c.kind, reflects: c.reflects })).join("")}` : ""}
     <h3 class="docs-sub">Docs checks <small>${gate ? `<span class="mono">${esc(gate.file)}</span>` : ""}${sum.mode === "optional" ? " · optional: failures go to the reviewer and don't stop the phase" : ""}</small></h3>
@@ -630,7 +630,7 @@ function findingsPanel(m) {
   const review = m.current?.review;
   const register = m.findings.open;
   const items = (review?.findings || []).filter((f) => !["resolved", "superseded"].includes(f.status));
-  if (!items.length && !register.length) return `<p class="empty">No open findings.</p>`;
+  if (!items.length && !register.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_findings}</p>`;
   const list = items.length ? items : register;
   const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
   list.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
@@ -657,8 +657,8 @@ function gatesPanel(m) {
 }
 
 function artifactsPanel(m, files) {
-  if (!files?.length) return `<p class="empty">The agents haven't written any files for this phase.</p>`;
-  return `<div class="split"><div class="table-wrap flush"><table><thead><tr><th>File</th><th class="num">Bytes</th></tr></thead><tbody>
+  if (!files?.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_files}</p>`;
+  return `<div class="split"><div class="table-wrap flush"><table><thead><tr><th>${PHASE_DETAIL_WORDS.file}</th><th class="num">${PHASE_DETAIL_WORDS.bytes}</th></tr></thead><tbody>
     ${files.map((f) => `<tr class="row-link" tabindex="0" data-artifact="${esc(f.path)}" aria-selected="${S.artifact?.path === f.path}"><td class="mono">${esc(f.name)}</td><td class="num mono">${f.bytes.toLocaleString()}</td></tr>`).join("")}
   </tbody></table></div><pre class="file" aria-label="File contents">${S.artifact ? esc(S.artifact.text) : "Choose a file to read it here."}</pre></div>`;
 }
@@ -673,7 +673,7 @@ function approvalPanel(m) {
 }
 
 function operationsPanel(ops) {
-  if (!ops?.length) return `<p class="empty">No agent calls yet.</p>`;
+  if (!ops?.length) return `<p class="empty">${PHASE_DETAIL_WORDS.no_calls}</p>`;
   ops = ops.slice().sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)));
   return `<div class="table-wrap flush"><table><thead><tr><th><span class="announce">Status</span></th><th>Call</th><th>Status</th><th>Started</th><th class="num">Took</th><th>Output</th></tr></thead><tbody>
     ${ops.map((o) => {
@@ -706,15 +706,15 @@ function viewStop(m) {
   if (debate?.awaiting_decision) entries.push({ id: "debate-turns", label: "Debate", count: debate.turns.length, render: () => debatePanel(debate) });
   const docCode = /^DOC(UMENTATION)?_/.test(m.escalation.code);
   if (p?.documentation && p.documentation !== "off" && docCode)
-    entries.unshift({ id: "docs", label: "Docs", count: m.escalation.code === "DOC_SCOPE_VIOLATION" ? "outside the paths" : null, render: () => docsPanel(m, n) });
-  entries.push({ id: "findings", label: "Findings", count: (m.current?.review?.findings || m.findings.open).filter((f) => !["resolved", "superseded", "operator_accepted"].includes(f.status)).length, render: () => findingsPanel(m) });
+    entries.unshift({ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: m.escalation.code === "DOC_SCOPE_VIOLATION" ? "outside the paths" : null, render: () => docsPanel(m, n) });
+  entries.push({ id: "findings", label: PHASE_DETAIL_WORDS.findings, count: (m.current?.review?.findings || m.findings.open).filter((f) => !["resolved", "superseded", "operator_accepted"].includes(f.status)).length, render: () => findingsPanel(m) });
   if (debate && !debate.awaiting_decision) entries.push({ id: "debate-turns", label: "Debate", count: debate.turns.length, render: () => debatePanel(debate) });
   if (p?.documentation && p.documentation !== "off" && !docCode && p.doc_passes)
-    entries.push({ id: "docs", label: "Docs", count: p.doc_passes, render: () => docsPanel(m, n) });
+    entries.push({ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: p.doc_passes, render: () => docsPanel(m, n) });
   entries.push({ id: "activity", label: ACTIVITY_WORDS.title, count: m.current?.evidence_flags?.length || null, render: () => activityPanel(m, n, m.current?.evidence_flags) });
-  entries.push({ id: "operations", label: "Agent calls", count: p?.operations.length || 0, render: () => operationsPanel(p?.operations) });
+  entries.push({ id: "operations", label: PHASE_DETAIL_WORDS.calls, count: p?.operations.length || 0, render: () => operationsPanel(p?.operations) });
   entries.push({ id: "gates", label: "Tests", render: () => gatesPanel(m) });
-  entries.push({ id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
+  entries.push({ id: "artifacts", label: PHASE_DETAIL_WORDS.files, count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
   if (m.current?.debate_request) entries.push({ id: "debate", label: "Debate request", render: () => `<p class="panel-pad">Run the debate, write the result to the path the request names, then retry.<br><code>${esc(m.current.debate_request)}</code></p>` });
   const levers = m.levers.filter((l) => STOP_LEVERS.includes(l.action));
   return `<div class="view-head"><h1>Stop</h1><p>${esc(ago(m.state.updated_at))}</p></div>
@@ -748,10 +748,10 @@ function viewPhases(m) {
         <dt>Merge</dt><dd>${esc(selected.merge_policy)}${selected.checkpoint ? " · needs approval before it starts" : ""}</dd></dl>
       ${selected.track?.steps.some((st) => st.aspect !== "pending") ? `<div class="section">${stepTrack(selected)}</div>` : ""}
       <div class="section">${tabs("phase", [
-        ...(selected.documentation && selected.documentation !== "off" && selected.doc_passes ? [{ id: "docs", label: "Docs", count: selected.doc_passes, render: () => docsPanel(m, selected.number) }] : []),
+        ...(selected.documentation && selected.documentation !== "off" && selected.doc_passes ? [{ id: "docs", label: PHASE_DETAIL_WORDS.docs, count: selected.doc_passes, render: () => docsPanel(m, selected.number) }] : []),
         { id: "activity", label: ACTIVITY_WORDS.title, render: () => activityPanel(m, selected.number, isCurrent ? m.current?.evidence_flags : null) },
-        { id: "operations", label: "Agent calls", count: selected.operations.length, render: () => operationsPanel(selected.operations) },
-        ...(isCurrent ? [{ id: "findings", label: "Findings", render: () => findingsPanel(m) }, { id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
+        { id: "operations", label: PHASE_DETAIL_WORDS.calls, count: selected.operations.length, render: () => operationsPanel(selected.operations) },
+        ...(isCurrent ? [{ id: "findings", label: PHASE_DETAIL_WORDS.findings, render: () => findingsPanel(m) }, { id: "artifacts", label: PHASE_DETAIL_WORDS.files, count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
       ])}</div></section>`;
   }
   return `<div class="view-head"><h1>Phases</h1><p>${m.phases.length} in build.yaml (${esc(configSource(m.config.source))})</p></div>${detail}<div class="section">${table}</div>`;

@@ -20,8 +20,11 @@ from textual.theme import Theme
 from textual.widgets import (Button, DataTable, Footer, Input, Label, RadioButton, RadioSet, Static, TabbedContent,
                              TabPane, TextArea)
 
+from buildctl.supervisor.review import NON_BLOCKING_FINDING_STATUSES, SEVERITY
+
 from .actions import Build, Refused
-from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, OP_STATUS_WORDS, TREATMENT_WORDS, VERDICT_WORDS,
+from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, OP_STATUS_WORDS, PHASE_DETAIL_WORDS, TREATMENT_WORDS,
+                    VERDICT_WORDS,
                     config_source, event_words, op_words, step_words)
 
 # One colour per aspect, from the web console's dark palette (the README banner's hues). Shapes still
@@ -246,22 +249,28 @@ class Lever(Vertical):
             yield Static("\n".join(lines), classes="conds")
 
 
-class ActivityRecord(ModalScreen[None]):
-    BINDINGS = [Binding("escape", "close_record", "Back to activity", priority=True)]
+class ReadOnlyPane(ModalScreen[None]):
+    BINDINGS = [Binding("escape", "close_record", "Back", priority=True)]
 
-    def __init__(self, text: str):
+    def __init__(self, title: str, text: str):
         super().__init__()
+        self.heading = title
         self.text = text
 
     def compose(self) -> ComposeResult:
         with Vertical(id="record-pane"):
-            yield Label(ACTIVITY_WORDS["record"], classes="h2")
+            yield Label(self.heading, classes="h2", markup=False)
             with VerticalScroll():
                 yield Static(self.text, id="record-text", markup=False)
         yield Footer()
 
     def action_close_record(self) -> None:
         self.dismiss()
+
+
+class ActivityRecord(ReadOnlyPane):
+    def __init__(self, text: str):
+        super().__init__(ACTIVITY_WORDS["record"], text)
 
 
 class BuildctlTUI(App[None]):
@@ -287,9 +296,9 @@ class BuildctlTUI(App[None]):
     #stop.unknown { border: dashed #8e9bb8; }
     #line { height: auto; padding: 1 1; border: solid $panel-lighten-1; margin: 0 0 1 0; }
     .h2 { text-style: bold; margin: 1 0 0 0; height: auto; }
-    #phase-detail, #phase-calls { height: auto; padding: 0 1; }
-    #activity-table { max-height: 12; }
-    ActivityRecord { align: center middle; }
+    #phase-detail, #phase-findings, #phase-calls, #phase-files-empty, #phase-docs { height: auto; padding: 0 1; }
+    #activity-table, #phase-files { max-height: 12; }
+    ReadOnlyPane { align: center middle; }
     #record-pane { width: 95%; height: 85%; border: solid $primary; padding: 0 1; background: $surface; }
     DataTable { height: auto; max-height: 30; }
     #ceremony { width: 72; height: auto; padding: 1 2; border: thick #a259ff; background: $surface; }
@@ -314,6 +323,7 @@ class BuildctlTUI(App[None]):
         self.levers_by_number: dict[int, dict[str, Any]] = {}
         self.activity_phase: int | None = None
         self.activity_rows: list[dict[str, Any]] = []
+        self.phase_files: list[dict[str, Any]] = []
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="bar"):
@@ -335,7 +345,15 @@ class BuildctlTUI(App[None]):
                     yield Static("", id="activity-flags", markup=False)
                     yield Static("", id="activity-status", markup=False)
                     yield DataTable(id="activity-table", cursor_type="row", zebra_stripes=True)
+                    yield Static(PHASE_DETAIL_WORDS["findings"], classes="h2")
+                    yield Static("", id="phase-findings", markup=False)
+                    yield Static(PHASE_DETAIL_WORDS["calls"], classes="h2")
                     yield Static("", id="phase-calls")
+                    yield Static(PHASE_DETAIL_WORDS["files"], classes="h2")
+                    yield Static("", id="phase-files-empty", markup=False)
+                    yield DataTable(id="phase-files", cursor_type="row", zebra_stripes=True)
+                    yield Static(PHASE_DETAIL_WORDS["docs"], id="phase-docs-heading", classes="h2")
+                    yield Static("", id="phase-docs", markup=False)
             with TabPane("History", id="ledger-tab"):
                 with VerticalScroll():
                     yield Static("", id="chain")
@@ -353,6 +371,12 @@ class BuildctlTUI(App[None]):
         for label, width in zip(ACTIVITY_WORDS["columns"], ACTIVITY_WIDTHS):
             activity.add_column(label, width=width)
         activity.display = False
+        files = self.query_one("#phase-files", DataTable)
+        files.add_column(PHASE_DETAIL_WORDS["file"], width=57)
+        files.add_column(PHASE_DETAIL_WORDS["bytes"], width=13)
+        files.display = False
+        self.query_one("#phase-docs-heading").display = False
+        self.query_one("#phase-docs").display = False
         ledger = self.query_one("#ledger", DataTable)
         ledger.add_columns("#", "Time", "Event", "Phase", "Detail")
         self.action_refresh()
@@ -370,14 +394,12 @@ class BuildctlTUI(App[None]):
             self.fingerprint = fingerprint
             self.call_from_thread(self.render_model, model)
         else:
-            self.call_from_thread(self.refresh_activity)
+            self.call_from_thread(self.refresh_phase_detail)
 
     @on(TabbedContent.TabActivated)
-    def refresh_activity(self) -> None:
-        if self.model and self.query_one(TabbedContent).active == "phases-tab":
-            row = self.query_one("#phases", DataTable).cursor_row
-            phases = self.model["phases"]
-            self.show_activity(phases[row]["number"] if row < len(phases) else None)
+    def refresh_phase_detail(self) -> None:
+        if self.query_one(TabbedContent).active == "phases-tab":
+            self.show_phase(self.query_one("#phases", DataTable).cursor_row)
 
     async def render_model(self, m: dict[str, Any]) -> None:
         first = self.model is None
@@ -559,35 +581,139 @@ class BuildctlTUI(App[None]):
                           key=str(p["number"]))
         if cursor is not None and cursor < table.row_count:
             table.move_cursor(row=cursor)
-        self.show_phase(cursor if cursor is not None else 0)
+        self.refresh_phase_detail()
 
     @on(DataTable.RowHighlighted, "#phases")
     def phase_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        self.show_phase(event.cursor_row)
+        if self.query_one(TabbedContent).active == "phases-tab":
+            self.show_phase(event.data_table.cursor_row)
 
     def show_phase(self, row: int) -> None:
-        if not self.model or row >= len(self.model["phases"]):
-            self.query_one("#phase-detail", Static).update("")
-            self.query_one("#phase-calls", Static).update("")
-            self.refresh_activity()
-            return
-        p = self.model["phases"][row]
-        ops = sorted(p["operations"], key=lambda o: o.get("started_at") or "")
-        lines = [f"{glyph(p['aspect'])} [b]{p['number']} · {escape(p['name'])}[/b]  [dim]{WORDS[p['aspect']]}[/dim]"]
-        track = steps_text(p)
-        if track:
-            lines.append(track)
+        phases = self.model["phases"] if self.model else []
+        phase = phases[row] if 0 <= row < len(phases) else None
+        lines = []
+        if phase:
+            aspect = phase["aspect"]
+            lines.append(f"{glyph(aspect)} [b]{phase['number']} · {escape(phase['name'])}[/b]  [dim]{WORDS[aspect]}[/dim]")
+            if track := steps_text(phase):
+                lines.append(track)
         self.query_one("#phase-detail", Static).update("\n".join(lines))
-        self.refresh_activity()
+        if self.model is None:
+            return
+        number = phase["number"] if phase else None
+        self.show_activity(number)
+        self.show_phase_findings(number)
+        self.show_phase_calls(phase["operations"] if phase else [])
+        self.show_phase_files(number)
+        self.show_phase_docs(number if phase and phase.get("documentation") not in (None, "off") else None)
+
+    def show_phase_findings(self, number: int | None) -> None:
+        current = self.model["current"]
+        if number is None:
+            review = None
+        elif current and current["number"] == number:
+            review = current["review"]
+        else:
+            review = self.build.phase_review(number)
+        findings = [f for f in (review or {}).get("findings", [])
+                    if f.get("status", "open") not in NON_BLOCKING_FINDING_STATUSES]
+        if not findings and number is not None:
+            findings = [f for f in self.model["findings"]["open"] if f.get("phase") == number]
+        lines = []
+        for finding in sorted(findings, key=lambda f: -SEVERITY.get(f["severity"], 0)):
+            location = finding["path"]
+            if finding.get("line"):
+                location += f":{finding['line']}"
+            lines.append(f"{finding['severity']}  {finding['claim']}\n  {location}")
+        self.query_one("#phase-findings", Static).update("\n".join(lines) or PHASE_DETAIL_WORDS["no_findings"])
+
+    def show_phase_calls(self, operations: list[dict[str, Any]]) -> None:
         lines = []
         status_aspect = {"completed": "clear", "started": "occupied", "unknown": "unknown", "failed": "danger"}
-        for op in ops:
-            lines.append(f"  {glyph(status_aspect.get(op['status'], 'pending'))} {op_words(op['kind']):<16} "
-                         f"{OP_STATUS_WORDS.get(op['status'], op['status']):<10} "
-                         f"[dim]{(op.get('output_digest') or '')[:12]}[/dim]")
-        if not ops:
-            lines.append("  [dim]No agent calls yet.[/dim]")
-        self.query_one("#phase-calls", Static).update("\n".join(lines))
+        for op in sorted(operations, key=lambda item: item.get("started_at") or ""):
+            status = op["status"]
+            call = f"  {glyph(status_aspect.get(status, 'pending'))} {escape(op_words(op['kind']))} · "
+            call += escape(OP_STATUS_WORDS.get(status, status))
+            details = []
+            if op.get("started_at"):
+                start = datetime.fromisoformat(op["started_at"])
+                end = datetime.fromisoformat(op["completed_at"]) if op.get("completed_at") else datetime.now(start.tzinfo)
+                seconds = max(0, int((end - start).total_seconds()))
+                hours, remainder = divmod(seconds, 3600)
+                minutes, seconds = divmod(remainder, 60)
+                duration = f"{hours}h {minutes:02}m" if hours else f"{minutes}m {seconds:02}s"
+                details.extend((start.astimezone().strftime("%H:%M:%S"), duration))
+            if digest := op.get("output_digest"):
+                details.append(escape(digest[:12]))
+            if details:
+                call += "  [dim]" + "  ".join(details) + "[/dim]"
+            lines.append(call)
+        self.query_one("#phase-calls", Static).update("\n".join(lines) or PHASE_DETAIL_WORDS["no_calls"])
+
+    def show_phase_files(self, number: int | None) -> None:
+        message = PHASE_DETAIL_WORDS["no_files"]
+        try:
+            files = self.build.phase_artifacts(number) if number is not None else []
+        except OSError:
+            files = []
+            message = "The files could not be listed. Try again in a moment."
+        empty = self.query_one("#phase-files-empty", Static)
+        empty.update(message)
+        empty.display = not files
+        table = self.query_one("#phase-files", DataTable)
+        table.display = bool(files)
+        if files == self.phase_files:
+            return
+        selected = self.phase_files[table.cursor_row]["path"] if table.cursor_row < len(self.phase_files) else None
+        self.phase_files = files
+        table.clear()
+        cursor = 0
+        for index, file in enumerate(files):
+            name = Text(" ".join(file["name"].splitlines()).replace("\t", " "), no_wrap=True)
+            name.truncate(57, overflow="ellipsis")
+            table.add_row(name, Text(f"{file['bytes']:,}", justify="right"), key=file["path"])
+            if file["path"] == selected:
+                cursor = index
+        if files:
+            table.move_cursor(row=cursor)
+
+    @on(DataTable.RowSelected, "#phase-files")
+    def open_phase_file(self, event: DataTable.RowSelected) -> None:
+        if event.row_key not in event.data_table.rows:
+            return
+        path = event.row_key.value
+        file = next(file for file in self.phase_files if file["path"] == path)
+        try:
+            text = self.build.read_artifact(file["path"])
+        except (OSError, Refused, ValueError):
+            text = "The file could not be read. It may have been cleaned up."
+        self.push_screen(ReadOnlyPane(file["name"], text))
+
+    def show_phase_docs(self, number: int | None) -> None:
+        body = self.query_one("#phase-docs", Static)
+        self.query_one("#phase-docs-heading").display = body.display = number is not None
+        if number is None:
+            body.update("")
+            return
+        try:
+            results = self.build.documentation(number)["results"]
+        except (OSError, Refused, ValueError):
+            body.update("The docs report could not be read. Try again in a moment.")
+            return
+        if not results:
+            body.update(PHASE_DETAIL_WORDS["no_docs"])
+            return
+        report = results[-1]
+        lines = [report["file"]]
+        if summary := report.get("summary"):
+            lines.append(summary)
+        if report.get("status") == "no_change" and report.get("reason"):
+            lines.append(report["reason"])
+        kinds = PHASE_DETAIL_WORDS["doc_change_kinds"]
+        for change in report.get("changes") or []:
+            kind = change.get("kind", "")
+            lines.append(" · ".join(part for part in (change["path"], kinds.get(kind, kind), change.get("reflects")) if part))
+        body.update("\n".join(lines))
 
     def show_activity(self, phase: int | None) -> None:
         rows, flags, message = [], [], ""

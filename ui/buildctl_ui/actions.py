@@ -23,7 +23,7 @@ from typing import Any
 from buildctl.buildctl import control_root_for
 from buildctl.supervisor.debate import OPERATOR_ANSWERS
 from buildctl.supervisor.evidence import EvidenceError, activity as evidence_activity, record_lines
-from buildctl.supervisor.inspect import audit_events, inspect
+from buildctl.supervisor.inspect import _artifacts, _latest_review, audit_events, inspect
 from buildctl.supervisor.phases import load_config
 from buildctl.supervisor.phaseview import documentation_detail
 from buildctl.supervisor.state import BuildState, StateStore
@@ -146,6 +146,12 @@ class Build:
 
     def audit(self, after: int = 0, limit: int = 500) -> list[dict[str, Any]]:
         return audit_events(self.control_root, after, limit)
+
+    def phase_artifacts(self, phase: int) -> list[dict[str, Any]]:
+        return _artifacts(self.control_root, phase)
+
+    def phase_review(self, phase: int) -> dict[str, Any] | None:
+        return _latest_review(self.control_root, phase)
 
     def read_artifact(self, path: str, limit: int = 200_000) -> str:
         """An artifact file, only from this build's artifacts directory."""

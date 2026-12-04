@@ -87,3 +87,19 @@ ACTIVITY_WORDS = {
     "truncated": "Showing the most recent rows.",
     "record": "Full record for this row",
 }
+
+
+# Shared by the terminal and web phase detail.
+PHASE_DETAIL_WORDS = {
+    "findings": "Findings",
+    "no_findings": "No open findings.",
+    "calls": "Agent calls",
+    "no_calls": "No agent calls yet.",
+    "files": "Files",
+    "file": "File",
+    "bytes": "Bytes",
+    "no_files": "The agents haven't written any files for this phase.",
+    "docs": "Docs",
+    "no_docs": "The docs writer hasn't reported yet.",
+    "doc_change_kinds": {"added": "added", "updated": "updated", "removed": "removed", "fixed_stale": "fixed stale"},
+}
