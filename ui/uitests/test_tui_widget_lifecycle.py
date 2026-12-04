@@ -1,5 +1,6 @@
 """Exercise terminal callbacks around widget teardown."""
 import asyncio
+from pathlib import Path
 from threading import Event
 import unittest
 from unittest.mock import Mock
@@ -20,7 +21,7 @@ class TerminalWidgetLifecycle(unittest.IsolatedAsyncioTestCase):
             def action_refresh(self):
                 pass
 
-        app = QuietApp(Mock())
+        app = QuietApp(Mock(repo=Path(__file__).parent))
         confirm = tui.Confirm({"label": "Confirm action", "summary": "Example action", "confirm": {"value": "example", "length": 0, "prompt": "Type example"}})
         decide = tui.Decide({"summary": "Example finding"})
         track = tui.ProgressTrack(None, {})
@@ -74,7 +75,7 @@ class TerminalWidgetLifecycle(unittest.IsolatedAsyncioTestCase):
                     finally:
                         finished.set()
 
-                app = self.tui.BuildctlTUI(Mock(model=read_model))
+                app = self.tui.BuildctlTUI(Mock(repo=Path(__file__).parent, model=read_model))
                 try:
                     async with app.run_test():
                         self.assertTrue(await asyncio.to_thread(started.wait, 5))

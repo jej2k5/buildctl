@@ -1363,7 +1363,8 @@ function render() {
   const caret = focused?.selectionStart;
   const view = m.draft ? viewDraft : { line: viewLine, stop: viewStop, phases: viewPhases, ledger: viewLedger, setup: viewSetup, plan: viewPlan, drafts: viewDrafts }[S.route.view] || viewPlan;
   const main = $("#main");
-  main.innerHTML = view(m);
+  const warning = m.checkout_warning ? `<p class="checkout-warning" role="alert">${esc(m.checkout_warning)}</p>` : "";
+  main.innerHTML = warning + view(m);
   S.newActivityRows.clear();
   for (const el of main.querySelectorAll("[data-w]")) el.style.width = `${Math.max(0.02, Number(el.dataset.w)) * 100}%`;
   for (const el of main.querySelectorAll("[data-cell]")) {

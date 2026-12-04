@@ -27,6 +27,7 @@ from textual.widgets import (Button, DataTable, Footer, Input, Label, RadioButto
 from buildctl.supervisor.review import NON_BLOCKING_FINDING_STATUSES, SEVERITY
 
 from .actions import Build, Refused
+from .cli import checkout_warning
 from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, HEARTBEAT_WORDS, OP_STATUS_WORDS, PHASE_DETAIL_WORDS, TREATMENT_WORDS,
                     VERDICT_WORDS,
                     config_source, event_words, op_words, step_words)
@@ -423,6 +424,7 @@ class BuildctlTUI(App[None]):
     .lever-title { width: 1fr; padding: 0 1; height: auto; }
     .lever-head Button { min-width: 18; }
     .conds { padding: 0 0 0 6; height: auto; }
+    #checkout-warning { height: auto; padding: 0 1; color: #f5a524; }
     #stop { padding: 1 2; height: auto; margin: 0 0 1 0; }
     #stop.danger { border: heavy #ff5a5f; }
     #stop.caution { border: heavy #f5a524; }
@@ -463,6 +465,9 @@ class BuildctlTUI(App[None]):
             yield Static(BRAND, id="brand")
             yield Static("", id="aspect")
             yield Static("", id="facts")
+        warning = checkout_warning(self.build.repo)
+        if warning:
+            yield Static(warning, id="checkout-warning", markup=False)
         with TabbedContent(initial="plan-tab"):
             with TabPane("Plan", id="plan-tab"):
                 yield VerticalScroll(id="plan-view")

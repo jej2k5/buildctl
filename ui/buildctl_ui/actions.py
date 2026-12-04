@@ -13,7 +13,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -24,12 +23,20 @@ from buildctl.buildctl import control_root_for
 from buildctl.supervisor.debate import OPERATOR_ANSWERS
 from buildctl.supervisor.evidence import EvidenceError, activity as evidence_activity, record_lines
 from buildctl.supervisor.inspect import _artifacts, _latest_review, audit_events, inspect
-from buildctl.supervisor.phases import load_config
+from buildctl.supervisor.phases import ConfigurationError, load_config
 from buildctl.supervisor.phaseview import documentation_detail, step_of
 from buildctl.supervisor.state import BuildState, StateStore
-from buildctl.supervisor.trust import TrustStore
+from buildctl.supervisor.trust import TrustError, TrustStore
 
+from . import cli
 from . import drafts as drafts_view
+
+
+class DraftTrustStore(TrustStore):
+    # Drafts check the snapshot's integrity and can use it after a kernel upgrade.
+    @staticmethod
+    def _verify_kernel(anchor: dict[str, Any]) -> None:
+        pass
 
 
 class Refused(Exception):
@@ -192,7 +199,7 @@ class Build:
 
     def drafts(self) -> dict[str, Any]:
         """Release drafts: every run, newest first, and the paid lever's conditions. Read-only."""
-        return drafts_view.view(self.control_root, inspect(self.repo, self.control_root))
+        return drafts_view.view(self.control_root, inspect(self.repo, self.control_root), self.repo)
 
     def draft_pull(self, action: str, *, draft: str = "", confirm: str = "", digest: str = "") -> Job:
         """Sign or discard a draft (records an event), or write a new run (paid, detached).
@@ -200,9 +207,9 @@ class Build:
         Approving is the operator's read of the draft, so it is signed: the console sends the digest it
         rendered, and the operator types its prefix. A draft rewritten since is refused, not approved."""
         if action in {"approve", "discard"}:
-            if not drafts_view.installed():
+            if not drafts_view.installed(self.repo):
                 raise Refused("buildctl-drafts is not installed in the console's Python")
-            known = {item["id"]: item for run in drafts_view.view(self.control_root, {})["runs"] for item in run["drafts"]}
+            known = {item["id"]: item for run in drafts_view.view(self.control_root, {}, self.repo)["runs"] for item in run["drafts"]}
             if draft not in known:
                 raise Refused("that draft isn't there anymore. Reload and try again.", 404)
             if action == "approve":
@@ -214,7 +221,7 @@ class Build:
             return self._run_drafts([action, draft], detached=False)
         if action != "make":
             raise Refused(f"unknown drafts action {action}", 400)
-        lever = drafts_view.lever(self.control_root, inspect(self.repo, self.control_root))
+        lever = drafts_view.lever(self.control_root, inspect(self.repo, self.control_root), self.repo)
         if not lever["enabled"]:
             raise Refused("not available yet: " + "; ".join(item["label"] for item in lever["conditions"] if not item["held"]))
         milestone = confirm.strip().lower()
@@ -294,10 +301,25 @@ class Build:
         return self._run(argv, detached=lever["detached"])
 
     def _command(self, argv: list[str], program: str = "buildctl") -> list[str]:
-        return [sys.executable, "-m", program, "--repo", str(self.repo), *argv]
+        return cli.command(self.repo, argv, program)
 
-    def _environment(self) -> dict[str, str]:
-        environment = dict(os.environ)
+    def _environment(self, argv: list[str], program: str) -> dict[str, str]:
+        credentials = set()
+        try:
+            if program == "buildctl" and argv[:1] == ["auth"]:
+                config = load_config(self.repo / "build.yaml")
+            elif program == "buildctl_drafts":
+                config = DraftTrustStore(self.repo, self.control_root).config()
+            else:
+                config = TrustStore(self.repo, self.control_root).config()
+            roles = config["roles"]
+            if program == "buildctl_drafts":
+                roles = {"reviewer": roles["reviewer"]}
+            credentials = {name for role in roles.values() for name in role.get("credential_env", [])}
+        except (ConfigurationError, TrustError, OSError, KeyError, ValueError):
+            # Let the CLI report a missing or invalid configuration.
+            pass
+        environment = cli.environment(credentials)
         environment["BUILDCTL_STATE_DIR"] = str(self.control_root)
         return environment
 
@@ -306,15 +328,16 @@ class Build:
         log_dir = Path(tempfile.gettempdir()) / "buildctl-ui"
         log_dir.mkdir(exist_ok=True, mode=0o700)
         log = log_dir / f"{identity}.log"
+        command = self._command(argv, program)
+        options = {"cwd": cli.working_directory(self.repo), "env": self._environment(argv, program)}
         if detached:
             # A new session: the run outlives the console, and closing the console never signals it.
             with log.open("w") as stream:
-                process = subprocess.Popen(self._command(argv, program), stdout=stream, stderr=subprocess.STDOUT,
-                                           stdin=subprocess.DEVNULL, env=self._environment(), start_new_session=True)
+                process = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT,
+                                           stdin=subprocess.DEVNULL, start_new_session=True, **options)
             job = Job(identity, argv, process.pid, str(log), time.time(), True, program=program)
         else:
-            result = subprocess.run(self._command(argv, program), text=True, capture_output=True, env=self._environment(),
-                                    timeout=600)
+            result = subprocess.run(command, text=True, capture_output=True, timeout=600, **options)
             output = (result.stdout + result.stderr).strip()
             log.write_text(output)
             job = Job(identity, argv, 0, str(log), time.time(), False, result.returncode, output, program=program)

@@ -9,6 +9,10 @@ buildctl-ui tui      # the same in the terminal
 
 Flags: `--port <n>` picks the web console's port on 127.0.0.1 (default any free port), `--no-open` prints the link instead of opening a browser, and `--demo [SCENARIO]` opens a synthetic build: `blocked` (the default), `checkpoint`, `ceiling`, `unknown`, `running`, `debate`, `docs`, `drafts` or `fresh`. See [Look around first](#demo). `--session NAME` opens a discovery draft, in the web console only; `tui` refuses it.
 
+Both UIs run CLI actions in isolated Python processes with a working folder outside the governed repository. They use the same `buildctl` package as the UI and look up optional `buildctl-drafts` and `buildctl-discover` packages in the UI's Python installation. They keep `BUILDCTL_STATE_DIR` and pass through settings the commands need, such as configured role credentials.
+
+If the UI itself loads `buildctl` from the governed repository, both surfaces show a warning about pins and approvals using the wrong version. Start the installed UI from another folder and pass `--repo <path>` to work on the same repository.
+
 ### What it shows {#console-views}
 
 | View | What it is for |
