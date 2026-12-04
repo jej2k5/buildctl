@@ -33,6 +33,7 @@ class Phase:
     allowed_paths: tuple[str, ...]
     # False switches the documentation step off for this phase (test-only or tooling changes).
     documentation: bool = True
+    specialists: tuple[str, ...] = ()
 
 
 class ConfigurationError(RuntimeError):
@@ -511,7 +512,8 @@ def phases_from(config: dict[str, Any], root: Path) -> list[Phase]:
                             tuple(meta["invariants"]), meta["claude_review_required"],
                             meta["debate_on_architecture_disagreement"], meta["max_remediation_attempts"],
                             meta["merge_policy"], tuple(meta["allowed_paths"]),
-                            item.get("documentation", True)))
+                            item.get("documentation", True),
+                            tuple(pick["name"] for pick in item.get("specialists", []))))
     return result
 
 

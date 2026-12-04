@@ -38,6 +38,7 @@ from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED
                                 ReviewValidationError, accumulate_findings,
                                 open_finding_obligations, operator_rulings, realign_findings_to_delta,
                                 reduce_review, strategic_findings, validate_review)
+from .supervisor.review_routing import coverage_gaps, review_outline, route_review
 from .supervisor import documentation, levers, requests, skills
 from .supervisor.documentation import DocumenterAdapter
 from .supervisor.operations import PaidOperation
@@ -580,6 +581,25 @@ class Supervisor:
             delta = self.git.attributed_delta(workspace, baseline, self._allowed_paths(phase, workspace, paths),
                                               base_sha=state.base_sha)
             evidence = self.git.review_evidence(workspace, delta, gate, base_sha=state.base_sha)
+            change_paths = [item["path"] for item in delta.changes]
+            routing = route_review(change_paths, getattr(phase, "specialists", ()),
+                                   self.config.get("specialists", {}))
+            gaps = coverage_gaps(delta.changes, evidence["coverage"], routing)
+            evidence["review_routing"] = routing
+            for item in evidence["coverage"]:
+                item["planned_reviewers"] = routing.get(item["path"], [])
+            evidence["review_outline"] = review_outline(self.git, workspace, evidence["changed_files"],
+                                                        state.base_sha or "")
+            attempt = state.phase_attempts[key]
+            next_review = state.semantic_review_attempts.get(key, 0) + 1
+            routing_path = paths["review"].with_name(f"REVIEW_ROUTING-{attempt}-{next_review}.json")
+            routing_path.write_text(json.dumps({
+                "attempt": attempt, "review": next_review, "delta_id": delta.digest,
+                "routing": routing, "coverage": evidence["coverage"], "outline": evidence["review_outline"],
+                "coverage_gaps": gaps,
+            }, indent=2, sort_keys=True) + "\n")
+            if gaps:
+                self._escalate(state, "REVIEW_COVERAGE_GAP", ", ".join(gaps))
             if doc_view is not None:
                 evidence["documentation"] = doc_view
             # Park the findings the reviewer could not adjudicate even if it tried — the

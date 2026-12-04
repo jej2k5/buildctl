@@ -618,11 +618,14 @@ def discrepancies(records: list[dict[str, Any]], changed: tuple[str, ...] | list
     return flags
 
 
-def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool) -> list[dict[str, Any]]:
+def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, attempt: int) -> list[dict[str, Any]]:
     entries = []
     for path in sorted((control_root / "artifacts" / f"phase-{phase}").glob("*.json")):
         name = path.name
+        if name.startswith("REVIEW_ROUTING-") and not name.startswith(f"REVIEW_ROUTING-{attempt}-"):
+            continue
         kind = next((label for prefix, label in (("GATE_RESULT", "gate"), ("REVIEW_RESULT", "review"),
+                                                 ("REVIEW_ROUTING-", "review_routing"),
                                                  ("DEBATE_DECISION", "operator_decision"),
                                                  ("DEBATE_TURN", "debate_turn"), ("DEBATE_", "debate"),
                                                  ("PHASE_RESULT", "implementer_result"),
@@ -631,7 +634,8 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool) 
         if kind is None:
             continue
         entry = {"file": name, "kind": kind, "sha256": digest(path.read_bytes()),
-                 "source": {"gate": "observed", "doc_gate": "observed", "operator_decision": "operator",
+                 "source": {"gate": "observed", "doc_gate": "observed", "review_routing": "observed",
+                            "operator_decision": "operator",
                             "debate": "human_run" if interactive_debate else "agent_reported"}
                  .get(kind, "agent_reported")}
         try:
@@ -651,6 +655,9 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool) 
             entry["status"] = value.get("status")
         if kind == "review":
             entry["verdict"] = value.get("verdict")
+        if kind == "review_routing":
+            entry.update({key: value[key] for key in ("attempt", "review", "delta_id", "routing")
+                          if key in value})
         entries.append(entry)
     return entries
 
@@ -689,7 +696,7 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
     return {"schema_version": MANIFEST_SCHEMA, "phase": phase, "code_commit": code_commit, "tree_hash": tree_hash,
             "base_sha": base_sha, "governance_sha": governance_sha, "previous_manifest_sha256": previous,
             "attempts": [{"attempt": number, "operations": operations} for number, operations in sorted(attempts.items())],
-            "artifacts": _artifact_entries(control_root, phase, interactive), "flags": flags, "signatures": []}
+            "artifacts": _artifact_entries(control_root, phase, interactive, attempt), "flags": flags, "signatures": []}
 
 
 def _trailers(message: str) -> dict[str, str]:

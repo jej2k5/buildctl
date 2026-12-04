@@ -43,7 +43,10 @@ class ClaudeAdapter:
                     "disposition_for_path_with_findings": FINDING_COVERAGE_DISPOSITION,
                     "disposition_for_deleted_path": DELETED_COVERAGE_DISPOSITION,
                     "disposition_for_matched_generated_path": REBUILT_COVERAGE_DISPOSITION,
-                    "coverage_obligations": evidence["coverage"],
+                    "coverage_obligations": [
+                        {key: value for key, value in item.items() if key != "planned_reviewers"}
+                        for item in evidence["coverage"]
+                    ],
                     # Findings from earlier reviews of this phase that are still blocking.
                     # Supervisor-held records: the reviewer must adjudicate each one, and
                     # can only do so by re-stating its exact path and claim_key.
@@ -58,6 +61,8 @@ class ClaudeAdapter:
         prompt += ("\nA changed_files entry whose content_encoding is `unified_diff` is a file too large to show "
                    "whole: its content is the diff against the phase base, with 40 lines of context. Review it "
                    "like any other path; you may Read the full file in the workspace.")
+        if "review_outline" in evidence:
+            prompt += untrusted("review_outline", json.dumps(evidence["review_outline"], indent=2))
         prompt += untrusted("supervisor_delta", evidence["diff"])
         prompt += untrusted("changed_files", json.dumps(evidence["changed_files"], indent=2))
         prompt += untrusted("gate_artifacts", json.dumps(evidence["gates"], indent=2))

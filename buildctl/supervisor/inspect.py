@@ -44,6 +44,8 @@ ESCALATIONS: dict[str, tuple[str, str]] = {
                        "Read the findings. Change the phase prompt, or decide yourself, then retry."),
     "GENERATED_FILE_MISMATCH": ("A declared generated file failed its rebuild check.",
                                 "Read the gate result, fix the generator or its inputs, then retry."),
+    "REVIEW_COVERAGE_GAP": ("Some changed files have no review assignment.",
+                            "Check the paths in the stop detail and the review routing artifact."),
     "UNREVIEWABLE_DELTA": ("The change has binary or very large files the reviewer can't read.",
                            "Change the phase so it only writes files a reviewer can read, then retry."),
     "DEBATE_REQUIRES_HUMAN": ("The review sent findings to a debate, and it waits for your ruling.",

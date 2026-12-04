@@ -23,7 +23,7 @@ from .safety import ensure_safe_relative
 STEP_NAMES = ("Implement", "Tests", "Docs", "Review", "Commit")
 # Stops that belong to one step whatever ran last.
 STOP_STEPS = {"DOC_SCOPE_VIOLATION": "Docs", "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "Docs",
-              "REVIEW_BLOCKED": "Review", "UNREVIEWABLE_DELTA": "Review",
+              "REVIEW_BLOCKED": "Review", "UNREVIEWABLE_DELTA": "Review", "REVIEW_COVERAGE_GAP": "Review",
               "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED": "Review", "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED": "Review",
               "DELTA_CHANGED_AFTER_REVIEW": "Commit"}
 STOP_WORDS = {"GENERATED_FILE_MISMATCH": "stopped: generated file failed its rebuild check",

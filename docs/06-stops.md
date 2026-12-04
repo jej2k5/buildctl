@@ -70,6 +70,12 @@ A declared output failed its rebuild check. The command failed, did not write th
 
 **Clear it:** read the gate result in `artifacts/phase-N/`. Fix the generator or its inputs and regenerate the file. If the declared command needs to change, update `build.yaml`, commit, and pin it with `buildctl trust init`. Then run `buildctl retry`.
 
+#### REVIEW_COVERAGE_GAP {#REVIEW_COVERAGE_GAP signal=danger}
+
+Buildctl stopped before review because some changed files had no covered assignment. The stop detail lists the affected paths.
+
+**Clear it:** check the full list in `REVIEW_ROUTING-<attempt>-<review>.json` in the phase artifacts. Report the routing failure with that artifact.
+
 #### UNREVIEWABLE_DELTA {#UNREVIEWABLE_DELTA signal=danger}
 
 With `claude_review_required` true, buildctl stops here for an undeclared binary file, a new text file over `limits.max_review_file_bytes`, or an edit to a large text file whose diff exceeds that limit. A diff within the limit goes to the reviewer. Declared generated files that match at the gate count as covered at any size. A failed rebuild stops at [GENERATED_FILE_MISMATCH](#GENERATED_FILE_MISMATCH) before review.
