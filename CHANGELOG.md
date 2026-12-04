@@ -15,6 +15,7 @@ Each release section says how it was made.
 - One combining review gives the phase verdict after the specialist reviews. The receipt records its cost and shows which findings it merged.
 - Picked specialists can brief the implementer from a read-only workspace. Buildctl reserves their costs up front and records each brief and any cut in the phase receipt.
 - Discovery proposes specialist rosters, phase picks, and briefs. The draft roadmap shows the estimated extra cost per phase.
+- Discovery checks specialist picks and rejects unused roster entries. Roadmap review flags briefs that loosen rules and missing security picks on phases that touch trust boundaries.
 
 ### Fixed
 

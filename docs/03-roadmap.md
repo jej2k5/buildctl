@@ -72,6 +72,8 @@ The estimate adds one review per pick, one combining review, and one implementer
 
 When you finalize, discovery writes the roster, picks, and briefs with the rest of the proposal. Commit and pin the result through the usual workflow.
 
+`buildctl-discover check` blocks unknown picks, picks without a reason, phases over `limits.max_specialists_per_phase`, and unused roster entries. The roadmap reviewer flags briefs that try to loosen rules as HIGH. It also raises a finding when a phase can touch authentication, the sandbox, secrets, networking or governance code and picks no security specialist. The draft session view shows the check failures and blocking review findings.
+
 ### Swapping the roles {#swap-roles}
 
 Either CLI can build and either can review. Swap them when one has hit its usage limit, or when you want the other program's judgment on the code. What each program needs depends on the program, not the role:

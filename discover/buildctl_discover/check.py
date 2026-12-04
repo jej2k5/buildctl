@@ -127,9 +127,14 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
     documents = list(cfg.get("governance_documents", []))
     defaults = {"required_files": [], "allowed_paths": [], "commands": [], "invariants": [],
                 "merge_policy": "auto", **cfg.get("phase_defaults", {})}
+    picked = set()
     for number, (item, entry) in enumerate(zip(state.phases, cfg["phases"])):
+        picks = entry.get("specialists", [])
+        picked.update(pick["name"] for pick in picks if isinstance(pick.get("name"), str))
         try:
-            extra_cost(cfg, entry.get("specialists", []))
+            extra_cost(cfg, picks)
+        except ConfigurationError:
+            pass  # validate already checks roster membership.
         except LimitExceeded as exc:
             fail("specialist_cost", f"Phase {number} ({item['id']}) could not estimate extra cost ({exc}). "
                  "Set the rates in the session base.",
@@ -139,6 +144,9 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
             if covered:
                 fail("allowed_paths", f"Phase {number} ({item['id']}) may change `{path}`, which covers governed "
                      f"`{covered}`. A phase that touches a governed file fails.", item["id"])
+
+    for name in sorted(state.specialists.keys() - picked):
+        fail("unused_specialist", f"No phase picks specialist `{name}`. Pick it where needed or remove it.", name)
 
     for question in state.questions.values():
         if question["status"] == "open":

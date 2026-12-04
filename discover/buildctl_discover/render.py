@@ -242,7 +242,7 @@ def roadmap_document(state: State, cfg: dict[str, Any]) -> str:
             picks = item.get("specialists", [])
             lines.append(f"- Phase {number}. {estimate_line(cfg, picks)}")
             for pick in picks:
-                lines.append(f"  - `{pick['name']}`. {pick['reason']}")
+                lines.append(f"  - `{pick.get('name')}`. {pick.get('reason') or 'No reason given.'}")
     return "\n".join(lines) + "\n"
 
 
