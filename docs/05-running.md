@@ -43,12 +43,17 @@ The build's state, the history log, the spending record, the pinned copy and eve
 | `heartbeat.json` | The running supervisor and its current step. |
 | `audit.jsonl` | The history log: every state change, each entry chained by hash to the one before. |
 | `costs.jsonl` | The spending record: one line per paid agent call, set aside against the budget. |
+| `usage.jsonl` | What each agent call reported about its cost and tokens, alongside its flat reservation. |
 | `trust.json` and `snapshot/` | What you pinned, and the read-only pinned copy of the pinned files. |
 | `isolation-conformance.json` | The last sandbox check. |
 | `artifacts/phase-N/` | The files the agents wrote: results, review reports, test results, debate turns, requests and decisions, and ADR proposals. |
 | `records/phase-N/` | The full record of each agent call, kept until you [prune it](#evidence). |
 | `repo.json` | The path of the repository this folder belongs to. |
 | `drafts/` | [Release drafts](#drafts) and demo recordings, one folder per run, with `costs.jsonl` for their spend and `events.jsonl` for approvals and discards. |
+
+Run `buildctl costs` to see how many calls ran in each phase, their flat reservations, the dollars agents reported, and token counts by CLI. Codex supplies token counts. Claude can also supply a dollar amount. Buildctl marks missing figures as not reported. The daily budget still uses the flat ledger.
+
+For phases without usage log entries, the command reads the full records that are still on disk. It names those phases and warns that pruned attempts are missing. New phase receipts mark usage as reported by the agent.
 
 ### What agents did {#evidence}
 

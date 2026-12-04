@@ -33,6 +33,7 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `inspect` | The full read model as one JSON document: state, phases and their specialist picks, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |
 | `audit --after <seq>` | Audit events after a sequence number, as JSON. `--limit` caps how many. `--request <id>` keeps only the events that request caused. |
 | `request show <id>` | What became of a `--request-id` request: `accepted`, or `terminal` with its outcome. Exits 1 with `not_accepted` if it never landed. Read-only; needs no trust. |
+| `costs` | Show call counts, flat reservations, reported dollars and tokens by phase, with totals. |
 | `evidence show <commit>` | Print a commit's receipt: every attempt, each agent call and its actions. Works on any clone with the branch. |
 | `evidence verify <commit>` | Check a commit's receipt on any clone: no sandbox, trust or state needed. Reports `verified`, `verified_with_flags`, `verified_by_tree`, `no_receipt` or `failed`, and what it did not prove. `--records <dir>` also checks full records against their hashes. |
 | `evidence prune --phase <n> --confirm <n>` | Delete a phase's full records. Its receipt stays, but its hashes then show only that a record existed. Nothing prunes automatically. |

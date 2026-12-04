@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .safety import matches_secret_pattern, redact
+from .usage import reported_usage
 
 EVIDENCE_BRANCH = "buildctl/evidence"
 EVIDENCE_REF = f"refs/heads/{EVIDENCE_BRANCH}"
@@ -246,7 +247,8 @@ class ClaudeAdapter(StreamAdapter):
         if kind == "result":
             self.final_seen = True
             self.result_text = event.get("result") if isinstance(event.get("result"), str) else None
-            self.usage = dict(event.get("usage") or {})
+            usage = event.get("usage")
+            self.usage = dict(usage) if isinstance(usage, dict) else {}
             if isinstance(event.get("total_cost_usd"), (int, float)):
                 self.usage["reported_cost_usd"] = event["total_cost_usd"]
             if event.get("is_error"):
@@ -446,7 +448,8 @@ def _clean_line(stream: str, line: str, labelled: dict[str, str]) -> tuple[str, 
 
 
 def stream_process(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float, record: AgentRecord,
-                   adapter: StreamAdapter, labelled: dict[str, str], stdin: Any = subprocess.DEVNULL) -> StreamResult:
+                   adapter: StreamAdapter, labelled: dict[str, str], stdin: Any = subprocess.DEVNULL,
+                   on_started: Callable[[], None] | None = None) -> StreamResult:
     """Run an agent, writing each line to its record as it arrives.
 
     Any failure to record kills the agent: paying for work nobody can later see is the outcome
@@ -455,6 +458,8 @@ def stream_process(command: list[str], *, cwd: Path, env: dict[str, str], timeou
     """
     process = subprocess.Popen(command, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, start_new_session=True)
+    if on_started is not None:
+        on_started()
     lines: "queue.Queue[tuple[str, str | None]]" = queue.Queue(maxsize=4096)
     readers = [threading.Thread(target=_reader, args=(stream, name, lines), daemon=True)
                for stream, name in ((process.stdout, "stdout"), (process.stderr, "stderr"))]
@@ -540,6 +545,14 @@ def read_record(path: Path) -> dict[str, Any]:
     header = rows[0].get("header", {}) if rows else {}
     footer = rows[-1].get("footer") if rows and rows[-1].get("stream") == "footer" else None
     return {"path": path, "rows": rows, "header": header, "footer": footer, "problem": problem, "head": previous}
+
+
+def usage_of(record: dict[str, Any]) -> StreamAdapter:
+    adapter = adapter_for(record["header"].get("command") or [""])
+    for row in record["rows"]:
+        if row["stream"] == "stdout":
+            adapter.feed(row["text"])
+    return adapter
 
 
 def actions_of(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -695,6 +708,7 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
             target, redacted = scrub(str(action["target"])[:TARGET_LIMIT], secrets)
             actions.append({"seq": action["seq"], "at": action["at"], "kind": action["kind"], "target": target,
                             "exit_code": action.get("exit_code"), "source": action["source"], "redacted": redacted})
+        adapter = usage_of(record)
         attempts.setdefault(header.get("attempt", 0), []).append({
             "operation": header.get("operation"), "role": header.get("role"), "cli": header.get("cli"),
             "binary_sha256": header.get("binary_sha256"), "prompt_sha256": header.get("prompt_sha256"),
@@ -704,6 +718,7 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
             "record_file": record["path"].name, "record_sha256": digest(record["path"].read_bytes()),
             "record_lines": len(record["rows"]), "unparsed_events": (footer or {}).get("unparsed_events", 0),
             "ledger_usd": charged.get(header.get("operation")), "actions": actions,
+            "reported_usage": reported_usage(adapter.name, adapter.usage),
             **({"assignment": header["assignment"]} if "assignment" in header else {}),
             **({"skills": header["skills"]} if header.get("skills") else {})})
     interactive = config.get("roles", {}).get("arbiter", {}).get("mode") == "interactive"
@@ -901,10 +916,7 @@ def activity(control_root: Path, phase: int, operation: str | None = None) -> di
         header, footer = record["header"], record["footer"]
         identity = path.stem
         actions = actions_of(record)
-        adapter = adapter_for(header.get("command") or [""])
-        for row in record["rows"]:
-            if row["stream"] == "stdout":
-                adapter.feed(row["text"])
+        adapter = usage_of(record)
         operations.append({
             "id": identity, "operation": header.get("operation"), "role": header.get("role"), "cli": header.get("cli"),
             "attempt": header.get("attempt"), "started_at": header.get("started_at"),

@@ -16,6 +16,7 @@ from .auth import cleanup_staged_auth, stage_codex_auth
 from . import skills as skill_set
 from .evidence import (EvidenceStore, RecordIncomplete, adapter_for, digest_path, known_secret, read_record,
                        stream_process)
+from .usage import UsageLog
 
 
 class AgentError(RuntimeError):
@@ -162,9 +163,9 @@ def workspace_digest(workspace: Path) -> str:
 class RoleRunner:
     def __init__(self, config: dict[str, Any], backend: IsolationBackend,
                  context: IsolationContext, runner: Callable[..., Any] = subprocess.run,
-                 evidence: EvidenceStore | None = None):
+                 evidence: EvidenceStore | None = None, usage: UsageLog | None = None):
         self.config, self.backend, self.context, self.runner = config, backend, context, runner
-        self.evidence = evidence
+        self.evidence, self.usage = evidence, usage
 
     def run(self, role: str, prompt: str, output: Path, timeout: float,
             credentials: dict[str, str] | None = None, debate: bool = False,
@@ -267,14 +268,31 @@ class RoleRunner:
                     if staged_codex:
                         env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
                 env = suppress_ephemeral_artifacts(env)
+                usage_log = self.usage
+                collect_usage = usage_log is not None and output in usage_log.operations
+
+                def save_usage(cli: str, usage: Any) -> None:
+                    if collect_usage:
+                        try:
+                            usage_log.append(output, role, cli, usage)
+                        except OSError as exc:
+                            raise RecordIncomplete(f"cannot write usage.jsonl: {exc.strerror}") from exc
+
                 if self.evidence is not None:
                     return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
                                               agent_output, labelled, secrets, before_digest, offered,
-                                              prompt_file=prompt_file)
+                                              prompt_file=prompt_file, save_usage=save_usage)
                 # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
                 with open_stdin(prompt_file) as stdin:
-                    completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
-                                            timeout=max(0.01, timeout), env=env, stdin=stdin)
+                    try:
+                        completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
+                                                timeout=max(0.01, timeout), env=env, stdin=stdin)
+                    except subprocess.TimeoutExpired as exc:
+                        if collect_usage:
+                            _save_unrecorded_usage(launched, exc.stdout, labelled, save_usage)
+                        raise
+                if collect_usage:
+                    _save_unrecorded_usage(launched, completed.stdout, labelled, save_usage)
             combined = completed.stdout + completed.stderr
             exposed = classify_secret_exposure(combined, labelled)
             if exposed:
@@ -304,13 +322,28 @@ class RoleRunner:
                       env: dict[str, str], timeout: float, agent_output: Path, labelled: dict[str, str],
                       secrets: list[str], before_digest: str | None,
                       offered: list[dict[str, Any]] | None = None,
-                      prompt_file: Path | None = None) -> dict[str, Any]:
+                      prompt_file: Path | None = None,
+                      save_usage: Callable[[str, Any], None] | None = None) -> dict[str, Any]:
         """The same contract as the blocking launch, with every line recorded as it arrives."""
         adapter = adapter_for(configured)
         record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered)
-        with open_stdin(prompt_file) as stdin:
-            result = stream_process(command, cwd=self.context.workspace, env=env, timeout=max(0.01, timeout),
-                                    record=record, adapter=adapter, labelled=labelled, stdin=stdin)
+        started = False
+
+        def mark_started() -> None:
+            nonlocal started
+            started = True
+
+        try:
+            with open_stdin(prompt_file) as stdin:
+                result = stream_process(command, cwd=self.context.workspace, env=env, timeout=max(0.01, timeout),
+                                        record=record, adapter=adapter, labelled=labelled, stdin=stdin,
+                                        on_started=mark_started)
+        finally:
+            if not started:
+                record.abandon()
+                record.path.unlink()
+            elif save_usage is not None:
+                save_usage(adapter.name, adapter.usage)
         closed = {"file": record.path.name, "sha256": digest_path(record.path),
                   "lines": record.sequence + 1, "operation": self.evidence.operation[0]}
         if offered:
@@ -344,6 +377,23 @@ class RoleRunner:
         if before_digest is not None and workspace_digest(self.context.workspace) != before_digest:
             raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
         return load_structured(agent_output, role.upper())
+
+
+def _save_unrecorded_usage(configured: list[str], stdout: str | bytes | None,
+                           labelled: dict[str, str], save: Callable[[str, Any], None]) -> None:
+    adapter = adapter_for(configured)
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode(errors="replace")
+    if adapter.has_final_event and stdout and not known_secret(stdout, labelled):
+        final_event = {"claude": "result", "codex": "turn.completed"}[adapter.name]
+        for line in stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == final_event:
+                adapter.feed(line)
+    save(adapter.name, adapter.usage)
 
 
 def prompt_on_stdin(configured: list[str]) -> tuple[list[str], bool]:

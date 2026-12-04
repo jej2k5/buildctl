@@ -21,6 +21,7 @@ from .supervisor.auth import AuthPreflight, AuthenticationRequired, HostAuthUnsu
 from .supervisor.budget import BudgetLedger, LimitExceeded, configured_cost
 from .supervisor.claude import ClaudeAdapter
 from .supervisor.codex import CodexAdapter
+from .supervisor.cost_report import print_costs
 from .supervisor.debate import (OPERATOR_ANSWERS, DebateAdapter, DebateRequiresHuman, debate_mode, max_turns, operator_result,
                                 outcome as debate_outcome, side_for_turn, transcript_entry, turn_prompt,
                                 validate_debate_result, validate_turn, write_adr)
@@ -52,6 +53,7 @@ from .supervisor.safety import digest_file, purge_ephemeral_artifacts, redact
 from .supervisor.state import (ApprovalRequirement, BuildState, DebateDecision, ExtraAttemptGrant, Operation,
                                StateConflict, StateStore, SupervisorLocked, now, request_scope)
 from .supervisor.trust import TrustError, TrustStore
+from .supervisor.usage import UsageLog
 
 
 # Bounded length for redacted provider diagnostics persisted to trusted state.
@@ -124,6 +126,7 @@ class Supervisor:
         self.config["_skill_modes"] = self.anchor.get("skill_modes", {})
         self.git = GitManager(self.root, self.config, runner)
         self.budget = BudgetLedger(self.control_root, self.config["limits"]["max_daily_cost_usd"])
+        self.usage = UsageLog(self.budget)
         self.runner = runner
         self.evidence = EvidenceStore(self.control_root) if recording_enabled(self.config) else None
 
@@ -552,7 +555,8 @@ class Supervisor:
             baseline_path.write_text(json.dumps(self.git.manifest(workspace), sort_keys=True))
         baseline = json.loads(baseline_path.read_text())
         context = IsolationContext("implementer", workspace, self.control_root, self.root)
-        role_runner = RoleRunner(self.config, self.backend, context, self.runner, self.evidence)
+        role_runner = RoleRunner(self.config, self.backend, context, self.runner, self.evidence,
+                                 usage=getattr(self, "usage", None))
         codex, claude = CodexAdapter(role_runner, self.snapshot), ClaudeAdapter(role_runner, self.snapshot)
         debate = DebateAdapter(role_runner, self.snapshot, self.config)
         documenter = DocumenterAdapter(role_runner, self.snapshot)
@@ -941,7 +945,8 @@ class Supervisor:
             if self.evidence is not None:
                 record = EvidenceStore(self.control_root, operation=(operation_id, phase.number, attempt),
                                        assignment=f"specialist:{name}")
-            brief_runner = RoleRunner(self.config, self.backend, context, self.runner, record)
+            brief_runner = RoleRunner(self.config, self.backend, context, self.runner, record,
+                                      usage=getattr(self, "usage", None))
             operation = self._start_agent_operation(state, phase, operation_id, kind, paid, output,
                                                     "implementer", context.workspace)
             briefs[name] = self._finish_agent_operation(
@@ -1006,8 +1011,9 @@ class Supervisor:
                 if self.evidence is not None:
                     record = EvidenceStore(self.control_root, operation=(operation_id, phase.number, attempt),
                                            assignment=call.evidence["review_assignment"])
-                adapter = ClaudeAdapter(RoleRunner(self.config, self.backend, context, self.runner, record),
-                                         self.snapshot)
+                review_runner = RoleRunner(self.config, self.backend, context, self.runner, record,
+                                           usage=getattr(self, "usage", None))
+                adapter = ClaudeAdapter(review_runner, self.snapshot)
                 operation = self._start_agent_operation(state, phase, operation_id, call.kind, call.paid_operation,
                                                         call.output, "reviewer", call.workspace)
                 started.append((call, adapter, operation, record))
@@ -1087,6 +1093,8 @@ class Supervisor:
         self.store.event(state, "operation_started", operation=operation_id,
                          paid_operation=paid_operation.value, role=role_name,
                          network_allowed=self.config["roles"][role_name]["network"])
+        if hasattr(self, "usage"):
+            self.usage.operations[output] = (phase.number, operation_id)
         return operation
 
     def _finish_agent_operation(self, state: BuildState, phase: Phase, operation: Operation, output: Path,
@@ -1097,6 +1105,8 @@ class Supervisor:
             try:
                 result = function()
             finally:
+                if hasattr(self, "usage"):
+                    self.usage.operations.pop(output, None)
                 self._heartbeat_step(phase.number, "process-result")
                 if records is not None:
                     while records.closed:
@@ -1625,6 +1635,7 @@ def parser() -> argparse.ArgumentParser:
     bootstrap = commands.add_parser("bootstrap")
     commands.add_parser("start")
     run = commands.add_parser("run"); run.add_argument("--until")
+    commands.add_parser("costs", help="show flat reservations and agent-reported usage by phase")
     commands.add_parser("status"); commands.add_parser("pause"); commands.add_parser("resume")
     retry = commands.add_parser("retry"); retry.add_argument("--authorize-extra-attempt", action="store_true")
     retry.add_argument("--nonce")
@@ -1849,6 +1860,9 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
     if args.command == "audit":
         print(json.dumps(audit_events(control_root, args.after, args.limit, request=args.request),
                          indent=2, sort_keys=True)); return 0
+    if args.command == "costs":
+        print_costs(control_root)
+        return 0
     if args.command == "request":
         return request_command(args, control_root)
     if args.command == "evidence":

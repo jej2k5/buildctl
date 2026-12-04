@@ -7,6 +7,8 @@ Each release section says how it was made.
 
 ### Added
 
+- `buildctl costs` shows flat reservations and agent-reported dollars and tokens by phase. New phase receipts include reported usage.
+
 - Buildctl validates and pins specialist rosters and briefs. `inspect` and `validate` show the specialists picked for each phase.
 
 - Buildctl records planned specialist assignments in review receipts, checks that every changed file has an assignment, and gives the reviewer a change outline.
