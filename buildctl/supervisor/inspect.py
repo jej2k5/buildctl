@@ -19,7 +19,8 @@ from . import levers as lever_rules
 from .audit import AuditChain
 from .budget import BudgetLedger, LimitExceeded
 from .debate import side_for_turn
-from .evidence import _printable, receipts_state, recording_enabled
+from .evidence import _printable, last_output_at, receipts_state, recording_enabled
+from .heartbeat import FILENAME as HEARTBEAT_FILENAME
 from .isolation import IsolationError, production_backend, require_fresh_conformance
 from .kernel import kernel_identity
 from .phases import ConfigurationError, load_config, merged_metadata
@@ -143,6 +144,64 @@ def _lock(control_root: Path, status: str) -> dict[str, Any]:
             alive = False
     return {"pid": pid, "host": value.get("host"), "at": value.get("at"), "alive": alive,
             "held": alive and status == "running"}
+
+
+def _heartbeat_time(value: Any) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("expected a timestamp")
+    stamp = datetime.fromisoformat(value)
+    if stamp.utcoffset() is None:
+        raise ValueError("expected a timestamp with a time zone")
+    return stamp
+
+
+def _process_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def read_heartbeat(control_root: Path, *, now: datetime | None = None,
+                   recording: bool = False) -> dict[str, Any]:
+    """Read the supervisor signal without acquiring the state lock."""
+    try:
+        data = json.loads((control_root / HEARTBEAT_FILENAME).read_text())
+        if not isinstance(data, dict):
+            raise ValueError("expected a heartbeat object")
+        at = _heartbeat_time(data["at"])
+        started_at = _heartbeat_time(data["step_started_at"])
+        pid, phase, step = data["pid"], data["phase"], data["step"]
+        if (type(pid) is not int or pid <= 0 or (phase is not None and type(phase) is not int)
+                or not isinstance(step, str) or not step or started_at > at):
+            raise ValueError("invalid heartbeat fields")
+    except FileNotFoundError:
+        return {"status": "absent"}
+    except (OSError, ValueError, KeyError):
+        return {"status": "stopped_responding"}
+
+    now = now if now is not None else datetime.now(timezone.utc)
+    result = {"at": data["at"], "pid": pid, "phase": phase, "step": step,
+              "step_started_at": data["step_started_at"]}
+    if not 0 <= (now - at).total_seconds() < 15 or not _process_alive(pid):
+        return {**result, "status": "stopped_responding"}
+
+    activity_at = started_at
+    activity = [data.get("gate_output_at")]
+    if recording and phase is not None:
+        activity.append(last_output_at(control_root, phase))
+    for value in activity:
+        try:
+            output_at = _heartbeat_time(value)
+        except ValueError:
+            continue
+        if activity_at <= output_at <= now:
+            activity_at = output_at
+    status = "quiet" if (now - activity_at).total_seconds() > 300 else "working"
+    return {**result, "status": status, "last_activity_at": activity_at.isoformat()}
 
 
 def audit_events(control_root: Path, after: int = 0, limit: int = 500,
@@ -410,6 +469,7 @@ def inspect(repo: Path, control_root: Path, runner: Callable[..., Any] = subproc
         "evidence": {"recording": recording_enabled(config or {}),
                      "push": bool((config or {}).get("git", {}).get("push")), **receipts_state(repo, runner, (config or {}).get("git", {}).get("remote", "origin"))},
         "trust": trust, "isolation": isolation, "audit": audit, "budget": budget, "lock": lock,
+        "heartbeat": read_heartbeat(control_root, recording=recording_enabled(config or {})),
         "bootstrapped": bootstrapped, "state_error": state_error,
         "state": {"status": state.status, "generation": state.generation, "current_phase": state.current_phase,
                   "phase_step": state.phase_step, "completed_phases": state.completed_phases,

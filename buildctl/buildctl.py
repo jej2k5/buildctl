@@ -27,6 +27,7 @@ from .supervisor.evidence import (EvidenceBranch, EvidenceError, EvidenceStore, 
 from .supervisor.inspect import audit_events, inspect as inspect_build
 from .supervisor.gates import MechanicalGates, write_gate_result
 from .supervisor.generated import STOP_CODE as GENERATED_FILE_MISMATCH
+from .supervisor.heartbeat import Heartbeat
 from .supervisor.git import Delta, GitManager, GitSafetyError
 from .supervisor.isolation import (FakeIsolationBackend, IsolationBackend, IsolationContext,
                                    IsolationError, conformance_record, production_backend,
@@ -79,6 +80,7 @@ def record_repository(control_root: Path, repo: Path) -> None:
 
 class Supervisor:
     evidence: EvidenceStore | None = None
+    _heartbeat: Heartbeat | None = None
 
     def __init__(self, root: Path, *, dry_run: bool = False, runner: Any = subprocess.run,
                  backend: IsolationBackend | None = None, control_root: Path | None = None,
@@ -426,24 +428,36 @@ class Supervisor:
             state.status = "running"
             state.started_at = state.started_at or now()
             self.store.save(state, expected_generation=state.generation)
-            try:
-                for phase in selected:
-                    self._run_phase(state, phase)
-                done = {phase.number for phase in self.phases} <= set(state.completed_phases)
-                state.status = "complete" if done else "idle"
-                self.store.save(state, expected_generation=state.generation)
-            except HumanEscalation:
-                raise
-            except Exception as exc:
-                state.status = "failed"
-                state.escalation_code = "UNEXPECTED_FAILURE"
-                state.escalation_detail = redact(str(exc), limit=500)
-                if state.current_phase is not None:
-                    state.last_failure = {"phase": state.current_phase,
-                                          "attempt": state.phase_attempts.get(str(state.current_phase)),
-                                          "code": state.escalation_code, "detail": state.escalation_detail}
-                self.store.event(state, "phase_failed", code=state.escalation_code)
-                raise
+            with Heartbeat(self.store.directory, state.current_phase) as heartbeat:
+                self._heartbeat = heartbeat
+                try:
+                    self._run_selected(state, selected)
+                finally:
+                    self._heartbeat = None
+
+    def _run_selected(self, state: BuildState, selected: list[Phase]) -> None:
+        try:
+            for phase in selected:
+                self._run_phase(state, phase)
+            done = {phase.number for phase in self.phases} <= set(state.completed_phases)
+            state.status = "complete" if done else "idle"
+            self.store.save(state, expected_generation=state.generation)
+        except HumanEscalation:
+            raise
+        except Exception as exc:
+            state.status = "failed"
+            state.escalation_code = "UNEXPECTED_FAILURE"
+            state.escalation_detail = redact(str(exc), limit=500)
+            if state.current_phase is not None:
+                state.last_failure = {"phase": state.current_phase,
+                                      "attempt": state.phase_attempts.get(str(state.current_phase)),
+                                      "code": state.escalation_code, "detail": state.escalation_detail}
+            self.store.event(state, "phase_failed", code=state.escalation_code)
+            raise
+
+    def _heartbeat_step(self, phase: int, step: str) -> None:
+        if self._heartbeat is not None:
+            self._heartbeat.step(phase, step)
 
     @staticmethod
     def _prior_failure(state: BuildState, phase: Phase) -> str | None:
@@ -455,6 +469,7 @@ class Supervisor:
                 f"{redact(str(failure.get('detail') or ''), limit=500)}")
 
     def _run_phase(self, state: BuildState, phase: Phase) -> None:
+        self._heartbeat_step(phase.number, "prepare")
         key = str(phase.number)
         if state.current_phase != phase.number:
             state.current_phase, state.phase_step = phase.number, "pending"
@@ -536,7 +551,8 @@ class Supervisor:
             python=self.config.get("python"), snapshot=self.snapshot,
             generated_entries=generated_entries, baseline=baseline,
             allowed_paths=self._allowed_paths(phase, workspace, paths) if generated_entries else (),
-            read_base=lambda path: self.git.base_file(state.base_sha or "", path))
+            read_base=lambda path: self.git.base_file(state.base_sha or "", path),
+            watch_output=self._heartbeat.watch_output if self._heartbeat is not None else None)
         doc_feedback: str | None = None  # review findings for the documenter, set by a docs-only REMEDIATE
         while True:
             remediation = state.remediation_attempts.get(key, 0)
@@ -705,6 +721,7 @@ class Supervisor:
                          if not held]
                 self._escalate(state, "ADVANCE_PRECONDITIONS_UNMET", ", ".join(unmet))
             self._escalate(state, "REVIEW_BLOCKED", transition.rationale)
+        self._heartbeat_step(phase.number, "commit")
         publication_delta = self.git.attributed_delta(workspace, baseline, self._allowed_paths(phase, workspace, paths))
         if publication_delta.digest != delta.digest:
             self._escalate(state, "DELTA_CHANGED_AFTER_REVIEW", "what would be committed doesn't match what the reviewer saw")
@@ -805,6 +822,7 @@ class Supervisor:
             self.store.event(state, "agent_record_closed", **self.evidence.closed.pop(0))
 
     def _finish_phase(self, state: BuildState, phase: Phase, branch: str) -> None:
+        self._heartbeat_step(phase.number, "publish")
         publication = self.git.publish(phase)
         if phase.number not in state.completed_phases:
             state.completed_phases.append(phase.number)
@@ -824,6 +842,7 @@ class Supervisor:
             return json.loads(Path(operation.output_path or output).read_text())
         if operation and operation.status in {"started", "unknown"}:
             self._escalate(state, "UNKNOWN_EXTERNAL_OPERATION", operation_id)
+        self._heartbeat_step(phase.number, kind)
         # A debate turn names its speaker: either side may take a turn.
         role_name = role or {PaidOperation.IMPLEMENTATION: "implementer", PaidOperation.REMEDIATION: "implementer",
                              PaidOperation.REVIEW: "reviewer", PaidOperation.DEBATE: "arbiter",
@@ -854,6 +873,7 @@ class Supervisor:
             try:
                 result = function(self._remaining_seconds(state))
             finally:
+                self._heartbeat_step(phase.number, "process-result")
                 self._note_closed_records(state)
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
@@ -955,7 +975,9 @@ class Supervisor:
         operation = Operation(operation_id, "gate", phase.number, status="started", output_path=str(output), started_at=now())
         state.operations[operation_id] = operation
         self.store.event(state, "operation_started", operation=operation_id)
+        self._heartbeat_step(phase.number, kind)
         result = gate_runner.run(phase, self._remaining_seconds(state))
+        self._heartbeat_step(phase.number, "process-result")
         value = {"passed": result.passed, "details": result.details}
         write_gate_result(output, result, self._metadata(state))
         operation.status, operation.output_digest, operation.completed_at = "completed", digest_file(output), now()
@@ -1181,6 +1203,7 @@ class Supervisor:
         state.operations[operation_id] = operation
         self.store.event(state, "operation_started", operation=operation_id)
         workspace = Path(state.workspace or "")
+        self._heartbeat_step(phase.number, kind)
         acceptance = gate_runner.run(phase, self._remaining_seconds(state))
         after = self.git.manifest(workspace)
         changed = sorted({path for path, digest in after.items() if baseline.get(path) != digest}
@@ -1195,6 +1218,7 @@ class Supervisor:
             return shown.stdout if shown.returncode == 0 else None
 
         docs = documentation.run_gates(workspace, self.config, result, changed, base_text)
+        self._heartbeat_step(phase.number, "process-result")
         value = {"passed": acceptance.passed and docs["passed"],
                  "acceptance": {"passed": acceptance.passed, "details": acceptance.details},
                  "documentation": docs}

@@ -924,6 +924,24 @@ def _read_cached(path: str, size: int, mtime: int) -> dict[str, Any]:
     return _cache[key]
 
 
+def last_output_at(control_root: Path, phase: int) -> str | None:
+    """The latest recorded stdout or stderr line, excluding record headers and footers."""
+    latest = None
+    for path in _record_files(control_root, phase):
+        try:
+            stat = path.stat()
+            record = _read_cached(str(path), stat.st_size, stat.st_mtime_ns)
+        except (OSError, ValueError):
+            continue
+        for row in reversed(record["rows"]):
+            if row.get("stream") in ("stdout", "stderr"):
+                stamp = row.get("at")
+                if isinstance(stamp, str) and (latest is None or stamp > latest):
+                    latest = stamp
+                break
+    return latest
+
+
 def record_lines(control_root: Path, phase: int, record: str, seq: int, context: int = 0) -> list[dict[str, Any]]:
     """The full record around one row. `record` names a file in the phase's directory, nothing else."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+", record):

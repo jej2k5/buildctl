@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import locale
 import os
 import re
 import subprocess
@@ -9,9 +10,10 @@ import sys
 import time
 import tempfile
 import tomllib
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable
 
 from . import generated
 from .isolation import IsolationBackend, IsolationContext, sanitized_environment
@@ -228,8 +230,10 @@ class MechanicalGates:
                  generated_entries: list[dict[str, Any]] | None = None,
                  baseline: dict[str, str] | None = None,
                  allowed_paths: tuple[str, ...] = (),
-                 read_base: Callable[[str], bytes] | None = None):
+                 read_base: Callable[[str], bytes] | None = None,
+                 watch_output: Callable[..., AbstractContextManager[None]] | None = None):
         self.workspace, self.control_root, self.authoritative_repo = workspace, control_root, authoritative_repo
+        self.watch_output = watch_output
         self.backend, self.runner = backend, runner
         # build.yaml's `python` section, and the trusted snapshot its constraints file is read from.
         self.python, self.snapshot = python or {}, snapshot
@@ -455,8 +459,7 @@ class MechanicalGates:
         if source_workspace is not None:
             env["PYTHONPATH"] = str(workspace / "src")
         try:
-            completed = self.runner(command, cwd=workspace, text=True, capture_output=True,
-                                    timeout=max(0.01, remaining), env=env)
+            completed = self._capture_command(command, workspace, runtime, max(0.01, remaining), env)
         except subprocess.TimeoutExpired:
             return {**result, "output": "TIMEOUT"}
         except OSError as exc:
@@ -467,6 +470,23 @@ class MechanicalGates:
         if contains_secret(raw):
             return {**result, "output": "[REDACTED: secret-like output]"}
         return {**result, "passed": completed.returncode == 0, "output": redact(raw, limit=2000)}
+
+    def _capture_command(self, command: list[str], workspace: Path, runtime: Path, timeout: float,
+                         env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        if self.watch_output is None or self.runner is not subprocess.run:
+            return self.runner(command, cwd=workspace, text=True, capture_output=True, timeout=timeout, env=env)
+        with (tempfile.TemporaryFile(dir=runtime) as stdout, tempfile.TemporaryFile(dir=runtime) as stderr,
+              self.watch_output(stdout, stderr)):
+            completed = self.runner(command, cwd=workspace, stdout=stdout, stderr=stderr, timeout=timeout, env=env)
+            return subprocess.CompletedProcess(command, completed.returncode,
+                                               _captured_text(stdout), _captured_text(stderr))
+
+
+def _captured_text(stream: BinaryIO) -> str:
+    stream.seek(0)
+    # Match subprocess.run(text=True) decoding and universal newlines.
+    encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
+    return stream.read().decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _resolve_command(argv: list[str], interpreter: Path | None,

@@ -7,6 +7,8 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Added
 
+- The supervisor writes a heartbeat during builds. `buildctl inspect` reports whether the supervisor is working, quiet, stopped responding, or absent.
+
 - The terminal Phases tab shows open findings, agent call timing, readable files, and the docs writer's report.
 - The terminal Phases tab shows what agents did. Press Enter on a feed row to read its full record.
 - Gates rebuild changed generated files offline and stop if the output differs or the command fails to write it.
