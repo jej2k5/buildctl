@@ -12,9 +12,10 @@ from typing import Any
 from rich.markup import escape
 from rich.text import Text
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, ScreenStackError
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.timer import Timer
@@ -499,8 +500,13 @@ class BuildctlTUI(App[None]):
 
     @on(TabbedContent.TabActivated)
     def refresh_phase_detail(self) -> None:
-        if self.query_one(TabbedContent).active == "phases-tab":
-            self.show_phase(self.query_one("#phases", DataTable).cursor_row)
+        try:
+            if self.query_one(TabbedContent).active != "phases-tab":
+                return
+            table = self.query_one("#phases", DataTable)
+        except (NoMatches, ScreenStackError):
+            return
+        self.show_phase(table.cursor_row)
 
     async def render_model(self, m: dict[str, Any]) -> None:
         first = self.model is None
@@ -687,7 +693,11 @@ class BuildctlTUI(App[None]):
 
     @on(DataTable.RowHighlighted, "#phases")
     def phase_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        if self.query_one(TabbedContent).active == "phases-tab":
+        try:
+            tabs = self.query_one(TabbedContent)
+        except (NoMatches, ScreenStackError):
+            return
+        if tabs.active == "phases-tab":
             self.show_phase(event.data_table.cursor_row)
 
     def show_phase(self, row: int) -> None:
