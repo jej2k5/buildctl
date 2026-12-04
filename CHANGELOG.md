@@ -7,6 +7,8 @@ Each release section says how it was made.
 
 ### Added
 
+- Added a seeded-bug benchmark that compares generalist and specialist reviews with the Claude Code prompt cache on and off. The report uses agent-reported costs.
+
 - The web console and terminal UI show specialist picks and briefs, review routing, carried reviews, and recorded call costs. The Stop view can approve extra phase spending.
 
 - Specialist reviews share a prompt prefix and carry unchanged assignments forward after fixes. Receipts show which reviews ran and which carried over. `buildctl status` shows the round's estimate, usage records prompt bytes, and Claude Code reviewers can disable the prompt cache.

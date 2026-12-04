@@ -122,6 +122,8 @@ After a fix, buildctl checks routing coverage and runs the combining review agai
 
 The combining reviewer checks dependencies between assigned areas and gives the phase verdict. The verdict goes through the usual checks for findings, coverage and approvals. Buildctl merges duplicate findings by `claim_key` in the combined report and lists their authors in the receipt. Each original finding stays linked to its author for debate and follow-up.
 
+The source checkout includes a seeded-bug benchmark at `benchmarks/specialists/README.md`. It compares a generalist review with specialist and combining reviews with Claude Code prompt caching on and off. Run `python scripts/benchmark_specialists.py --spend` to authorize the paid calls. The report shows bugs caught and dollars per bug using the agent-reported usage log.
+
 **Checking one.** `buildctl evidence verify <commit>` works on any clone with the branch. It proves the receipt matches the commit, links to the receipt before it and, given the full record, matches that too. After a squash merge it falls back to matching the commit's tree and says so.
 
 It does not prove that an agent's report is true or complete, that a receipt was not rewritten before you received it, or why an agent did anything. Receipts are not signed yet. Anyone with your machine can rewrite the branch and the history log.

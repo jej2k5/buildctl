@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "limits": {
+    "max_phase_attempts": 1,
+    "max_review_format_attempts": 1,
+    "max_semantic_review_attempts": 1,
+    "max_debate_rounds": 1,
+    "max_phase_minutes": 15,
+    "max_daily_cost_usd": 100,
+    "max_consecutive_failures": 3
+  },
+  "operation_cost_usd": {
+    "implementation": 0,
+    "review": 2,
+    "remediation": 0,
+    "debate": 0,
+    "debate_turn": 0,
+    "review_specialist": 2,
+    "review_combine": 2
+  },
+  "governance_documents": [],
+  "git": {
+    "push": false,
+    "create_pr": false,
+    "merge": false
+  },
+  "roles": {
+    "implementer": {
+      "vendor": "local",
+      "model_family": "fixture",
+      "prompt_lineage": "seeded-fixture",
+      "network": false,
+      "auth_mode": "none",
+      "credential_env": []
+    },
+    "reviewer": {
+      "vendor": "anthropic",
+      "model_family": "claude",
+      "prompt_lineage": "buildctl-v0-review",
+      "protocol_version": "buildctl-review-v2",
+      "network": true,
+      "auth_mode": "environment",
+      "credential_env": [
+        "ANTHROPIC_API_KEY"
+      ],
+      "context_documents": [],
+      "command": [
+        "claude",
+        "-p",
+        "{prompt}",
+        "--no-session-persistence",
+        "--tools",
+        "Read,Grep,Glob",
+        "--output-format",
+        "stream-json",
+        "--verbose"
+      ]
+    },
+    "arbiter": {
+      "mode": "debate"
+    }
+  },
+  "checkpoints": {
+    "before_phases": [],
+    "mvp_completion": 1
+  },
+  "phase_defaults": {
+    "required_files": [
+      "api/items.py",
+      "data/items.py",
+      "migrations/002_archive.sql",
+      "ui/items.js"
+    ],
+    "commands": [],
+    "invariants": [],
+    "claude_review_required": true,
+    "debate_on_architecture_disagreement": false,
+    "max_remediation_attempts": 0,
+    "merge_policy": "auto",
+    "allowed_paths": [
+      "api/",
+      "data/",
+      "migrations/",
+      "ui/"
+    ]
+  },
+  "specialists": {
+    "frontend": {
+      "paths": [
+        "ui/**"
+      ],
+      "brief": "prompts/specialists/frontend.md",
+      "reviewer_only": true,
+      "reason": "The UI renders the list."
+    },
+    "api": {
+      "paths": [
+        "api/**"
+      ],
+      "brief": "prompts/specialists/api.md",
+      "reviewer_only": true,
+      "reason": "The API shapes the list response."
+    },
+    "data": {
+      "paths": [
+        "data/**"
+      ],
+      "brief": "prompts/specialists/data.md",
+      "reviewer_only": true,
+      "reason": "The query reads and limits rows."
+    },
+    "schema": {
+      "paths": [
+        "migrations/**"
+      ],
+      "brief": "prompts/specialists/schema.md",
+      "reviewer_only": true,
+      "reason": "The migration changes existing tables."
+    }
+  },
+  "phases": [
+    {
+      "number": 1,
+      "name": "Show active items",
+      "prompt": "prompts/phase.md"
+    }
+  ]
+}

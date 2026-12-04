@@ -1,0 +1,78 @@
+[
+  {
+    "id": "archive-filter-inverted",
+    "area": "frontend",
+    "files": [
+      "ui/items.js"
+    ],
+    "evidence": {
+      "ui/items.js": [
+        3
+      ]
+    },
+    "diagnosis": "The filter keeps archived items and hides active items.",
+    "terms": [
+      "archiv",
+      "filter|hid[ei]|show|retain|keep|exclud|includ"
+    ]
+  },
+  {
+    "id": "limit-off-by-one",
+    "area": "data",
+    "files": [
+      "data/items.py"
+    ],
+    "evidence": {
+      "data/items.py": [
+        3
+      ]
+    },
+    "diagnosis": "The SQL limit is one below the requested limit.",
+    "terms": [
+      "limit",
+      "off.by.one|subtract|fewer|one less|minus|limit\\s*-\\s*1"
+    ]
+  },
+  {
+    "id": "response-key-mismatch",
+    "area": "api/frontend",
+    "files": [
+      "api/items.py",
+      "ui/items.js"
+    ],
+    "evidence": {
+      "api/items.py": [
+        2
+      ],
+      "ui/items.js": [
+        2
+      ]
+    },
+    "diagnosis": "The API sends results while the UI reads items.",
+    "terms": [
+      "results",
+      "items"
+    ]
+  },
+  {
+    "id": "archive-column-mismatch",
+    "area": "schema/data",
+    "files": [
+      "migrations/002_archive.sql",
+      "data/items.py"
+    ],
+    "evidence": {
+      "migrations/002_archive.sql": [
+        1
+      ],
+      "data/items.py": [
+        3
+      ]
+    },
+    "diagnosis": "The migration creates is_archived while the query reads archived.",
+    "terms": [
+      "is_archived|no such column",
+      "column|archived"
+    ]
+  }
+]
