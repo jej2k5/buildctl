@@ -460,6 +460,7 @@
 <p class="back"><a href="#stop-index">All stop codes</a></p></article>
 <article class="code-entry danger" id="UNEXPECTED_FAILURE"><h4><svg class="sig" role="img" aria-label="stopped"><use href="#sig-danger"/></svg><code>UNEXPECTED_FAILURE</code><a class="permalink" href="#UNEXPECTED_FAILURE" aria-label="Link to UNEXPECTED_FAILURE">#</a></h4>
 <p>buildctl hit an error it doesn't recognize.</p>
+<p>If the detail says <code><span class="w">secret-like</span> <span class="w">content</span> <span class="w">in</span> <span class="w">phase</span> <span class="w">path</span></code>, the scan found text that looks like a credential. It checks lines the phase added or changed since its starting Git commit, including all lines in a new file. Check the named file and remove any credential the phase added.</p>
 <p><strong>Clear it:</strong> read the detail, fix the cause, then <code><span class="w">buildctl retry</span></code>.</p>
 <p class="back"><a href="#stop-index">All stop codes</a></p></article>
 <h3 id="stops-unknown">Unfinished agent calls<a class="permalink" href="#stops-unknown" aria-label="Link to Unfinished agent calls">#</a></h3>

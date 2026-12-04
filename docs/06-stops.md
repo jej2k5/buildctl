@@ -174,6 +174,8 @@ The implementer gave up on this try. Nothing was reviewed or committed. It retur
 
 buildctl hit an error it doesn't recognize.
 
+If the detail says `secret-like content in phase path`, the scan found text that looks like a credential. It checks lines the phase added or changed since its starting Git commit, including all lines in a new file. Check the named file and remove any credential the phase added.
+
 **Clear it:** read the detail, fix the cause, then `buildctl retry`.
 
 ### Unfinished agent calls {#stops-unknown}

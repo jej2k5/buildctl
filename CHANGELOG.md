@@ -7,6 +7,7 @@ Each release section says how it was made.
 
 ### Fixed
 
+- The phase secret scan checks added and changed lines, so unchanged credential-like text in an edited file no longer stops the phase.
 - The terminal UI can open or close while a refresh is in progress without crashing on missing widgets.
 
 ## [0.3.0] - 2026-12-03

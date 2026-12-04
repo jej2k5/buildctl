@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from difflib import SequenceMatcher
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Callable
 
@@ -102,7 +104,8 @@ class GitManager:
                 result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
         return result
 
-    def attributed_delta(self, workspace: Path, before: dict[str, str], allowed_paths: tuple[str, ...]) -> Delta:
+    def attributed_delta(self, workspace: Path, before: dict[str, str], allowed_paths: tuple[str, ...],
+                         *, base_sha: str | None = None) -> Delta:
         # Defence in depth behind the suppression environment: any interpreter the supervisor
         # did not launch (or one launched before this ran) can still leave bytecode and tool
         # caches in the workspace, where they enter the delta as unreviewable binaries or
@@ -124,9 +127,16 @@ class GitManager:
             target = ensure_safe_relative(workspace, path)
             if target.is_symlink() or secret_shaped(path):
                 raise GitSafetyError(f"unsafe phase path: {path}")
-            if target.exists():
-                sample = target.read_text(errors="ignore")[:10000]
-                if matches_secret_pattern(sample):
+            if path in after:
+                current = target.read_text(encoding="utf-8", errors="ignore")
+                previous = ""
+                if path in before:
+                    base_sha = base_sha or self.current_sha()
+                    raw = self.base_file(base_sha, path)
+                    if hashlib.sha256(raw).hexdigest() != before[path]:
+                        raise GitSafetyError(f"phase base content differs from baseline: {path}")
+                    previous = raw.decode("utf-8", errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
+                if added_text_matches_secret(previous, current):
                     raise GitSafetyError(f"secret-like content in phase path: {path}")
         changes: list[dict[str, Any]] = []
         remaining_added = set(changed)
@@ -333,6 +343,30 @@ class GitManager:
 
 DEFAULT_REVIEW_FILE_BYTES = 100_000
 REVIEW_DIFF_CONTEXT = 40
+SECRET_SCAN_CHARS = 10_000
+
+
+def added_text_matches_secret(previous: str, current: str) -> bool:
+    current_lines = current.splitlines(keepends=True)
+    if previous:
+        diff = SequenceMatcher(None, previous.splitlines(keepends=True), current_lines, autojunk=False)
+        added_ranges = ((start, end) for tag, _, _, start, end in diff.get_opcodes()
+                        if tag in {"insert", "replace"})
+    else:
+        added_ranges = ((0, len(current_lines)),)
+    half_window = SECRET_SCAN_CHARS // 2
+    for start, end in added_ranges:
+        lines = current_lines[start:end]
+        text = "".join(lines)
+        # Overlap windows so a match can cross a chunk boundary.
+        if any(matches_secret_pattern(text[offset:offset + SECRET_SCAN_CHARS])
+               for offset in range(0, len(text), half_window)):
+            return True
+        # Also check a value split across two adjacent added lines.
+        if any(matches_secret_pattern(left.rstrip()[-half_window:] + right.lstrip()[:half_window])
+               for left, right in pairwise(lines)):
+            return True
+    return False
 
 
 def path_allowed(path: str, allowed_paths: tuple[str, ...]) -> bool:

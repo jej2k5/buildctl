@@ -577,7 +577,8 @@ class Supervisor:
                 doc_feedback = None
                 if not doc_view.get("skipped"):
                     gate = doc_view["gates"]["acceptance"]
-            delta = self.git.attributed_delta(workspace, baseline, self._allowed_paths(phase, workspace, paths))
+            delta = self.git.attributed_delta(workspace, baseline, self._allowed_paths(phase, workspace, paths),
+                                              base_sha=state.base_sha)
             evidence = self.git.review_evidence(workspace, delta, gate, base_sha=state.base_sha)
             if doc_view is not None:
                 evidence["documentation"] = doc_view
@@ -722,7 +723,8 @@ class Supervisor:
                 self._escalate(state, "ADVANCE_PRECONDITIONS_UNMET", ", ".join(unmet))
             self._escalate(state, "REVIEW_BLOCKED", transition.rationale)
         self._heartbeat_step(phase.number, "commit")
-        publication_delta = self.git.attributed_delta(workspace, baseline, self._allowed_paths(phase, workspace, paths))
+        publication_delta = self.git.attributed_delta(
+            workspace, baseline, self._allowed_paths(phase, workspace, paths), base_sha=state.base_sha)
         if publication_delta.digest != delta.digest:
             self._escalate(state, "DELTA_CHANGED_AFTER_REVIEW", "what would be committed doesn't match what the reviewer saw")
         delta = publication_delta
@@ -1139,7 +1141,8 @@ class Supervisor:
                 # Before the call is reserved and marked started: a refused delta must not leave
                 # a paid operation behind that no later run can account for.
                 context = self.git.review_evidence(workspace, self.git.attributed_delta(
-                    workspace, baseline, self._allowed_paths(phase, workspace, paths)), gate, base_sha=state.base_sha)
+                    workspace, baseline, self._allowed_paths(phase, workspace, paths), base_sha=state.base_sha),
+                    gate, base_sha=state.base_sha)
                 context["phase_result"] = phase_result
 
             def write(timeout: float, output: Path = output, feedback: str | None = feedback,
