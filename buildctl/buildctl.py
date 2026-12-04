@@ -25,12 +25,12 @@ from .supervisor.evidence import (EvidenceBranch, EvidenceError, EvidenceStore, 
                                   build_manifest, discrepancies, phase_records, prune_records, recording_enabled,
                                   show as evidence_show, unclosed_records, verify as evidence_verify)
 from .supervisor.inspect import audit_events, inspect as inspect_build
-from .supervisor.gates import MechanicalGates, write_gate_result
+from .supervisor.gates import GateResult, MechanicalGates, write_gate_result
 from .supervisor.generated import STOP_CODE as GENERATED_FILE_MISMATCH
 from .supervisor.heartbeat import Heartbeat
 from .supervisor.git import Delta, GitManager, GitSafetyError
 from .supervisor.isolation import (FakeIsolationBackend, IsolationBackend, IsolationContext,
-                                   IsolationError, conformance_record, production_backend,
+                                   IsolationError, RoleTempError, conformance_record, production_backend,
                                    require_fresh_conformance, verify_backend)
 from .supervisor.phases import ConfigurationError, Phase, load_config, phases_from, resolve_until, same_cli_note
 from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED_STATUS,
@@ -978,13 +978,25 @@ class Supervisor:
         state.operations[operation_id] = operation
         self.store.event(state, "operation_started", operation=operation_id)
         self._heartbeat_step(phase.number, kind)
-        result = gate_runner.run(phase, self._remaining_seconds(state))
+        result = self._run_gate(state, phase, gate_runner, operation)
         self._heartbeat_step(phase.number, "process-result")
         value = {"passed": result.passed, "details": result.details}
         write_gate_result(output, result, self._metadata(state))
         operation.status, operation.output_digest, operation.completed_at = "completed", digest_file(output), now()
         self.store.event(state, "operation_completed", operation=operation_id)
         return value
+
+    def _run_gate(self, state: BuildState, phase: Phase, gate_runner: MechanicalGates,
+                  operation: Operation) -> GateResult:
+        try:
+            return gate_runner.run(phase, self._remaining_seconds(state))
+        except RoleTempError as exc:
+            diagnostic = redact(str(exc), limit=DIAGNOSTIC_LIMIT)
+            operation.status, operation.detail_code = "failed", "GATE_TEMP_FOLDER_FAILED"
+            self.store.event(state, "operation_failed", operation=operation.id,
+                             code=operation.detail_code, diagnostic=diagnostic)
+            self._escalate(state, "AGENT_OPERATION_FAILED", diagnostic)
+        raise AssertionError("unreachable")
 
     def _stop_on_generated_failure(self, state: BuildState, gate: dict[str, Any]) -> None:
         for item in gate["details"]:
@@ -1207,7 +1219,7 @@ class Supervisor:
         self.store.event(state, "operation_started", operation=operation_id)
         workspace = Path(state.workspace or "")
         self._heartbeat_step(phase.number, kind)
-        acceptance = gate_runner.run(phase, self._remaining_seconds(state))
+        acceptance = self._run_gate(state, phase, gate_runner, operation)
         after = self.git.manifest(workspace)
         changed = sorted({path for path, digest in after.items() if baseline.get(path) != digest}
                          | {path for path in baseline if path not in after})

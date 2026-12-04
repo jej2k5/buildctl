@@ -9,7 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from .isolation import IsolationBackend, IsolationContext, sanitized_environment
+from .isolation import (IsolationBackend, IsolationContext, RoleTempError, role_temp_dir,
+                        sanitized_environment, temp_environment)
 from .safety import contains_secret, matches_secret_pattern, redact, suppress_ephemeral_artifacts
 from .auth import cleanup_staged_auth, stage_codex_auth
 from . import skills as skill_set
@@ -237,9 +238,9 @@ class RoleRunner:
         context = IsolationContext(role, self.context.workspace, self.context.control_root,
                                    self.context.authoritative_repo,
                                    read_only_workspace=role == "reviewer" or debate,
-                                   output_dir=runtime_root, home_dir=isolated_home,
+                                   output_dir=runtime_root, home_dir=None if host_authenticated_reviewer else isolated_home,
                                    network_allowed=bool(role_config.get("network", False)),
-                                   host_home=Path.home())
+                                   host_home=Path.home(), host_session=host_authenticated_reviewer)
         # Labelled so a leak can be classified by kind without ever naming the value.
         labelled = {name: value for name, value in (credentials or {}).items() if value}
         labelled.update(staged_secrets)
@@ -247,32 +248,25 @@ class RoleRunner:
         read_only = role == "reviewer" or debate
         before_digest = workspace_digest(self.context.workspace) if read_only else None
         try:
-            if host_authenticated_reviewer:
-                # OS-sandboxed under the host-session profile: the operator's HOME stays
-                # readable for the login session, the workspace is read-only, and trusted
-                # state, the canonical repository and credential stores remain denied.
-                command = self.backend.command(argv, IsolationContext(
-                    role, self.context.workspace, self.context.control_root,
-                    self.context.authoritative_repo, read_only_workspace=True,
-                    output_dir=runtime_root, home_dir=None,
-                    network_allowed=bool(role_config.get("network", False)),
-                    host_home=Path.home(), host_session=True))
-                env = suppress_ephemeral_artifacts(host_auth_environment(role, credentials))  # keep the operator's HOME
-            else:
-                command = self.backend.command(argv, context)
-                # The agent runs with the workspace as its cwd and freely runs Python while
-                # implementing, so it — not just the gate — leaves bytecode beside the sources.
-                env = suppress_ephemeral_artifacts(sanitized_environment(role, credentials, home=isolated_home))
-                if staged_codex:
-                    env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
-            if self.evidence is not None:
-                return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
-                                          agent_output, labelled, secrets, before_digest, offered,
-                                          prompt_file=prompt_file)
-            # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
-            with open_stdin(prompt_file) as stdin:
-                completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
-                                        timeout=max(0.01, timeout), env=env, stdin=stdin)
+            with role_temp_dir(context) as launch_context:
+                command = self.backend.command(argv, launch_context)
+                if host_authenticated_reviewer:
+                    env = host_auth_environment(role, credentials)
+                    env.update(temp_environment(launch_context.temp_dir))
+                else:
+                    env = sanitized_environment(role, credentials, home=isolated_home,
+                                                temp_dir=launch_context.temp_dir)
+                    if staged_codex:
+                        env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
+                env = suppress_ephemeral_artifacts(env)
+                if self.evidence is not None:
+                    return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
+                                              agent_output, labelled, secrets, before_digest, offered,
+                                              prompt_file=prompt_file)
+                # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
+                with open_stdin(prompt_file) as stdin:
+                    completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
+                                            timeout=max(0.01, timeout), env=env, stdin=stdin)
             combined = completed.stdout + completed.stderr
             exposed = classify_secret_exposure(combined, labelled)
             if exposed:
@@ -292,6 +286,8 @@ class RoleRunner:
             if before_digest is not None and workspace_digest(self.context.workspace) != before_digest:
                 raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
             return load_structured(agent_output, role.upper())
+        except RoleTempError as exc:
+            raise AgentError(f"{role.upper()}_TEMP_FOLDER_FAILED:{exc}") from exc
         finally:
             if staged_codex:
                 cleanup_staged_auth(isolated_home)

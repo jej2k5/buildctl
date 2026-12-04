@@ -7,6 +7,7 @@ Each release section says how it was made.
 
 ### Fixed
 
+- Sandboxed build roles and gate commands get private temporary folders outside the workspace. buildctl removes each folder when the command finishes.
 - Both UIs isolate CLI actions from the launch folder and warn when the UI loads buildctl from the governed repository.
 - The phase secret scan checks added and changed lines, so unchanged credential-like text in an edited file no longer stops the phase.
 - The terminal UI can open or close while a refresh is in progress without crashing on missing widgets.
