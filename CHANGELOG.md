@@ -17,6 +17,8 @@ Each release section says how it was made.
 - Discovery proposes specialist rosters, phase picks, and briefs. The draft roadmap shows the estimated extra cost per phase.
 - Discovery checks specialist picks and rejects unused roster entries. Roadmap review flags briefs that loosen rules and missing security picks on phases that touch trust boundaries.
 
+- Discovery can amend a pinned roadmap with specialist rosters, briefs, and picks. Finalize shows the diff against the pin.
+
 ### Fixed
 
 - Sandboxed build roles and gate commands get private temporary folders outside the workspace. buildctl removes each folder when the command finishes.

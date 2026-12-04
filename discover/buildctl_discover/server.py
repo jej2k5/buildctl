@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from . import __version__
+from .amendment import build_view, read_handoffs, require_current
 from .check import check
 from .record import CONFIDENCE, Identity, RecordError, Session
 from .render import digest, read_proposal, render, write_proposal
@@ -79,6 +80,10 @@ class Server:
             Tool("get_session", "The whole record: thesis, decisions, open questions, phases with their numbers, "
                  "milestones, reviews and accepted risks, plus the proposal digest. Call this first to resume.",
                  _schema(), lambda: self._session_view(), mutates=False),
+            Tool("read_trusted_roadmap", "Read the pinned build.yaml for an amendment session.",
+                 _schema(), lambda: self._amendment_data(include_handoffs=False), mutates=False),
+            Tool("read_handoffs", "Read the handoffs for completed phases, including known debt and next actions.",
+                 _schema(), lambda: self._amendment_data(include_handoffs=True), mutates=False),
             Tool("set_thesis", "Who the product is for and what success means, in a sentence a test could check.",
                  _schema({"text": _TEXT}, ("text",)), lambda text: s.set_thesis(text, me)),
             Tool("add_principle", "An invariant every phase must keep. Returns its id (P-n).",
@@ -155,6 +160,17 @@ class Server:
                  _schema({"target": _TEXT, "reason": _TEXT}, ("target", "reason")),
                  lambda target, reason: s.accept_risk(target, reason, me), operator=True),
         ]
+
+    def _amendment_data(self, *, include_handoffs: bool) -> dict[str, Any]:
+        amendment = self.session.state().amendment
+        if not amendment:
+            raise RecordError("Start an amendment session with buildctl-discover start --amend.")
+        with build_view(self.repo) as current:
+            require_current(amendment, *current)
+            if include_handoffs:
+                return {"phases": read_handoffs(self.repo, amendment)}
+            return {"commit": amendment["commit"], "build.yaml": amendment["roadmap"],
+                    "completed_phases": amendment["completed"]}
 
     def _session_view(self) -> dict[str, Any]:
         state = self.session.state()

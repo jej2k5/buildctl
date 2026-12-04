@@ -13,6 +13,7 @@ from typing import Any
 
 from buildctl.supervisor.phases import merged_metadata
 
+from .amend_render import amendment_config, amendment_files
 from .record import LIST_FIELDS, State, slug
 from .specialists import brief_path, estimate_line
 
@@ -81,6 +82,8 @@ def generated_documents(state: State) -> list[str]:
 
 
 def config(state: State) -> dict[str, Any]:
+    if state.amendment:
+        return amendment_config(state)
     result = copy.deepcopy(state.base)
     if state.specialists:
         result["specialists"] = {name: {**entry, "brief": brief_path(name)}
@@ -134,15 +137,19 @@ def _and(items: list[str]) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
-def phase_prompt(state: State, cfg: dict[str, Any], number: int) -> str:
-    item, entry = state.phases[number], cfg["phases"][number]
+def phase_prompt(state: State, cfg: dict[str, Any], index: int) -> str:
+    item, entry = state.phases[index], cfg["phases"][index]
+    number = entry["number"]
     # Tolerate an incomplete base here; `check` reports it through `buildctl validate`.
     defaults = {"required_files": [], "allowed_paths": [], "commands": [], "invariants": [],
                 "merge_policy": "auto", **cfg.get("phase_defaults", {})}
     meta = merged_metadata(defaults, entry)
     docs = [path for path in generated_documents(state) if path not in (ROADMAP, RISKS)]
-    reads = _and([f"`{path}`" for path in docs])
-    lines = [f"# Phase {number}: {item['name']}", "", "## Objective", "", item["objective"], ""]
+    if state.amendment:
+        docs = cfg.get("governance_documents", [])
+    reads = _and([f"`{path}`" for path in docs] or ["the pinned roadmap"])
+    objective = item["objective"] or "Use the objective in the original phase brief below."
+    lines = [f"# Phase {number}: {item['name']}", "", "## Objective", "", objective, ""]
     if item["details"]:
         lines += [item["details"], ""]
     lines += ["## Implements", ""]
@@ -249,6 +256,8 @@ def roadmap_document(state: State, cfg: dict[str, Any]) -> str:
 def render(state: State) -> dict[str, bytes]:
     cfg = config(state)
     files = {"build.yaml": json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"}
+    if state.amendment:
+        return amendment_files(state, cfg)
     if state.thesis:
         files[THESIS] = f"# Product thesis\n\n{state.thesis['text']}\n"
     if state.principles:

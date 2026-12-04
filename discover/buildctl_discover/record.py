@@ -10,6 +10,7 @@ import copy
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from buildctl.supervisor.audit import AuditChain
+from buildctl.supervisor.operations import PaidOperation
 from buildctl.supervisor.phases import DEFAULT_MAX_SPECIALISTS
 from buildctl.supervisor.state import now
 
@@ -101,6 +103,7 @@ class Identity:
 
 @dataclass
 class State:
+    amendment: dict[str, Any] | None = None
     repo: str = ""
     base: dict[str, Any] = field(default_factory=dict)
     started_at: str = ""
@@ -127,6 +130,21 @@ class State:
                 return item
         raise RecordError(f"unknown phase {phase_id}")
 
+    def phase_number(self, index: int) -> int:
+        if self.amendment:
+            original = self.base["phases"]
+            if index < len(original):
+                return original[index]["number"]
+            return original[-1]["number"] + index - len(original) + 1
+        return index
+
+    def require_editable(self, phase_id: str) -> None:
+        phase = self.phase(phase_id)
+        if self.amendment:
+            number = self.phase_number(self.phases.index(phase))
+            if reason := self.amendment["locked"].get(str(number)):
+                raise RecordError(f"Phase {number} ({phase_id}) {reason}. It is read-only.")
+
     def finding(self, finding_id: str) -> dict[str, Any] | None:
         for review in self.reviews:
             for item in review["findings"]:
@@ -138,8 +156,10 @@ class State:
         return {"repo": self.repo, "started_at": self.started_at, "thesis": self.thesis,
                 "principles": self.principles, "decisions": list(self.decisions.values()),
                 "questions": list(self.questions.values()),
-                "phases": [dict(item, number=number) for number, item in enumerate(self.phases)],
+                "phases": [dict(item, number=self.phase_number(number)) for number, item in enumerate(self.phases)],
                 **({"specialists": self.specialists} if self.specialists else {}),
+                **({"amendment": {"commit": self.amendment["commit"],
+                                   "read_only_phases": self.amendment["locked"]}} if self.amendment else {}),
                 "withdrawn_phases": list(self.withdrawn.values()), "milestones": self.milestones,
                 "reviews": self.reviews, "accepted_risks": list(self.accepted_risks.values()),
                 "finalized": self.finalized, "sequence": self.sequence}
@@ -217,6 +237,12 @@ def _set_picks(phase: dict[str, Any], picks: list[dict[str, str]]) -> None:
         phase.pop("specialists", None)
 
 
+def record_acceptance(entry: dict[str, Any]) -> dict[str, Any]:
+    acceptance = entry.get("acceptance", {})
+    return {key: {"set": value} if key in LIST_FIELDS else value
+            for key, value in acceptance.items() if key in (*LIST_FIELDS, "merge_policy")}
+
+
 def apply(state: State, event_type: str, payload: dict[str, Any], timestamp: str) -> None:
     """Replay one event. Validation happens before append; replay trusts the chain."""
     state.sequence += 1
@@ -227,6 +253,18 @@ def apply(state: State, event_type: str, payload: dict[str, Any], timestamp: str
     by = payload.get("by")
     if event_type == "session_started":
         state.repo, state.base, state.started_at = payload["repo"], payload["base"], timestamp
+        if amendment := payload.get("amendment"):
+            state.amendment = amendment
+            for index, entry in enumerate(state.base["phases"], 1):
+                state.phases.append({"id": f"PH-{index}", "name": entry["name"], "objective": "",
+                                     "details": "", "outcome": "", "implements": [],
+                                     "acceptance": record_acceptance(entry),
+                                     "specialists": entry.get("specialists", [])})
+            state.counters["PH"] = len(state.phases)
+            state.specialists = {
+                name: {**entry, "brief": amendment["briefs"][entry["brief"]]}
+                for name, entry in state.base.get("specialists", {}).items()
+            }
     elif event_type == "thesis_set":
         state.thesis = {"text": payload["text"], "by": by, "at": timestamp}
     elif event_type == "principle_added":
@@ -352,20 +390,47 @@ class Session:
     def _mutate(self, fn: Callable[[State], tuple[str, dict[str, Any], Any]]) -> Any:
         with self.lock():
             state = self.state()
+            if state.amendment:
+                from .amendment import build_view, require_current
+
+                with build_view(Path(state.repo)) as (progress, trust):
+                    require_current(state.amendment, progress, trust)
+                    event_type, payload, result = fn(state)
+                    self._append(event_type, payload)
+                    return result
             event_type, payload, result = fn(state)
             self._append(event_type, payload)
             return result
 
     # Session lifecycle
 
-    def start(self, repo: Path, base: dict[str, Any], by: Identity) -> None:
+    def start(self, repo: Path, base: dict[str, Any], by: Identity, *, amend: bool = False,
+              specialist_costs: list[float] | None = None) -> None:
         if by.role != "operator":
             raise RecordError("only the operator starts a session")
-        base = {key: copy.deepcopy(value) for key, value in base.items() if key not in ROADMAP_KEYS}
+        if specialist_costs is not None and (not amend or len(specialist_costs) != 3
+                                             or any(not math.isfinite(cost) or cost < 0
+                                                    for cost in specialist_costs)):
+            raise RecordError("--specialist-costs needs --amend and three nonnegative charges in USD.")
+        amendment = None
+        if amend:
+            from .amendment import snapshot
+
+            amendment = snapshot(repo)
+            base = json.loads(amendment["roadmap"])
+            if specialist_costs is not None:
+                operations = (PaidOperation.REVIEW_SPECIALIST, PaidOperation.REVIEW_COMBINE,
+                              PaidOperation.IMPLEMENT_BRIEF)
+                base["operation_cost_usd"].update(zip((op.value for op in operations), specialist_costs))
+        else:
+            base = {key: copy.deepcopy(value) for key, value in base.items() if key not in ROADMAP_KEYS}
         with self.lock():
             if self.exists:
                 raise RecordError(f"a session already exists at {self.directory}")
-            self._append("session_started", {"repo": str(repo.resolve()), "base": base, "by": by.as_dict()})
+            payload = {"repo": str(repo.resolve()), "base": base, "by": by.as_dict()}
+            if amendment:
+                payload["amendment"] = amendment
+            self._append("session_started", payload)
             # The fleet view names session folders by this, as it does buildctl state folders.
             record = {"path": str(repo.resolve()), "recorded_at": self.clock()}
             (self.directory / "repo.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
@@ -447,7 +512,18 @@ class Session:
         entry = {"paths": _strings(paths, "paths"), "skills": _strings(skills, "skills"),
                  "reviewer_only": reviewer_only, "reason": _text(reason, "reason"), "brief": brief}
         payload = {"name": name, "entry": entry, "by": by.as_dict()}
-        self._mutate(lambda state: ("specialist_proposed", payload, None))
+        def fn(state: State) -> tuple[str, dict[str, Any], Any]:
+            if state.amendment:
+                from .amend_render import specialist_path
+
+                path = specialist_path(state, name)
+                for other, existing in state.specialists.items():
+                    if (other != name and specialist_path(state, other) == path
+                            and existing["brief"] != brief):
+                        raise RecordError(f"The brief at {path} is shared with specialist {other}. "
+                                          "Give the proposed specialist a different name.")
+            return "specialist_proposed", payload, None
+        self._mutate(fn)
 
     def remove_specialist(self, name: Any, by: Identity) -> None:
         name = _text(name, "specialist name")
@@ -455,6 +531,9 @@ class Session:
         def fn(state: State) -> tuple[str, dict[str, Any], Any]:
             if name not in state.specialists:
                 raise RecordError(f"unknown specialist {name!r}")
+            for phase in state.phases:
+                if any(pick["name"] == name for pick in phase.get("specialists", [])):
+                    state.require_editable(phase["id"])
             return "specialist_removed", {"name": name, "by": by.as_dict()}, None
         self._mutate(fn)
 
@@ -474,7 +553,7 @@ class Session:
             clean.append({"name": name, "reason": reason})
 
         def fn(state: State) -> tuple[str, dict[str, Any], Any]:
-            state.phase(phase_id)
+            state.require_editable(phase_id)
             limit = state.base.get("limits", {}).get("max_specialists_per_phase", DEFAULT_MAX_SPECIALISTS)
             if type(limit) is not int or limit < 0:
                 raise RecordError("limits.max_specialists_per_phase must be a whole number of at least zero")
@@ -508,6 +587,9 @@ class Session:
             self._check_phase_fields(state, name, implements, None)
             if position is not None and (not isinstance(position, int) or not 0 <= position <= len(state.phases)):
                 raise RecordError(f"position must be between 0 and {len(state.phases)}")
+            if state.amendment and position is not None and position != len(state.phases):
+                state.require_editable(state.phases[position]["id"])
+                raise RecordError("Append new phases at the end of the pinned roadmap.")
             ident = self._next(state, "PH")
             return "phase_proposed", {"id": ident, "name": name, "objective": objective, "details": details.strip(),
                                       "outcome": outcome,
@@ -537,6 +619,7 @@ class Session:
             revised = normalize_acceptance(changes["acceptance"], allow_clear=True)
 
         def fn(state: State) -> tuple[str, dict[str, Any], Any]:
+            state.require_editable(phase_id)
             current = state.phase(phase_id)
             self._check_phase_fields(state, clean.get("name", current["name"]),
                                      clean.get("implements", current["implements"]), phase_id)
@@ -555,7 +638,9 @@ class Session:
         reason = _text(reason, "reason")
 
         def fn(state: State) -> tuple[str, dict[str, Any], Any]:
-            state.phase(phase_id)
+            state.require_editable(phase_id)
+            if state.amendment and state.phases.index(state.phase(phase_id)) < len(state.base["phases"]):
+                raise RecordError("An amendment keeps pinned phase numbers. Use revise_phase to change this phase.")
             marks = state.milestones
             if marks:
                 uses = [f"milestone {name}" for name, ident in marks["milestones"].items() if ident == phase_id]
@@ -572,6 +657,13 @@ class Session:
         def fn(state: State) -> tuple[str, dict[str, Any], Any]:
             if sorted(order) != sorted(item["id"] for item in state.phases):
                 raise RecordError("order must list every current phase id exactly once")
+            if state.amendment:
+                moved = [phase["id"] for index, phase in enumerate(state.phases[:len(state.base["phases"])])
+                         if order[index] != phase["id"]]
+                for ident in moved:
+                    state.require_editable(ident)
+                if moved:
+                    raise RecordError("An amendment keeps pinned phases in their original order.")
             return "phases_reordered", {"order": order, "by": by.as_dict()}, None
         self._mutate(fn)
 
@@ -588,6 +680,8 @@ class Session:
         notes = {key: _outcome(value, "checkpoint note") for key, value in notes.items()}
 
         def fn(state: State) -> tuple[str, dict[str, Any], Any]:
+            if state.amendment:
+                raise RecordError("An amendment keeps the pinned milestones and checkpoints.")
             known = {item["id"] for item in state.phases}
             missing = [item for item in [*milestones.values(), *checkpoints_before, mvp_completion] if item not in known]
             if missing:
@@ -631,4 +725,5 @@ class Session:
         self._mutate(fn)
 
     def record_finalized(self, digest: str, files: list[str], by: Identity) -> None:
-        self._mutate(lambda state: ("finalized", {"digest": digest, "files": files, "by": by.as_dict()}, None))
+        """Append while the caller holds the session lock through finalization."""
+        self._append("finalized", {"digest": digest, "files": files, "by": by.as_dict()})

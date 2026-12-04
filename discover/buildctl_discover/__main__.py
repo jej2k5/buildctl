@@ -43,6 +43,9 @@ def parser() -> argparse.ArgumentParser:
     start = commands.add_parser("start", help="open a session; you are the operator")
     start.add_argument("--base", help="JSON build.yaml to take limits, roles and defaults from")
     start.add_argument("--builtin-base", action="store_true", help="ignore the repo's build.yaml")
+    start.add_argument("--amend", action="store_true", help="amend the pinned roadmap")
+    start.add_argument("--specialist-costs", type=float, nargs=3, metavar=("REVIEW", "COMBINE", "BRIEF"),
+                       help="set the three specialist charges in USD for an amendment")
     serve = commands.add_parser("serve", help="MCP stdio server for an agent")
     serve.add_argument("--role", choices=("owner", "operator"), default="owner",
                        help="pinned for the whole server; operator unlocks accept_risk (default: owner)")
@@ -86,8 +89,11 @@ def main(argv: list[str] | None = None) -> int:
         session = Session.for_repo(repo, args.session)
         name = args.name or default_name(repo)
         if args.command == "start":
-            base, source = load_base(repo, args)
-            session.start(repo, base, Identity(name, "operator"))
+            if args.amend and (args.base or args.builtin_base):
+                raise RecordError("An amendment starts from the pinned roadmap. Leave out --base and --builtin-base.")
+            base, source = ({}, "the pinned roadmap") if args.amend else load_base(repo, args)
+            session.start(repo, base, Identity(name, "operator"), amend=args.amend,
+                          specialist_costs=args.specialist_costs)
             write_proposal(session.proposal_dir, render(session.state()))
             print(f"Session started at {session.directory}, base from {source}.")
             print("Point an agent at: buildctl-discover serve" + (f" --session {args.session}"
@@ -115,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "finalize":
             result = finalize(session, repo, args.confirm, Identity(name, "operator"))
             print(f"Wrote {len(result['files'])} files from proposal {result['digest'][:12]}.")
+            if result.get("diff"):
+                print(result["diff"], end="" if result["diff"].endswith("\n") else "\n")
             for orphan in result["orphans"]:
                 print(f"Not in the proposal, still on disk: {orphan}")
             for step in result["next"]:

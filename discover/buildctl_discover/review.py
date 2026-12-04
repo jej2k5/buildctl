@@ -9,11 +9,13 @@ import re
 import subprocess
 import tempfile
 from importlib import resources
+from pathlib import Path
 from typing import Any, Callable
 
 from buildctl.supervisor.safety import redact
 from buildctl.supervisor.skills import adapt_claude_argv, harness
 
+from .amendment import build_view, require_current
 from .record import SEVERITIES, Identity, RecordError, Session
 from .render import RISKS, render, review_digest
 
@@ -28,7 +30,7 @@ def template() -> str:
 
 def build_prompt(state: Any, files: dict[str, bytes], expected: str) -> str:
     sections = [f"## `{path}`\n\n````\n{content.decode()}````" for path, content in files.items() if path != RISKS]
-    ids = ", ".join(f"{item['id']} = phase {number}" for number, item in enumerate(state.phases)) or "none"
+    ids = ", ".join(f"{item['id']} = phase {state.phase_number(number)}" for number, item in enumerate(state.phases)) or "none"
     return (template().replace("{digest}", expected).replace("{phase_ids}", ids)
             .replace("{proposal}", "\n\n".join(sections)))
 
@@ -108,6 +110,9 @@ def vendor_warnings(client: str | None, reviewer: dict[str, Any]) -> list[str]:
 def request_review(session: Session, by: Identity, *, runner: Callable[..., Any] = subprocess.run,
                    client: str | None = None, timeout: int = 900) -> dict[str, Any]:
     state = session.state()
+    if state.amendment:
+        with build_view(Path(state.repo)) as current:
+            require_current(state.amendment, *current)
     files = render(state)
     expected = review_digest(files)
     reviewer = state.base.get("roles", {}).get("reviewer", {})

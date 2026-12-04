@@ -26,6 +26,10 @@ def referenced_governed_files(cfg: dict[str, Any]) -> list[str]:
     for role, key in (("reviewer", "review_prompt"), ("implementer", "remediation_prompt")):
         if key in roles.get(role, {}):
             paths.append(roles[role][key])
+    paths.extend(phase["prompt"] for phase in cfg.get("phases", []))
+    paths.extend(cfg.get(section, {}).get(key)
+                 for section, key in (("documentation", "brief"), ("python", "constraints"))
+                 if isinstance(cfg.get(section, {}), dict))
     return [path for path in paths if isinstance(path, str)]
 
 
@@ -90,11 +94,11 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
     def fail(rule: str, message: str, *targets: str) -> None:
         failures.append({"rule": rule, "message": message, "targets": list(targets)})
 
-    if not state.thesis:
+    if not state.amendment and not state.thesis:
         fail("thesis", "No product thesis yet. Call set_thesis.")
     if not state.phases:
         fail("phases", "No phases yet. Call propose_phase.")
-    if state.milestones is None:
+    if not state.amendment and state.milestones is None:
         fail("milestones", "No MVP cut or checkpoints yet. Call set_milestones.")
 
     problem = validate(repo, files)
@@ -107,8 +111,11 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
             fail("coverage", f"{decision['id']} is implemented by no phase. Cite it from a phase, or defer it "
                  "with a reason.", decision["id"])
 
-    for number, item in enumerate(state.phases):
-        if not item["implements"]:
+    inherited = len(state.base["phases"]) if state.amendment else 0
+    for index, item in enumerate(state.phases):
+        new_phase = index >= inherited
+        number = state.phase_number(index)
+        if new_phase and not item["implements"]:
             fail("citation", f"Phase {number} ({item['id']}) cites no decision.", item["id"])
         for ident in item["implements"]:
             decision = state.decisions.get(ident)
@@ -120,7 +127,7 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
             elif decision["superseded_by"]:
                 fail("citation", f"Phase {number} ({item['id']}) cites {ident}, which {decision['superseded_by']} "
                      "superseded.", item["id"], ident)
-        if not contributed(item["acceptance"]):
+        if new_phase and not contributed(item["acceptance"]):
             fail("acceptance", f"Phase {number} ({item['id']}) relies on the default acceptance alone. Add at least "
                  "one command or required file that proves this phase's own work.", item["id"])
 
@@ -128,7 +135,8 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
     defaults = {"required_files": [], "allowed_paths": [], "commands": [], "invariants": [],
                 "merge_policy": "auto", **cfg.get("phase_defaults", {})}
     picked = set()
-    for number, (item, entry) in enumerate(zip(state.phases, cfg["phases"])):
+    for index, (item, entry) in enumerate(zip(state.phases, cfg["phases"])):
+        number = entry["number"]
         picks = entry.get("specialists", [])
         picked.update(pick["name"] for pick in picks if isinstance(pick.get("name"), str))
         try:
@@ -136,9 +144,12 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
         except ConfigurationError:
             pass  # validate already checks roster membership.
         except LimitExceeded as exc:
+            advice = ("Start an amendment with --specialist-costs." if state.amendment
+                      else "Set the rates in the session base.")
             fail("specialist_cost", f"Phase {number} ({item['id']}) could not estimate extra cost ({exc}). "
-                 "Set the rates in the session base.",
-                 item["id"])
+                 f"{advice}", item["id"])
+        if index < inherited and entry.get("acceptance") == state.base["phases"][index].get("acceptance"):
+            continue
         for path in merged_metadata(defaults, entry)["allowed_paths"]:
             covered = _covers_governed(path, documents)
             if covered:
@@ -153,7 +164,8 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
             fail("open_question", f"{question['id']} is still open: {question['text']} Resolve it, or the "
                  "operator accepts it as a risk.", question["id"])
 
-    if DECISIONS not in documents or DECISIONS not in cfg["roles"]["reviewer"].get("context_documents", []):
+    if not state.amendment and (DECISIONS not in documents
+                                or DECISIONS not in cfg["roles"]["reviewer"].get("context_documents", [])):
         fail("governed_decisions", f"`{DECISIONS}` must be a governance document and reviewer context.")
 
     if not on_disk:
