@@ -139,3 +139,28 @@ And it raises a finding (the operator decides) when a phase whose allowed paths 
 - **Does security run on every phase?** No. Discovery picks it per phase like any specialist, and the roadmap review raises a finding when a phase touching trust boundaries leaves it out.
 - **Build order against `large-changes.md`?** Specialists come first. The combining review is built in 0.4.0 (phase 18) so that chunked review can feed the same step later.
 - **Discovery on an existing project.** Discovery v1 only drafts new roadmaps. Adding a roster and picks to a pinned roadmap needs the narrow part of amendment mode (`discovery-scope.md`): append to, or change, phases that haven't run, never completed ones. That's phase 22.
+
+## Decided 2026-12-04, later: real cost comes before the benchmark
+
+Status: decided by JJ at the checkpoint before phase 20. Adds phases 23 to 25 and moves the UIs, the benchmark and the release to 26, 27 and 28. Where this section and an earlier one differ, this one wins.
+
+### What the 0.3.0 and 0.4.0 builds showed
+
+buildctl budgets every agent call at a flat rate from `operation_cost_usd` ($2 for an implementation or review). What the agents report is different:
+
+- The Claude CLI reported $90.41 for the 18 reviews of phases 0 to 17, about $5 each, from $1.08 to $11.65. The flat budget counted $36 for the same calls.
+- A review's cost follows the size of what it is sent. Each review sends its whole package in one or two turns: 290,000 to 1.4 million input tokens. Almost all of it is written to the CLI's one-hour prompt cache and almost none is read back (about 8,000 cache-read tokens a call). A cache write costs more than plain input, so a one-shot review pays extra for a cache nothing uses.
+- Codex reports tokens, not dollars: 63 million input tokens over the same phases, 61.5 million of them cached, and 320,000 output tokens. What that costs depends on the operator's plan, so buildctl can't price it on its own.
+- buildctl already parses these figures from each agent's output (`reported_usage` in the activity feed), but they reach neither the cost log, the receipt nor the daily cap. Records can be pruned, so today the figures can be lost.
+
+For specialists this matters more than for one generalist. Cost follows the bytes sent, so splitting a review by routed files doesn't multiply the file part, but every specialist pays again for the shared part (phase brief, outline, its own brief), and a failed review today reruns every call.
+
+### Rules
+
+1. **Record what agents report.** After every agent call, the reported usage (cost when the CLI gives one, tokens always) is written to a separate usage log next to the cost log and, when the phase completes, into the phase receipt. It is labelled as the agent's word, like other reported rows.
+2. **The flat rate stays the reservation.** A call reserves its configured cost before it starts, as now; a call that can't be reserved doesn't start.
+3. **A report can raise the charge, never lower it.** After the call, if the agent reported more than was reserved, the difference is charged against the daily cap. If it reported less, the reservation stands. A reported figure comes from the agent's own output and can't be used to free up budget.
+4. **The cost log's format doesn't change.** Its reader refuses any line without exactly its five fields. A top-up is an ordinary line in that shape (provider `reported_topup`, its own operation id). Usage details live in the separate usage log.
+5. **An optional limit per phase.** `limits.max_phase_cost_usd`, when set, caps what one phase may be charged across all its attempts. When the next call would pass it, the phase stops and asks, with a new stop code, and the operator can grant more the way an extra attempt is granted today. Not set means no per-phase limit, as today.
+6. **Specialists stay cheap.** The shared part of every specialist prompt comes first and is byte-identical across the phase's calls. Caching for one-shot reviews is a setting the benchmark tests, not a default buildctl assumes. When a review fails, only the specialists whose routed files changed since their last review, or who raised a blocking finding, run again. The rest are carried over and the receipt says so. The coverage check and the combining review always run again.
+7. **The benchmark scores reported cost.** Cost per bug caught uses the usage log, not the flat ledger, and shows Codex as tokens.
