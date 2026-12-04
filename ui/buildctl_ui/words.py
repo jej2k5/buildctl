@@ -89,6 +89,16 @@ ACTIVITY_WORDS = {
 }
 
 
+# Supervisor liveness words for both console surfaces.
+HEARTBEAT_WORDS = {
+    "working": "in progress",
+    "quiet": "no output for {minutes}m",
+    "stopped_responding": "buildctl stopped responding",
+    "stopped_at": "buildctl stopped responding at {time}",
+    "status_hint": "Run buildctl status to check the build.",
+}
+
+
 # Shared by the terminal and web phase detail.
 PHASE_DETAIL_WORDS = {
     "findings": "Findings",

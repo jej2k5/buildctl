@@ -7,6 +7,7 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Added
 
+- The web console shows live step and phase clocks, progress counts, and a heartbeat-driven pulse. New activity rows slide in once.
 - The supervisor writes a heartbeat during builds. `buildctl inspect` reports whether the supervisor is working, quiet, stopped responding, or absent.
 
 - The terminal Phases tab shows open findings, agent call timing, readable files, and the docs writer's report.

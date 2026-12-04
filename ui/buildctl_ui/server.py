@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import skills_view
 from .actions import Build, Refused, dumps
-from .words import ACTIVITY_WORDS, PHASE_DETAIL_WORDS
+from .words import ACTIVITY_WORDS, HEARTBEAT_WORDS, PHASE_DETAIL_WORDS
 
 WEB = Path(__file__).resolve().parent / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -63,7 +63,8 @@ def handler_for(build: Build, token: str, port_ref: list[int]) -> type[BaseHTTPR
             url = urlparse(self.path)
             if url.path == "/activity-words.js":
                 return self._send(HTTPStatus.OK, b"const ACTIVITY_WORDS = " + dumps(ACTIVITY_WORDS) + b";\n"
-                                  b"const PHASE_DETAIL_WORDS = " + dumps(PHASE_DETAIL_WORDS) + b";",
+                                  b"const PHASE_DETAIL_WORDS = " + dumps(PHASE_DETAIL_WORDS) + b";\n"
+                                  b"const HEARTBEAT_WORDS = " + dumps(HEARTBEAT_WORDS) + b";",
                                   TYPES[".js"])
             if not url.path.startswith("/api/"):
                 name = url.path.lstrip("/")
