@@ -1608,6 +1608,12 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
         else:
             config = load_config(root / "build.yaml"); source = "untrusted worktree (trust not initialized)"
         print(f"build.yaml: valid ({len(config['phases'])} phases; {source})")
+        if config.get("specialists"):
+            for phase in config["phases"]:
+                picks = phase.get("specialists", [])
+                print(f"Phase {phase['number']} specialists" + ("" if picks else " (none)"))
+                for pick in picks:
+                    print(f"  {pick['name']} ({pick['reason']})")
         for warning in documentation.warnings(config):
             print(f"warning: {warning}")
         note = same_cli_note(config["roles"])

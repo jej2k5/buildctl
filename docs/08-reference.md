@@ -29,8 +29,8 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `skills status` | Each declared skill, and whether its recorded source has changed since it was copied in. |
 | `skills sync <name>` | Copy a skill in again from its recorded source. Commit and `trust init` to use it. |
 | `bootstrap` | Create the build state. Requires fresh isolation conformance. |
-| `validate` | Check `build.yaml`. |
-| `inspect` | The full read model as one JSON document: state, phases, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |
+| `validate` | Check `build.yaml` and list each phase's specialist picks when a roster is configured. |
+| `inspect` | The full read model as one JSON document: state, phases and their specialist picks, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |
 | `audit --after <seq>` | Audit events after a sequence number, as JSON. `--limit` caps how many. `--request <id>` keeps only the events that request caused. |
 | `request show <id>` | What became of a `--request-id` request: `accepted`, or `terminal` with its outcome. Exits 1 with `not_accepted` if it never landed. Read-only; needs no trust. |
 | `evidence show <commit>` | Print a commit's receipt: every attempt, each agent call and its actions. Works on any clone with the branch. |
@@ -64,7 +64,11 @@ Accepted with no terminal record means the command is still running, or was inte
 | `limits.max_phase_minutes` | Wall-clock limit for one attempt, before [PHASE_DEADLINE_EXCEEDED](#PHASE_DEADLINE_EXCEEDED). |
 | `limits.max_daily_cost_usd` | The daily budget, in UTC days. |
 | `limits.max_consecutive_failures` | Stops in a row before [MAX_CONSECUTIVE_FAILURES_EXHAUSTED](#MAX_CONSECUTIVE_FAILURES_EXHAUSTED). |
+| `limits.max_specialists_per_phase` | Maximum number of specialist picks per phase. Defaults to 6. Use 0 to disallow picks. |
 | `operation_cost_usd` | Estimated cost of each paid call (`implementation`, `review`, `remediation`, `debate`, `debate_turn` when the arbiter's mode is `debate`, and `documentation` and `documentation_remediation` when documentation is on), reserved before the call runs. |
+| `operation_cost_usd.review_specialist` | Optional estimate for one specialist review. Buildctl reads and pins the estimate. Specialist calls are not yet available. |
+| `operation_cost_usd.review_combine` | Optional estimate for combining specialist reviews. |
+| `operation_cost_usd.implement_brief` | Optional estimate for one specialist brief for the implementer. |
 | `documentation.mode` | `off` (the default, and the same as leaving the section out), `optional` or `required`. See [Documentation](#documentation). |
 | `documentation.paths` | The files the documenter may change: exact paths, prefixes ending in `/`, or globs such as `docs/**`. Required when on. They join every phase's allowed paths. Governed files inside them stay read-only; paths that reach `build.yaml`, `prompts/` or `templates/` are refused. |
 | `documentation.changelog` | Optional. The changelog file, inside the documentation paths. A user-visible change needs a new entry under the unreleased heading. |
@@ -86,6 +90,12 @@ Accepted with no terminal record means the command is still running, or was inte
 | `skills.<name>.path` | A skill folder in the repository, holding a `SKILL.md` whose front matter has `name: <name>` and a description. Default `skills/<name>`. Declared folders are governed: `trust init` pins their exact bytes and agents cannot change them. See [Skills](#skills). |
 | `roles.*.skills` | Skills that role's agent gets on every call, for the implementer, reviewer or documenter. The reviewer gets only skills listed for it. A documenter left out of `roles` takes the implementer's list. Supported for `claude` and `codex` commands. |
 | `phases[].skills` | Extra skills for one phase, by role: `{"implementer": [...], "reviewer": [...], "documenter": [...]}`. |
+| `specialists` | Optional roster keyed by specialist name. `trust init` pins the roster and its brief files. |
+| `specialists.<name>.paths` | The paths the specialist covers. Uses the same exact paths, directory prefixes and globs as `allowed_paths`. |
+| `specialists.<name>.brief` | A file under `prompts/specialists/`. |
+| `specialists.<name>.skills` | List of declared skill names. Defaults to an empty list. |
+| `specialists.<name>.reviewer_only` | Set to `true` for a specialist that only reviews. Defaults to `false`. |
+| `specialists.<name>.reason` | Why the project needs this specialist. |
 | `governance_documents` | Files beyond the fixed governed set that `trust init` pins and agents may not modify. Required; may be `[]`. |
 | `generated` | Optional list of generated files and their commands. See [Generated files](#generated-files). |
 | `git.remote` | The remote phase branches are pushed to when `push` is on. |
@@ -119,6 +129,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `phase_defaults.allowed_paths` | The only paths a phase may change. |
 | `phases` | The ordered list of phases, each with `number`, `name` and `prompt`. |
 | `phases[].acceptance` | Per-phase overrides of any `phase_defaults` key. |
+| `phases[].specialists` | Optional list of picks. Each pick has a roster `name` and a non-empty `reason` for using that specialist in the phase. |
 | `phases[].documentation` | `false` skips the documentation step for that phase, for test-only or tooling changes. Default `true`. |
 
 ### Generated files {#generated-files}

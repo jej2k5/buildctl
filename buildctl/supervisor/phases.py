@@ -12,7 +12,9 @@ from .evidence import validate_evidence_config
 from .gates import ALLOWED_DIRECT_REFERENCE, ProvisioningError, constraint_bounds
 from .governance import governance_documents, is_governance_path
 from .safety import ensure_safe_relative
-from .operations import DEBATE_OPERATION_IDS, DOCUMENTATION_OPERATION_IDS, PAID_OPERATION_IDS
+from .operations import (
+    DEBATE_OPERATION_IDS, DOCUMENTATION_OPERATION_IDS, PAID_OPERATION_IDS, SPECIALIST_COST_KEYS,
+)
 from .review import REVIEW_PROTOCOL_VERSION
 
 
@@ -163,6 +165,7 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
     problems = skills.validate(config, root)
     if problems:
         raise ConfigurationError("; ".join(problems))
+    validate_specialists(config, root)
     validate_generated(config, root)
     validate_python(config, root)
     validate_demo(config, root)
@@ -171,10 +174,91 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
     # build with documentation on pays for documentation.
     optional = (set() if debate else DEBATE_OPERATION_IDS) | (set() if documenting else DOCUMENTATION_OPERATION_IDS)
     required = PAID_OPERATION_IDS - optional
-    if not isinstance(costs, dict) or not required <= set(costs) <= PAID_OPERATION_IDS:
+    if not isinstance(costs, dict) or not required <= set(costs) <= (PAID_OPERATION_IDS | SPECIALIST_COST_KEYS):
         raise ConfigurationError("operation_cost_usd must define exactly every paid operation")
     if any(not isinstance(value, (int, float)) or value < 0 for value in costs.values()):
         raise ConfigurationError("operation costs must be explicit non-negative numbers")
+
+
+SPECIALIST_BRIEF_DIRECTORY = "prompts/specialists/"
+DEFAULT_MAX_SPECIALISTS = 6
+
+
+def validate_specialists(config: dict[str, Any], root: Path) -> None:
+    limit = config["limits"].get("max_specialists_per_phase", DEFAULT_MAX_SPECIALISTS)
+    if type(limit) is not int or limit < 0:
+        raise ConfigurationError("limits.max_specialists_per_phase must be a whole number of at least zero")
+
+    roster = config.get("specialists", {})
+    if not isinstance(roster, dict):
+        raise ConfigurationError("specialists must map names to roster entries")
+    known_skills = skills.declared(config)
+    for name, entry in roster.items():
+        label = f"specialist {name!r}"
+        if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
+            raise ConfigurationError("each specialist must have a name and a roster entry")
+        if set(entry) - {"paths", "brief", "skills", "reviewer_only", "reason"}:
+            raise ConfigurationError(f"{label} has an unknown roster key")
+        _validate_specialist_brief(entry.get("brief"), root, label)
+        paths = entry.get("paths")
+        if not isinstance(paths, list):
+            raise ConfigurationError(f"{label} paths must be a list of paths or globs")
+        for pattern in paths:
+            _validate_specialist_glob(pattern, root, label)
+        listed = entry.get("skills", [])
+        if not isinstance(listed, list) or not all(isinstance(skill, str) for skill in listed):
+            raise ConfigurationError(f"{label} skills must be a list of skill names")
+        for skill in listed:
+            if skill not in known_skills:
+                raise ConfigurationError(f"{label} names unknown skill {skill!r}")
+        if not isinstance(entry.get("reviewer_only", False), bool):
+            raise ConfigurationError(f"{label} reviewer_only must be true or false")
+        reason = entry.get("reason")
+        if "reason" in entry and (not isinstance(reason, str) or not reason.strip()):
+            raise ConfigurationError(f"{label} needs a non-empty reason")
+
+    for phase in config["phases"]:
+        picks = phase.get("specialists", [])
+        label = f"phase {phase['number']}"
+        if not isinstance(picks, list):
+            raise ConfigurationError(f"{label} specialists must be a list of picks")
+        if len(picks) > limit:
+            raise ConfigurationError(f"{label} picks {len(picks)} specialists but the limit is {limit}")
+        for pick in picks:
+            if not isinstance(pick, dict) or set(pick) - {"name", "reason"}:
+                raise ConfigurationError(f"{label} specialist picks must contain a name and a reason")
+            name = pick.get("name")
+            if not isinstance(name, str) or name not in roster:
+                raise ConfigurationError(f"{label} picks unknown specialist {name!r}")
+            reason = pick.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ConfigurationError(f"{label} needs a non-empty reason for picking specialist {name!r}")
+
+
+def _validate_specialist_brief(path: Any, root: Path, label: str) -> None:
+    if (not isinstance(path, str) or not path.startswith(SPECIALIST_BRIEF_DIRECTORY)
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+            or any(char in path for char in "*?[]\\\0")):
+        raise ConfigurationError(f"{label} brief must be a file under {SPECIALIST_BRIEF_DIRECTORY}")
+    try:
+        target = ensure_safe_relative(root, path)
+        if not target.resolve().is_relative_to(root.resolve() / SPECIALIST_BRIEF_DIRECTORY):
+            raise ValueError(path)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ConfigurationError(f"{label} brief must stay under {SPECIALIST_BRIEF_DIRECTORY}") from exc
+    if not target.is_file():
+        raise ConfigurationError(f"{label} brief file is missing ({path})")
+
+
+def _validate_specialist_glob(pattern: Any, root: Path, label: str) -> None:
+    try:
+        if (not isinstance(pattern, str) or not pattern or pattern.startswith("/")
+                or any(char in pattern for char in "\\\0") or re.match(r"^[A-Za-z]:", pattern)
+                or "[" in re.sub(r"\[!?(?:\][^]]*|[^]]+)\]", "", pattern)):
+            raise ValueError(pattern)
+        ensure_safe_relative(root, pattern.rstrip("/"))
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ConfigurationError(f"{label} has a bad paths glob ({pattern!r}). Use a path inside the repository.") from exc
 
 
 def validate_generated(config: dict[str, Any], root: Path) -> None:

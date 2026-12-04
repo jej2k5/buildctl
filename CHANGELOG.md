@@ -5,6 +5,10 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+### Added
+
+- Buildctl validates and pins specialist rosters and briefs. `inspect` and `validate` show the specialists picked for each phase.
+
 ### Fixed
 
 - Sandboxed build roles and gate commands get private temporary folders outside the workspace. buildctl removes each folder when the command finishes.
