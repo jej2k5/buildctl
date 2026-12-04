@@ -96,7 +96,7 @@
     "generated-files": 3,
     "terminal-detail": 5,
     "live-progress": 8,
-    "0.3.0": 9
+    "0.3.0": 10
   },
   "checkpoints": {
     "before_phases": [
@@ -105,7 +105,7 @@
       6,
       9
     ],
-    "mvp_completion": 9
+    "mvp_completion": 10
   },
   "phase_defaults": {
     "required_files": [
@@ -291,6 +291,20 @@
           "ui/buildctl_ui/web/docs/",
           "tests/",
           "ui/uitests/",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 10,
+      "name": "Fix the terminal UI startup crash and correct the release notes",
+      "prompt": "prompts/phases/phase-10-release-fixes.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/tui.py",
+          "ui/uitests/",
+          "CHANGELOG.md",
+          "tests/",
           "docs/handoffs/PHASE_{phase}.md"
         ]
       }
