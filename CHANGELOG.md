@@ -7,6 +7,7 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Added
 
+- The terminal Phases tab shows what agents did. Press Enter on a feed row to read its full record.
 - Gates rebuild changed generated files offline and stop if the output differs or the command fails to write it.
 - `build.yaml` accepts and validates a pinned list of generated files and their commands.
 - Changelog.

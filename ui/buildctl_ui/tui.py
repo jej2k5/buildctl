@@ -21,8 +21,8 @@ from textual.widgets import (Button, DataTable, Footer, Input, Label, RadioButto
                              TabPane, TextArea)
 
 from .actions import Build, Refused
-from .words import (FINDING_STATUS_WORDS, OP_STATUS_WORDS, TREATMENT_WORDS, VERDICT_WORDS, config_source, event_words,
-                    op_words, step_words)
+from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, OP_STATUS_WORDS, TREATMENT_WORDS, VERDICT_WORDS,
+                    config_source, event_words, op_words, step_words)
 
 # One colour per aspect, from the web console's dark palette (the README banner's hues). Shapes still
 # carry the state on terminals that cannot show these colours.
@@ -45,6 +45,7 @@ ANSWERS = (("finding-stands", "The finding stands", "The builder makes the chang
            ("code-stands", "The code stands", "The findings close. The phase is reviewed once more, then commits."),
            ("own", "My own ruling", "The builder implements what you write below."))
 SETUP_LEVERS = ("trust", "isolation", "auth", "bootstrap")
+ACTIVITY_WIDTHS = (8, 11, 8, 19, 4, 12)
 
 
 def glyph(aspect: str) -> str:
@@ -245,6 +246,24 @@ class Lever(Vertical):
             yield Static("\n".join(lines), classes="conds")
 
 
+class ActivityRecord(ModalScreen[None]):
+    BINDINGS = [Binding("escape", "close_record", "Back to activity", priority=True)]
+
+    def __init__(self, text: str):
+        super().__init__()
+        self.text = text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="record-pane"):
+            yield Label(ACTIVITY_WORDS["record"], classes="h2")
+            with VerticalScroll():
+                yield Static(self.text, id="record-text", markup=False)
+        yield Footer()
+
+    def action_close_record(self) -> None:
+        self.dismiss()
+
+
 class BuildctlTUI(App[None]):
     TITLE = "buildctl"
     CSS = """
@@ -268,7 +287,10 @@ class BuildctlTUI(App[None]):
     #stop.unknown { border: dashed #8e9bb8; }
     #line { height: auto; padding: 1 1; border: solid $panel-lighten-1; margin: 0 0 1 0; }
     .h2 { text-style: bold; margin: 1 0 0 0; height: auto; }
-    #phase-detail { height: auto; padding: 0 1; }
+    #phase-detail, #phase-calls { height: auto; padding: 0 1; }
+    #activity-table { max-height: 12; }
+    ActivityRecord { align: center middle; }
+    #record-pane { width: 95%; height: 85%; border: solid $primary; padding: 0 1; background: $surface; }
     DataTable { height: auto; max-height: 30; }
     #ceremony { width: 72; height: auto; padding: 1 2; border: thick #a259ff; background: $surface; }
     Confirm { align: center middle; }
@@ -290,6 +312,8 @@ class BuildctlTUI(App[None]):
         self.fingerprint = ""
         self.result = ""
         self.levers_by_number: dict[int, dict[str, Any]] = {}
+        self.activity_phase: int | None = None
+        self.activity_rows: list[dict[str, Any]] = []
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="bar"):
@@ -307,6 +331,11 @@ class BuildctlTUI(App[None]):
                 with VerticalScroll():
                     yield DataTable(id="phases", cursor_type="row", zebra_stripes=False)
                     yield Static("", id="phase-detail")
+                    yield Static(ACTIVITY_WORDS["title"], classes="h2")
+                    yield Static("", id="activity-flags", markup=False)
+                    yield Static("", id="activity-status", markup=False)
+                    yield DataTable(id="activity-table", cursor_type="row", zebra_stripes=True)
+                    yield Static("", id="phase-calls")
             with TabPane("History", id="ledger-tab"):
                 with VerticalScroll():
                     yield Static("", id="chain")
@@ -320,6 +349,10 @@ class BuildctlTUI(App[None]):
         self.theme = "interlocking"
         phases = self.query_one("#phases", DataTable)
         phases.add_columns("#", " ", "Phase", "Attempts", "Reviews", "Fixes", "Debates", "Cost", "Merge")
+        activity = self.query_one("#activity-table", DataTable)
+        for label, width in zip(ACTIVITY_WORDS["columns"], ACTIVITY_WIDTHS):
+            activity.add_column(label, width=width)
+        activity.display = False
         ledger = self.query_one("#ledger", DataTable)
         ledger.add_columns("#", "Time", "Event", "Phase", "Detail")
         self.action_refresh()
@@ -336,6 +369,15 @@ class BuildctlTUI(App[None]):
         if fingerprint != self.fingerprint:
             self.fingerprint = fingerprint
             self.call_from_thread(self.render_model, model)
+        else:
+            self.call_from_thread(self.refresh_activity)
+
+    @on(TabbedContent.TabActivated)
+    def refresh_activity(self) -> None:
+        if self.model and self.query_one(TabbedContent).active == "phases-tab":
+            row = self.query_one("#phases", DataTable).cursor_row
+            phases = self.model["phases"]
+            self.show_activity(phases[row]["number"] if row < len(phases) else None)
 
     async def render_model(self, m: dict[str, Any]) -> None:
         first = self.model is None
@@ -525,13 +567,19 @@ class BuildctlTUI(App[None]):
 
     def show_phase(self, row: int) -> None:
         if not self.model or row >= len(self.model["phases"]):
+            self.query_one("#phase-detail", Static).update("")
+            self.query_one("#phase-calls", Static).update("")
+            self.refresh_activity()
             return
         p = self.model["phases"][row]
         ops = sorted(p["operations"], key=lambda o: o.get("started_at") or "")
         lines = [f"{glyph(p['aspect'])} [b]{p['number']} · {escape(p['name'])}[/b]  [dim]{WORDS[p['aspect']]}[/dim]"]
         track = steps_text(p)
         if track:
-            lines += [track, ""]
+            lines.append(track)
+        self.query_one("#phase-detail", Static).update("\n".join(lines))
+        self.refresh_activity()
+        lines = []
         status_aspect = {"completed": "clear", "started": "occupied", "unknown": "unknown", "failed": "danger"}
         for op in ops:
             lines.append(f"  {glyph(status_aspect.get(op['status'], 'pending'))} {op_words(op['kind']):<16} "
@@ -539,7 +587,83 @@ class BuildctlTUI(App[None]):
                          f"[dim]{(op.get('output_digest') or '')[:12]}[/dim]")
         if not ops:
             lines.append("  [dim]No agent calls yet.[/dim]")
-        self.query_one("#phase-detail", Static).update("\n".join(lines))
+        self.query_one("#phase-calls", Static).update("\n".join(lines))
+
+    def show_activity(self, phase: int | None) -> None:
+        rows, flags, message = [], [], ""
+        if not (self.model.get("evidence") or {}).get("recording"):
+            message = ACTIVITY_WORDS["off"]
+        elif phase is not None:
+            try:
+                feed = self.build.activity(phase)
+                rows = list(reversed(feed["rows"]))
+                if not rows:
+                    message = ACTIVITY_WORDS["empty"]
+                elif feed["truncated"]:
+                    message = ACTIVITY_WORDS["truncated"]
+            except (OSError, ValueError):
+                message = "The activity feed could not be read. Try again in a moment."
+            if phase == self.model["state"]["current_phase"]:
+                flags = (self.model["current"] or {}).get("evidence_flags") or []
+            else:
+                flags = self.build.activity_flags(phase)
+
+        flag_lines = Text()
+        for flag in flags:
+            detail = flag.get("path") or flag.get("tool") or flag.get("operation")
+            flag_lines.append("◆ ", style=CAUTION)
+            flag_lines.append(ACTIVITY_WORDS["flag_words"].get(flag["flag"], flag["flag"]))
+            if detail:
+                flag_lines.append(f"  {detail}")
+            flag_lines.append("\n")
+        flag_lines.rstrip()
+        for selector, content in (("#activity-flags", flag_lines), ("#activity-status", message)):
+            line = self.query_one(selector, Static)
+            line.update(content)
+            line.display = bool(content)
+
+        table = self.query_one("#activity-table", DataTable)
+        table.display = bool(rows)
+        if phase == self.activity_phase and rows == self.activity_rows:
+            return
+        same_phase = phase == self.activity_phase
+        cursor = table.cursor_row
+        selected = self.activity_rows[cursor] if same_phase and cursor < len(self.activity_rows) else None
+        self.activity_phase, self.activity_rows = phase, rows
+        table.clear()
+        for row in rows:
+            at = datetime.fromisoformat(row["at"]).astimezone().strftime("%H:%M:%S") if row["at"] else ""
+            kind = ACTIVITY_WORDS["kind_words"].get(row["kind"], row["kind"])
+            source = ACTIVITY_WORDS["source_words"].get(row["source"], row["source"])
+            values = (at, row["role"], kind, row["target"], row["exit_code"], source)
+            cells = []
+            for value, width in zip(values, ACTIVITY_WIDTHS):
+                plain = str(value) if value is not None else ""
+                cell = Text(" ".join(plain.splitlines()).replace("\t", " "), no_wrap=True)
+                cell.truncate(width, overflow="ellipsis")
+                cells.append(cell)
+            if row["source"] == "observed":
+                cells[-1].stylize("bold")
+            table.add_row(*cells)
+        if rows:
+            table.move_cursor(row=rows.index(selected) if selected in rows else 0)
+
+    @on(DataTable.RowSelected, "#activity-table")
+    def open_activity_record(self, event: DataTable.RowSelected) -> None:
+        if event.row_key not in event.data_table.rows or self.activity_phase is None:
+            return
+        row = self.activity_rows[event.cursor_row]
+        try:
+            records = self.build.record(self.activity_phase, row["record"], row["seq"])
+            text = "\n\n".join(f"{r['at']}  {r['stream']}{'  [redacted]' if r['redacted'] else ''}\n{r['text']}"
+                                for r in records)
+            if not records:
+                kind = ACTIVITY_WORDS["kind_words"].get(row["kind"], row["kind"])
+                source = ACTIVITY_WORDS["source_words"].get(row["source"], row["source"])
+                text = f"{row['at']}  {row['role']}  {kind}  {source}\n{row['target']}"
+        except (Refused, OSError, ValueError):
+            text = "The record could not be read. It may have been cleaned up."
+        self.push_screen(ActivityRecord(text))
 
     def render_ledger(self, m: dict[str, Any]) -> None:
         audit = m["audit"]

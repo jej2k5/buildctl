@@ -211,6 +211,14 @@ class Build:
         """What agents reported doing in a phase, and what buildctl saw. Read-only."""
         return evidence_activity(self.control_root, phase, operation)
 
+    def activity_flags(self, phase: int) -> list[dict[str, Any]]:
+        """Read the saved comparison for a phase that is no longer current."""
+        path = self.control_root / "artifacts" / f"phase-{phase}" / "EVIDENCE_FLAGS.json"
+        try:
+            return json.loads(self.read_artifact(str(path)))["flags"]
+        except (OSError, Refused, ValueError, KeyError):
+            return []
+
     def record(self, phase: int, record: str, seq: int) -> list[dict[str, Any]]:
         """One row of a full record. The name selects a file; it is never treated as a path."""
         try:

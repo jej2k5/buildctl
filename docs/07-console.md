@@ -22,6 +22,8 @@ Flags: `--port <n>` picks the web console's port on 127.0.0.1 (default any free 
 
 Keys `1` to `6` switch views in both surfaces, in sidebar order; `7` opens Release drafts, which is in the web console only. Both open on the Plan. The web console opens on Setup instead while the build has no state. The sidebar's Manual link opens this manual, and each stop code in the Stop view links to its entry here.
 
+In the terminal UI, press 4 for Phases and highlight a phase. What agents did appears below its steps, with the newest actions first and any flags above the feed. Tab to the feed, use the arrow keys to highlight a row, and press Enter to read its full record. Press Escape to return to the feed. The web console shows how long the agent has been quiet, because a long test run and a hang look the same.
+
 The recordings in this chapter were made with buildctl-drafts' [recorder](#demos) from the console's demo builds, in `docs/demo/`, sandboxed with loopback only.
 
 ![A stop: the plan names what waits on you, the Stop view says what happened and what to do, the findings, and only the actions buildctl accepts.](media/stop.gif)
@@ -47,8 +49,6 @@ Approving is signed: the checks prove each claim cites a source that exists, not
 ### Watching a discovery draft {#console-discovery}
 
 `buildctl-ui --session NAME` opens a buildctl-discover session before it is finalized, read-only, in the web console. The sidebar shows only the Plan, and the bar says DRAFT. The page shows what `buildctl-discover check` still counts against the draft: your open calls, open review findings and other failures. It also shows the proposed phases with their outcome lines, the checkpoint notes, the decisions so far, and a feed of what the interviewer records, newest first, refreshing every two seconds. It ends on the next command to run, `buildctl-discover --session NAME check` while the check fails and `buildctl-discover --session NAME finalize --confirm <digest>` once it passes. The console never finalizes, accepts a risk or answers a call: those stay terminal acts. Nothing in a draft is pinned until it is finalized and you pin its commit.
-
-The feed of what agents did is in the web console only for now. The terminal UI does not show it yet. The feed never claims an agent is stuck, because a long test run and a hang look the same: it says how long the agent has been quiet.
 
 ### What you can do, and when {#levers}
 

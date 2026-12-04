@@ -469,15 +469,7 @@ function jobsList(m) {
 }
 
 // ---------- what agents did ----------
-const KIND_WORDS = { launched: "launched", exited: "exited", ran: "ran", edit: "edited", read: "read", search: "searched", tool: "tool", message: "said", reasoning: "thought" };
-const SOURCE_WORDS = { observed: "buildctl saw", agent_reported: "agent says" };
-const FLAG_WORDS = {
-  changed_unreported: "Changed, and the agent never mentioned it",
-  changed_possibly_by_command: "Changed with no file report. A command it ran may have written it",
-  reported_no_net_change: "The agent reported writing this, but it did not change",
-  reviewer_tool_outside_allowlist: "The reviewer used a tool outside its allowed list",
-  events_unparsed: "Some of the agent's events could not be read, so this comparison is weaker",
-};
+const { kind_words: KIND_WORDS, source_words: SOURCE_WORDS, flag_words: FLAG_WORDS } = ACTIVITY_WORDS;
 
 function activityPhase(m) {
   if (S.route.view === "phases" && S.route.arg != null && S.route.arg !== "") return Number(S.route.arg);
@@ -508,8 +500,8 @@ function activityStrip(m, op) {
   const usage = usageText(record.reported_usage);
   return `<dl class="strip">${quiet}
     <dt>Agent</dt><dd>${esc(record.role)} (${esc(record.cli)})</dd>
-    <dt>Reported</dt><dd>${record.files_reported} ${record.files_reported === 1 ? "file" : "files"} changed · ${record.commands_reported} ${record.commands_reported === 1 ? "command" : "commands"} <span class="tag">agent says</span></dd>
-    ${usage ? `<dt>Usage</dt><dd>${esc(usage)} <span class="tag">agent says</span></dd>` : ""}
+    <dt>Reported</dt><dd>${record.files_reported} ${record.files_reported === 1 ? "file" : "files"} changed · ${record.commands_reported} ${record.commands_reported === 1 ? "command" : "commands"} <span class="tag">${esc(SOURCE_WORDS.agent_reported)}</span></dd>
+    ${usage ? `<dt>Usage</dt><dd>${esc(usage)} <span class="tag">${esc(SOURCE_WORDS.agent_reported)}</span></dd>` : ""}
     </dl>`;
 }
 
@@ -530,12 +522,12 @@ function receiptsNote(m) {
 }
 
 function activityPanel(m, number, flags) {
-  if (!m.evidence?.recording) return `<p class="empty">Recording is off for this build, so there is no feed and no receipts. To turn it on, set <code>evidence.recording</code> in <code>build.yaml</code>, commit, and pin the new commit.</p>`;
+  if (!m.evidence?.recording) return `<p class="empty">${esc(ACTIVITY_WORDS.off).replace("evidence.recording", "<code>evidence.recording</code>").replace("build.yaml", "<code>build.yaml</code>")}</p>`;
   const rows = S.activity?.phase === number ? S.activity.rows : [];
   const head = `${receiptsNote(m)}${flags?.length ? `<div class="panel-pad">${flagsList(flags)}</div>` : ""}`;
-  if (!rows.length) return `${head}<p class="empty">Nothing recorded for this phase. Its records may have been cleaned up, or no agent has started.</p>`;
+  if (!rows.length) return `${head}<p class="empty">${esc(ACTIVITY_WORDS.empty)}</p>`;
   const selected = S.recordRow;
-  return `${head}${S.activity.truncated ? `<p class="muted panel-pad source">Showing the most recent rows.</p>` : ""}${selected ? `<pre class="file record-row" aria-label="Full record for this row">${esc(selected.text)}</pre>` : `<p class="muted panel-pad source">Choose a row to read the full record for it.</p>`}<div class="table-wrap flush feed-wrap"><table class="feed"><thead><tr><th>Time</th><th>Agent</th><th>Did</th><th>What</th><th class="num">Exit</th><th>Source</th></tr></thead><tbody>
+  return `${head}${S.activity.truncated ? `<p class="muted panel-pad source">${esc(ACTIVITY_WORDS.truncated)}</p>` : ""}${selected ? `<pre class="file record-row" aria-label="${esc(ACTIVITY_WORDS.record)}">${esc(selected.text)}</pre>` : `<p class="muted panel-pad source">Choose a row to read the full record for it.</p>`}<div class="table-wrap flush feed-wrap"><table class="feed"><thead><tr>${ACTIVITY_WORDS.columns.map((label, i) => `<th${i === 4 ? " class=\"num\"" : ""}>${esc(label)}</th>`).join("")}</tr></thead><tbody>
     ${rows.slice().reverse().map((r) => `<tr class="row-link" tabindex="0" data-record="${esc(r.record)}" data-seq="${r.seq}" aria-selected="${selected?.record === r.record && selected?.seq === r.seq}">
       <td class="mono">${esc(clock(r.at))}</td><td>${esc(r.role)}</td><td>${esc(KIND_WORDS[r.kind] || r.kind)}</td><td class="mono what">${esc(r.target)}</td>
       <td class="num mono">${r.exit_code ?? ""}</td><td><span class="tag ${r.source === "observed" ? "observed" : ""}">${esc(SOURCE_WORDS[r.source] || r.source)}</span></td></tr>`).join("")}
@@ -719,7 +711,7 @@ function viewStop(m) {
   if (debate && !debate.awaiting_decision) entries.push({ id: "debate-turns", label: "Debate", count: debate.turns.length, render: () => debatePanel(debate) });
   if (p?.documentation && p.documentation !== "off" && !docCode && p.doc_passes)
     entries.push({ id: "docs", label: "Docs", count: p.doc_passes, render: () => docsPanel(m, n) });
-  entries.push({ id: "activity", label: "What agents did", count: m.current?.evidence_flags?.length || null, render: () => activityPanel(m, n, m.current?.evidence_flags) });
+  entries.push({ id: "activity", label: ACTIVITY_WORDS.title, count: m.current?.evidence_flags?.length || null, render: () => activityPanel(m, n, m.current?.evidence_flags) });
   entries.push({ id: "operations", label: "Agent calls", count: p?.operations.length || 0, render: () => operationsPanel(p?.operations) });
   entries.push({ id: "gates", label: "Tests", render: () => gatesPanel(m) });
   entries.push({ id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) });
@@ -757,7 +749,7 @@ function viewPhases(m) {
       ${selected.track?.steps.some((st) => st.aspect !== "pending") ? `<div class="section">${stepTrack(selected)}</div>` : ""}
       <div class="section">${tabs("phase", [
         ...(selected.documentation && selected.documentation !== "off" && selected.doc_passes ? [{ id: "docs", label: "Docs", count: selected.doc_passes, render: () => docsPanel(m, selected.number) }] : []),
-        { id: "activity", label: "What agents did", render: () => activityPanel(m, selected.number, isCurrent ? m.current?.evidence_flags : null) },
+        { id: "activity", label: ACTIVITY_WORDS.title, render: () => activityPanel(m, selected.number, isCurrent ? m.current?.evidence_flags : null) },
         { id: "operations", label: "Agent calls", count: selected.operations.length, render: () => operationsPanel(selected.operations) },
         ...(isCurrent ? [{ id: "findings", label: "Findings", render: () => findingsPanel(m) }, { id: "artifacts", label: "Files", count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
       ])}</div></section>`;
