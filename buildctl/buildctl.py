@@ -47,7 +47,8 @@ from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED
 from .supervisor.review_routing import coverage_gaps, review_outline, route_review
 from .supervisor.implement_brief import OPERATION_PREFIX, brief_names, brief_result, run_brief
 from .supervisor.combining_review import combine_reviews
-from .supervisor.specialist_review import ReviewAssignment, accept_reports, assignments
+from .supervisor.specialist_review import (ReviewAssignment, accept_reports, assignment_receipts, assignments,
+                                           carry_review, read_routing, routing_path, write_routing)
 from .supervisor import documentation, levers, requests, skills
 from .supervisor.documentation import DocumenterAdapter
 from .supervisor.operations import PaidOperation
@@ -158,6 +159,16 @@ class Supervisor:
             limit = self._phase_cost_limit(state, phase)
             if limit is not None:
                 cost_status["phase_cost_remaining_usd"] = float(max(Decimal(0), limit - spent))
+            if state.current_phase == phase:
+                attempt = state.phase_attempts.get(str(phase), 0)
+                review = state.semantic_review_attempts.get(str(phase), 0)
+                directory = self.control_root / "artifacts" / f"phase-{phase}"
+                for number in (review + 1, review):
+                    routing = read_routing(routing_path(directory, attempt, number))
+                    if "review_estimate_usd" in routing:
+                        cost_status["review_estimate_usd"] = routing["review_estimate_usd"]
+                        cost_status["review_estimate_attempt"] = number
+                        break
         return {"status": state.status, "generation": state.generation,
                 "current_phase": state.current_phase, "phase_step": state.phase_step,
                 "completed_phases": state.completed_phases, "escalation_code": state.escalation_code,
@@ -644,12 +655,12 @@ class Supervisor:
                                                         state.base_sha or "")
             attempt = state.phase_attempts[key]
             next_review = state.semantic_review_attempts.get(key, 0) + 1
-            routing_path = paths["review"].with_name(f"REVIEW_ROUTING-{attempt}-{next_review}.json")
-            routing_path.write_text(json.dumps({
+            routing_file = routing_path(paths["review"].parent, attempt, next_review)
+            write_routing(routing_file, {
                 "attempt": attempt, "review": next_review, "delta_id": delta.digest,
                 "routing": routing, "coverage": evidence["coverage"], "outline": evidence["review_outline"],
                 "coverage_gaps": gaps,
-            }, indent=2, sort_keys=True) + "\n")
+            })
             if gaps:
                 self._escalate(state, "REVIEW_COVERAGE_GAP", ", ".join(gaps))
             if doc_view is not None:
@@ -688,7 +699,7 @@ class Supervisor:
             review_path = paths["review"].with_name(f"REVIEW_RESULT-{semantic}.json")
             calls = []
             if getattr(phase, "specialists", ()):
-                calls = self._review_assignments(state, phase, role_runner, evidence, review_path)
+                calls = self._review_assignments(state, phase, role_runner, evidence, review_path, routing_file)
             else:
                 state.semantic_review_attempts[key] = semantic
                 review = self._agent_operation(state, phase, f"review-{semantic}", PaidOperation.REVIEW, review_path,
@@ -725,6 +736,8 @@ class Supervisor:
 
                     review = combine_reviews(partials, evidence["review_outline"], combine, expected,
                                              candidate, state.snapshot_digest or "")
+                    write_routing(routing_file, {**read_routing(routing_file),
+                                                "assignments": assignment_receipts(calls, semantic)})
                     state.semantic_review_attempts[key] = semantic
                     state.findings.update(candidate)
                     review_path.write_text(json.dumps(review, indent=2, sort_keys=True) + "\n")
@@ -985,7 +998,7 @@ class Supervisor:
         return tuple(briefs[name] for name in names)
 
     def _review_assignments(self, state: BuildState, phase: Phase, runner: RoleRunner,
-                            evidence: dict[str, Any], output: Path) -> list[ReviewAssignment]:
+                            evidence: dict[str, Any], output: Path, routing_file: Path) -> list[ReviewAssignment]:
         attempt = state.phase_attempts[str(phase.number)]
         source = runner.context.workspace.resolve()
         directory = Path(tempfile.mkdtemp(prefix="review-", dir=source.parent))
@@ -997,7 +1010,8 @@ class Supervisor:
             reservations = []
             try:
                 paid = PaidOperation.REVIEW_COMBINE
-                semantic = output.stem.removeprefix("REVIEW_RESULT-")
+                semantic = int(output.stem.removeprefix("REVIEW_RESULT-"))
+                previous = read_routing(routing_path(output.parent, attempt, semantic - 1)).get("assignments", {})
                 combine_id = f"phase-{phase.number}:review-{semantic}-combine:{attempt}"
                 reservations.append((paid.value, phase.number, combine_id, configured_cost(self.config, paid)))
                 for call in calls:
@@ -1015,13 +1029,22 @@ class Supervisor:
                             continue
                         if code != "HUMAN_AUTHORIZED_RETRY":
                             self._escalate(state, "AGENT_OPERATION_FAILED", operation_id)
+                    if operation is None and carry_review(call, previous, state.operations, attempt):
+                        continue
                     paid = call.paid_operation
                     reservations.append((paid.value, phase.number, operation_id, configured_cost(self.config, paid)))
                     pending.append((call, operation_id))
+                rates = [configured_cost(self.config, PaidOperation.REVIEW_COMBINE)]
+                rates.extend(configured_cost(self.config, call.paid_operation)
+                             for call in calls if call.carried_from is None)
+                estimate = sum(Decimal(str(rate)) for rate in rates)
+                write_routing(routing_file, {**read_routing(routing_file), "review_estimate_usd": float(estimate)})
+                combining = state.operations.get(combine_id)
+                if pending or combining is None or combining.status != "completed":
+                    self._require_authentication("reviewer")
                 if not pending:
                     self._reserve_paid(state, reservations)
                     return calls
-                self._require_authentication("reviewer")
                 for call, _ in pending:
                     call.stage(source)
                     self.git.prepare_agent_workspace(call.workspace)

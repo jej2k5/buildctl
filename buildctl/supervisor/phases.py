@@ -160,6 +160,13 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
         if role["auth_mode"] == "none" and role["credential_env"]:
             raise ConfigurationError(f"role {name} none authentication cannot use credential_env")
     validate_role_harnesses(roles)
+    reviewer = roles["reviewer"]
+    disable_cache = reviewer.get("disable_prompt_cache", False)
+    if type(disable_cache) is not bool:
+        raise ConfigurationError("roles.reviewer.disable_prompt_cache must be true or false")
+    if disable_cache and skills.harness(reviewer["command"]) != "claude":
+        raise ConfigurationError("Only Claude Code supports roles.reviewer.disable_prompt_cache. "
+                                 "Set it to false or use Claude Code as the reviewer.")
     if roles["reviewer"].get("protocol_version") != REVIEW_PROTOCOL_VERSION:
         raise ConfigurationError(f"reviewer protocol_version must be {REVIEW_PROTOCOL_VERSION}")
     evidence_problems = validate_evidence_config(config)

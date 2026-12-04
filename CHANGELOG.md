@@ -7,6 +7,8 @@ Each release section says how it was made.
 
 ### Added
 
+- Specialist reviews share a prompt prefix and carry unchanged assignments forward after fixes. Receipts show which reviews ran and which carried over. `buildctl status` shows the round's estimate, usage records prompt bytes, and Claude Code reviewers can disable the prompt cache.
+
 - Buildctl charges reported costs above the flat reservation. `limits.max_phase_cost_usd` adds an optional phase cap with a CLI spending grant. `status` and `costs` flag when recent reported costs exceed twice the flat rate.
 
 - `buildctl costs` shows flat reservations and agent-reported dollars and tokens by phase. New phase receipts include reported usage.

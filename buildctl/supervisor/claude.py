@@ -29,6 +29,9 @@ class ClaudeAdapter:
             # Kernel-owned, so the criteria arrive even when the repository overrides review.md.
             prompt += "\n" + (SKIPPED_NOTE if documentation.get("skipped") else REVIEW_CRITERIA)
         prompt += untrusted("phase_prompt", phase.prompt.read_text())
+        if "review_outline" in evidence:
+            prompt += untrusted("review_outline", json.dumps(evidence["review_outline"], indent=2))
+        prompt += untrusted("architecture_docs", architecture)
         if "review_assignment" in evidence:
             prompt += "\nReview only the paths in coverage_obligations. The outline is context for the whole change."
             prompt += "\nAgent configuration files are included in the evidence and kept out of the workspace."
@@ -47,7 +50,6 @@ class ClaudeAdapter:
                 "and carries the original authors forward."
             )
             prompt += untrusted("partial_reviews", json.dumps(evidence["partial_reviews"], indent=2))
-        prompt += untrusted("architecture_docs", architecture)
         prompt += "\nTRUSTED DELTA BINDING\n" + json.dumps({"protocol_version": REVIEW_PROTOCOL_VERSION,
                     "delta_id": evidence["delta_id"], "evidence_digest": evidence["digest"],
                     "governance_sha": evidence.get("governance_sha"),
@@ -79,8 +81,6 @@ class ClaudeAdapter:
         prompt += ("\nA changed_files entry whose content_encoding is `unified_diff` is a file too large to show "
                    "whole: its content is the diff against the phase base, with 40 lines of context. Review it "
                    "like any other path; you may Read the full file in the workspace.")
-        if "review_outline" in evidence:
-            prompt += untrusted("review_outline", json.dumps(evidence["review_outline"], indent=2))
         prompt += untrusted("supervisor_delta", evidence["diff"])
         prompt += untrusted("changed_files", json.dumps(evidence["changed_files"], indent=2))
         prompt += untrusted("gate_artifacts", json.dumps(evidence["gates"], indent=2))

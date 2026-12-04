@@ -45,7 +45,7 @@ The build's state, the history log, the spending record, the pinned copy and eve
 | `heartbeat.json` | The running supervisor and its current step. |
 | `audit.jsonl` | The history log: every state change, each entry chained by hash to the one before. |
 | `costs.jsonl` | The spending record. Each paid call has a reservation and may have a `reported_topup` entry. |
-| `usage.jsonl` | What each agent call reported about its cost and tokens, alongside its flat reservation. |
+| `usage.jsonl` | What each agent call reported about its cost and tokens, alongside its flat reservation. One-shot review calls also record the UTF-8 prompt size as `prompt_bytes`. |
 | `trust.json` and `snapshot/` | What you pinned, and the read-only pinned copy of the pinned files. |
 | `isolation-conformance.json` | The last sandbox check. |
 | `artifacts/phase-N/` | The files the agents wrote: results, review reports, test results, debate turns, requests and decisions, and ADR proposals. |
@@ -114,7 +114,13 @@ Most of a record is the agent's own account. Every row says who vouches for it:
 
 **Review routing.** Buildctl assigns each changed path to every picked specialist whose paths match. Paths with no match go to the generalist. A missing assignment stops the phase at [REVIEW_COVERAGE_GAP](#REVIEW_COVERAGE_GAP). A phase with no picks runs one generalist review.
 
-For a phase with picks, buildctl reserves the cost of the whole review round before starting any reviewer. If the budget falls short, no reviewer starts. The reviewers run in parallel in separate read-only workspaces. Each gets its assigned files and an outline of the whole change. A specialist also gets its pinned brief and skills. Receipts list the routing and record each call and its cost. Findings name the specialist that raised them. After the partial reviews, one reviewer checks dependencies between the assigned areas and gives the phase verdict. The verdict goes through the usual checks for findings, coverage and approvals. Buildctl merges duplicate findings by `claim_key` in the combined report and lists their authors in the receipt. Each original finding stays linked to its author for debate and follow-up.
+For a phase with picks, buildctl checks the whole review round against the daily cap and any phase cap before starting a reviewer. The estimate includes the specialists, the generalist when it has files, and the combining review. Once routing is known, `buildctl status` shows `review_estimate_usd` and its review attempt. If either cap falls short, no reviewer starts.
+
+The reviewers run in parallel in separate read-only workspaces. Every specialist prompt starts with the same shared context, including the phase brief and the outline of the whole change. The specialist's pinned brief and assigned files follow. The call also receives its pinned skills.
+
+After a fix, buildctl checks routing coverage and runs the combining review again. It repeats assignments with changed files or blocking findings. Moving a file between assignments changes both. The receipt lists each assignment as reviewed or carried over and identifies the original review attempt. A phase with no picks repeats its full generalist review.
+
+The combining reviewer checks dependencies between assigned areas and gives the phase verdict. The verdict goes through the usual checks for findings, coverage and approvals. Buildctl merges duplicate findings by `claim_key` in the combined report and lists their authors in the receipt. Each original finding stays linked to its author for debate and follow-up.
 
 **Checking one.** `buildctl evidence verify <commit>` works on any clone with the branch. It proves the receipt matches the commit, links to the receipt before it and, given the full record, matches that too. After a squash merge it falls back to matching the commit's tree and says so.
 

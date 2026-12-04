@@ -44,13 +44,15 @@ class UsageLog:
         self.operations: dict[Path, tuple[int, str]] = {}
         self._lock = Lock()
 
-    def append(self, output: Path, role: str, cli: str, usage: Any) -> None:
+    def append(self, output: Path, role: str, cli: str, usage: Any, *, prompt_bytes: int | None = None) -> None:
         phase, operation_id = self.operations[output]
         reported = reported_usage(cli, usage)
         reserved = self.ledger.charge_reported(operation_id, reported.get("reported_cost_usd"))
         row = {"at": datetime.now(timezone.utc).isoformat(), "phase": phase,
                "operation_id": operation_id, "role": role, "cli": cli, "reserved_usd": reserved,
                "reported_usage": reported}
+        if prompt_bytes is not None:
+            row["prompt_bytes"] = prompt_bytes
         with self._lock, self.path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(row, sort_keys=True) + "\n")
             stream.flush()

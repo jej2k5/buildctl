@@ -267,14 +267,17 @@ class RoleRunner:
                                                 temp_dir=launch_context.temp_dir)
                     if staged_codex:
                         env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
+                if role == "reviewer" and not debate and cli == "claude" and role_config.get("disable_prompt_cache"):
+                    env["DISABLE_PROMPT_CACHING"] = "1"
                 env = suppress_ephemeral_artifacts(env)
                 usage_log = self.usage
                 collect_usage = usage_log is not None and output in usage_log.operations
+                prompt_bytes = len(prompt.encode("utf-8")) if role == "reviewer" and not debate else None
 
                 def save_usage(cli: str, usage: Any) -> None:
                     if collect_usage:
                         try:
-                            usage_log.append(output, role, cli, usage)
+                            usage_log.append(output, role, cli, usage, prompt_bytes=prompt_bytes)
                         except OSError as exc:
                             raise RecordIncomplete(f"cannot write usage.jsonl: {exc.strerror}") from exc
 

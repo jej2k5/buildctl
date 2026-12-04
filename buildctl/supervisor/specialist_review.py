@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,8 +9,10 @@ from typing import Any
 
 from .git import GitSafetyError, json_like
 from .operations import PaidOperation
-from .review import accumulate_findings, normalize_finding_identities, validate_review
+from .review import (NON_BLOCKING_FINDING_STATUSES, accumulate_findings, normalize_finding_identities,
+                     validate_review)
 from .safety import digest_file, ensure_safe_relative
+from .state import Operation
 
 
 @dataclass
@@ -20,6 +24,14 @@ class ReviewAssignment:
     evidence: dict[str, Any]
     skills: tuple[str, ...]
     report: dict[str, Any] | None = None
+    carried_from: int | None = None
+
+    def scope_digest(self) -> str:
+        scope = {key: self.evidence[key] for key in (
+            "governance_sha", "snapshot_digest", "base_sha", "phase", "reviewer",
+            "changed_files", "coverage",
+        )}
+        return hashlib.sha256(json_like(scope).encode()).hexdigest()
 
     @property
     def paid_operation(self) -> PaidOperation:
@@ -53,8 +65,10 @@ def assignments(picks: tuple[str, ...], roster: dict[str, Any], evidence: dict[s
             "delta_id", "digest", "governance_sha", "snapshot_digest", "base_sha", "phase", "reviewer",
             "review_outline",
         }}
-        for key in ("changed_files", "coverage", "operator_rulings"):
+        for key in ("changed_files", "operator_rulings"):
             scoped[key] = [item for item in evidence[key] if item["path"] in paths]
+        scoped["coverage"] = [{key: value for key, value in item.items() if key != "planned_reviewers"}
+                              for item in evidence["coverage"] if item["path"] in paths]
         scoped["open_findings"] = [item for item in evidence["open_findings"] if item["path"] in paths
                                    and not item.get("review_source")
                                    and (item.get("specialist") == name or
@@ -84,6 +98,60 @@ def _reviewer_label(name: str | None) -> str:
     return "generalist" if name is None else f"specialist:{name}"
 
 
+def routing_path(directory: Path, attempt: int, review: int) -> Path:
+    return directory / f"REVIEW_ROUTING-{attempt}-{review}.json"
+
+
+def read_routing(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def write_routing(path: Path, record: dict[str, Any]) -> None:
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def assignment_receipts(calls: list[ReviewAssignment], review: int) -> dict[str, Any]:
+    return {
+        call.evidence["review_assignment"]: {
+            "status": "reviewed" if call.carried_from is None else "carried_over",
+            "source_review": call.carried_from or review,
+            "scope_digest": call.scope_digest(),
+        }
+        for call in calls
+    }
+
+
+def carry_review(call: ReviewAssignment, previous: dict[str, Any], operations: dict[str, Operation],
+                 attempt: int) -> bool:
+    entry = previous.get(call.evidence["review_assignment"])
+    if not entry or entry["scope_digest"] != call.scope_digest():
+        return False
+    source_review = entry["source_review"]
+    index = call.kind.rsplit("-", 1)[1]
+    operation = operations.get(f"phase-{call.evidence['phase']}:review-{source_review}-assignment-{index}:{attempt}")
+    if not operation or operation.status != "completed" or not operation.output_path:
+        return False
+    output = Path(operation.output_path)
+    try:
+        if digest_file(output) != operation.output_digest:
+            return False
+        report = json.loads(output.read_text())
+    except (OSError, ValueError):
+        return False
+    if any(finding["severity"] in {"HIGH", "CRITICAL"} and finding["status"] not in NON_BLOCKING_FINDING_STATUSES
+           for finding in [*report["findings"], *call.evidence["open_findings"]]):
+        return False
+    # The source report was accepted for these exact files. Bind its coverage to this round.
+    call.report = {**report, "delta_id": call.evidence["delta_id"], "evidence_digest": call.evidence["digest"]}
+    call.carried_from = source_review
+    return True
+
+
 def accept_reports(calls: list[ReviewAssignment], expected: dict[str, Any],
                    register: dict[str, Any], snapshot_digest: str) -> list[dict[str, Any]]:
     candidate = register.copy()
@@ -103,7 +171,8 @@ def accept_reports(calls: list[ReviewAssignment], expected: dict[str, Any],
             for finding in report["findings"]:
                 finding["specialist"] = call.name
             normalize_finding_identities(report)
-        accumulate_findings(candidate, report, snapshot_digest, routed_reviewers=routed_reviewers)
+        if call.carried_from is None:
+            accumulate_findings(candidate, report, snapshot_digest, routed_reviewers=routed_reviewers)
         reports.append({**report, "assignment": _reviewer_label(call.name)})
     register.update(candidate)
     return reports

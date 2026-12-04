@@ -682,7 +682,8 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
         if kind == "review" and "merges" in value:
             entry["merges"] = value["merges"]
         if kind == "review_routing":
-            entry.update({key: value[key] for key in ("attempt", "review", "delta_id", "routing")
+            entry.update({key: value[key] for key in ("attempt", "review", "delta_id", "routing",
+                                                       "review_estimate_usd", "assignments")
                           if key in value})
         entries.append(entry)
     return entries
