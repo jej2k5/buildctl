@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import documentation, skills
+from .budget import valid_amount
 from .evidence import validate_evidence_config
 from .gates import ALLOWED_DIRECT_REFERENCE, ProvisioningError, constraint_bounds
 from .governance import governance_documents, is_governance_path
@@ -76,6 +77,8 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
     missing = required_limits - set(limits)
     if missing or any(not isinstance(limits.get(key), (int, float)) or limits[key] <= 0 for key in required_limits):
         raise ConfigurationError(f"invalid or missing safety limits: {', '.join(sorted(missing))}")
+    if "max_phase_cost_usd" in limits and not valid_amount(limits["max_phase_cost_usd"]):
+        raise ConfigurationError("limits.max_phase_cost_usd must be a finite, nonnegative dollar amount")
     git = config.get("git", {})
     if set(("push", "create_pr", "merge")) - set(git) or any(not isinstance(git[key], bool) for key in ("push", "create_pr", "merge")):
         raise ConfigurationError("git publication flags must be explicit booleans")

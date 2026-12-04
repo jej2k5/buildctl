@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .budget import PHASE_COST_LIMIT
 from .state import BuildState
 
 # A lever keeps its number whatever state the build is in, like a lever in a signal-box frame.
@@ -25,7 +26,7 @@ STOPPED_STATUSES = frozenset({"human_escalation", "failed"})
 # Stops that wait for a human by design. They are not failures: they show at caution, not
 # danger, and never count toward `max_consecutive_failures`.
 WAITING_CODES = frozenset({"CHECKPOINT_REQUIRED", "DEBATE_REQUIRES_HUMAN", "DEBATE_AWAITING_DECISION",
-                           "PHASE_BLOCKED"})
+                           "PHASE_BLOCKED", PHASE_COST_LIMIT})
 UNRUNNABLE_STATUSES = frozenset({"paused", "human_escalation", "failed", "running"})
 
 
@@ -239,7 +240,7 @@ def levers(state: BuildState, facts: dict[str, Any]) -> list[dict[str, Any]]:
                        f"set on {requirement.tree_hash[:12]}, now {(facts.get('tree_hash') or 'unknown')[:12]}"),
         ], summary="Point the checkpoint at the files as they are now. Then look at "
                    "what changed and approve."))
-    else:
+    elif state.escalation_code != PHASE_COST_LIMIT:
         result.append(_lever("retry", "Retry", ["retry"], [
             lock_condition,
             _condition("stopped", "The build stopped on something a retry can fix", stopped,

@@ -31,7 +31,9 @@ The `heartbeat` field in `buildctl inspect` gives the status and, when the file 
 
 Each paid agent call has an estimated cost in `operation_cost_usd`. buildctl sets that amount aside against `max_daily_cost_usd` before the call runs, and refuses the call if it would go over. The day is measured in UTC.
 
-The spending record holds the estimates you configured, not your provider's bill.
+When an agent reports a higher cost, buildctl adds the difference to the spending record. It keeps the original charge when the report is lower or missing. A top-up can put the day over budget. Buildctl records it and refuses the next reservation.
+
+Set `limits.max_phase_cost_usd` to cap reservations for each phase across all its attempts. The cap counts flat reservations and top-ups. A top-up can put the phase over the cap. Buildctl refuses the next reservation that would leave the phase over its cap and stops with `PHASE_COST_LIMIT`. Run `buildctl status` to see what the phase has been charged and how much is left.
 
 ### Where state lives {#state}
 
@@ -42,7 +44,7 @@ The build's state, the history log, the spending record, the pinned copy and eve
 | `state.json` | The build state: status, current phase, step, attempts, pending approval, operations. |
 | `heartbeat.json` | The running supervisor and its current step. |
 | `audit.jsonl` | The history log: every state change, each entry chained by hash to the one before. |
-| `costs.jsonl` | The spending record: one line per paid agent call, set aside against the budget. |
+| `costs.jsonl` | The spending record. Each paid call has a reservation and may have a `reported_topup` entry. |
 | `usage.jsonl` | What each agent call reported about its cost and tokens, alongside its flat reservation. |
 | `trust.json` and `snapshot/` | What you pinned, and the read-only pinned copy of the pinned files. |
 | `isolation-conformance.json` | The last sandbox check. |
@@ -51,7 +53,9 @@ The build's state, the history log, the spending record, the pinned copy and eve
 | `repo.json` | The path of the repository this folder belongs to. |
 | `drafts/` | [Release drafts](#drafts) and demo recordings, one folder per run, with `costs.jsonl` for their spend and `events.jsonl` for approvals and discards. |
 
-Run `buildctl costs` to see how many calls ran in each phase, their flat reservations, the dollars agents reported, and token counts by CLI. Codex supplies token counts. Claude can also supply a dollar amount. Buildctl marks missing figures as not reported. The daily budget still uses the flat ledger.
+Run `buildctl costs` to see how many calls ran in each phase, their flat reservations, the dollars agents reported, and token counts by CLI. Codex supplies token counts. Claude can also supply a dollar amount. Buildctl marks missing figures as not reported.
+
+`buildctl costs` and `buildctl status` flag a call kind when all of its last five calls reported dollars and their average exceeds twice the flat rate. Review the average before changing that kind's `operation_cost_usd` setting.
 
 For phases without usage log entries, the command reads the full records that are still on disk. It names those phases and warns that pruned attempts are missing. New phase receipts mark usage as reported by the agent.
 

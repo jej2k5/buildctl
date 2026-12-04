@@ -12,16 +12,18 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from .supervisor.agents import (AgentError, FORMAT_RETRYABLE_SUFFIXES, RoleRunner, load_structured,
                                 operation_output_path)
 from .supervisor.auth import AuthPreflight, AuthenticationRequired, HostAuthUnsupported, validate_codex_auth
-from .supervisor.budget import BudgetLedger, LimitExceeded, configured_cost
+from .supervisor.budget import (PHASE_COST_LIMIT, BudgetLedger, LimitExceeded, PhaseCostExceeded,
+                                configured_cost, valid_amount)
 from .supervisor.claude import ClaudeAdapter
 from .supervisor.codex import CodexAdapter
-from .supervisor.cost_report import print_costs
+from .supervisor.cost_report import cost_notices, print_costs
 from .supervisor.debate import (OPERATOR_ANSWERS, DebateAdapter, DebateRequiresHuman, debate_mode, max_turns, operator_result,
                                 outcome as debate_outcome, side_for_turn, transcript_entry, turn_prompt,
                                 validate_debate_result, validate_turn, write_adr)
@@ -146,6 +148,16 @@ class Supervisor:
 
     def status(self) -> dict[str, Any]:
         state = self.store.load()
+        phase = state.current_phase
+        if phase is None:
+            phase = next((item.number for item in self.phases if item.number not in state.completed_phases), None)
+        cost_status = {}
+        if phase is not None:
+            spent = self.budget.phase_spend(phase)
+            cost_status = {"phase_cost_phase": phase, "phase_cost_usd": float(spent)}
+            limit = self._phase_cost_limit(state, phase)
+            if limit is not None:
+                cost_status["phase_cost_remaining_usd"] = float(max(Decimal(0), limit - spent))
         return {"status": state.status, "generation": state.generation,
                 "current_phase": state.current_phase, "phase_step": state.phase_step,
                 "completed_phases": state.completed_phases, "escalation_code": state.escalation_code,
@@ -154,7 +166,9 @@ class Supervisor:
                 "extra_attempt_grant": vars(state.extra_attempt_grant) if state.extra_attempt_grant else None,
                 "pending_debate": vars(state.pending_debate) if state.pending_debate else None,
                 "unknown_operations": [key for key, value in state.operations.items() if value.status == "unknown"],
-                "daily_cost_usd": self.budget.spent_today()}
+                "daily_cost_usd": self.budget.spent_today(), **cost_status,
+                "cost_notices": cost_notices(self.control_root, self.budget._entries(),
+                                             self.config.get("operation_cost_usd", {}))}
 
     def pause(self) -> None:
         with self.store.lock():
@@ -172,9 +186,13 @@ class Supervisor:
             state.status = "idle"
             self.store.event(state, "resumed")
 
-    def retry(self, authorize_extra_attempt: bool = False, nonce: str | None = None) -> None:
+    def retry(self, authorize_extra_attempt: bool = False, nonce: str | None = None,
+              extra_cost_usd: float | None = None) -> None:
         with self.store.lock():
             state = self.store.load()
+            cost_stop = state.escalation_code == PHASE_COST_LIMIT
+            if extra_cost_usd is not None and not cost_stop:
+                raise RuntimeError("--extra-phase-cost-usd needs a phase that stopped at its spending limit")
             if state.pending_approval and levers.is_stopped(state) and state.escalation_code == "CHECKPOINT_REQUIRED" \
                     and levers.checkpoint_is_stale(state, self.git.tree_hash()):
                 self._reissue_checkpoint(state)
@@ -185,14 +203,23 @@ class Supervisor:
             if levers.unknown_operations(state):
                 raise RuntimeError("an agent call may or may not have finished; settle it with reconcile "
                                    "(keep its output, or run it again) before retrying")
-            if levers.is_ceiling(state):
-                if not authorize_extra_attempt:
+            if cost_stop:
+                if not valid_amount(extra_cost_usd) or extra_cost_usd == 0:
+                    raise RuntimeError("allow more spending with retry --extra-phase-cost-usd <amount> --nonce <n>")
+                if authorize_extra_attempt:
+                    raise RuntimeError("use --extra-phase-cost-usd for this stop")
+            if cost_stop or levers.is_ceiling(state):
+                if not cost_stop and not authorize_extra_attempt:
                     raise RuntimeError("this phase hit a limit; allow one extra try with retry --authorize-extra-attempt")
                 grant = state.extra_attempt_grant
                 if (not levers.grant_matches(state) or not nonce
                         or not secrets.compare_digest(grant.nonce, nonce)):
-                    raise RuntimeError("the extra try doesn't match this stop, or its nonce is out of date; read status and try again")
+                    name = "spending grant" if cost_stop else "extra try"
+                    raise RuntimeError(f"the {name} doesn't match this stop. Read status for the current nonce.")
                 grant.authorized = True
+                if cost_stop:
+                    state.phase_cost_grants.setdefault(str(grant.phase), []).append(extra_cost_usd)
+                    grant.consumed = True
                 if state.escalation_code == "MAX_CONSECUTIVE_FAILURES_EXHAUSTED":
                     # Every other ceiling is a per-operation budget checked at a call site
                     # that can spend the grant. This one is a running total with no such
@@ -224,7 +251,8 @@ class Supervisor:
                 state.pending_debate = None
                 self._release_phase_baseline(retried_phase)
             self.store.event(state, "retry_authorized", extra_attempt=authorize_extra_attempt,
-                             phase=retried_phase)
+                             phase=retried_phase,
+                             **({"extra_phase_cost_usd": extra_cost_usd} if cost_stop else {}))
 
     def _reissue_checkpoint(self, state: BuildState) -> None:
         """Re-bind a checkpoint whose repository moved under it, so it can be signed.
@@ -928,13 +956,14 @@ class Supervisor:
             try:
                 self._require_authentication("implementer")
                 cost = configured_cost(self.config, paid)
-                self.budget.reserve_batch([(paid.value, phase.number, operation_id, cost)
+                self._reserve_paid(state, [(paid.value, phase.number, operation_id, cost)
                                            for _, _, operation_id, _, _ in pending])
             except (AuthenticationRequired, HostAuthUnsupported) as exc:
                 self._escalate(state, "AUTHENTICATION_REQUIRED", str(exc))
             except LimitExceeded as exc:
                 self._escalate(state, "DAILY_BUDGET_UNAVAILABLE", str(exc))
         for name, kind, operation_id, output, retry in pending:
+            self._reserve_paid(state, [(paid.value, phase.number, operation_id, cost)])
             self._heartbeat_step(phase.number, kind)
             timeout = self._remaining_seconds(state)
             if retry:
@@ -990,14 +1019,14 @@ class Supervisor:
                     reservations.append((paid.value, phase.number, operation_id, configured_cost(self.config, paid)))
                     pending.append((call, operation_id))
                 if not pending:
-                    self.budget.reserve_batch(reservations)
+                    self._reserve_paid(state, reservations)
                     return calls
                 self._require_authentication("reviewer")
                 for call, _ in pending:
                     call.stage(source)
                     self.git.prepare_agent_workspace(call.workspace)
                 timeout = self._remaining_seconds(state)
-                self.budget.reserve_batch(reservations)
+                self._reserve_paid(state, reservations)
             except (AuthenticationRequired, HostAuthUnsupported) as exc:
                 self._escalate(state, "AUTHENTICATION_REQUIRED", str(exc))
             except LimitExceeded as exc:
@@ -1072,8 +1101,8 @@ class Supervisor:
         # nothing was launched, so it must not leave a `started` operation behind that no
         # later run can account for.
         try:
-            self.budget.reserve(paid_operation.value, phase.number, operation_id,
-                                configured_cost(self.config, paid_operation))
+            self._reserve_paid(state, [(paid_operation.value, phase.number, operation_id,
+                                        configured_cost(self.config, paid_operation))])
         except LimitExceeded as exc:
             self._escalate(state, "DAILY_BUDGET_UNAVAILABLE", str(exc))
         operation = self._start_agent_operation(state, phase, operation_id, kind, paid_operation, output,
@@ -1083,6 +1112,21 @@ class Supervisor:
         return self._finish_agent_operation(state, phase, operation, output,
                                             lambda: function(self._remaining_seconds(state)),
                                             format_retry=format_retry, records=self.evidence, stop=self._escalate)
+
+    def _phase_cost_limit(self, state: BuildState, phase: int) -> Decimal | None:
+        limit = self.config["limits"].get("max_phase_cost_usd")
+        if limit is None:
+            return None
+        grants = state.phase_cost_grants.get(str(phase), [])
+        return Decimal(str(limit)) + sum(Decimal(str(amount)) for amount in grants)
+
+    def _reserve_paid(self, state: BuildState, reservations: list[tuple[str, int, str, float]]) -> None:
+        try:
+            self.budget.reserve_batch(reservations, phase_limit=self._phase_cost_limit(state, reservations[0][1]))
+        except PhaseCostExceeded as exc:
+            self._escalate(state, PHASE_COST_LIMIT, str(exc))
+        except LimitExceeded as exc:
+            self._escalate(state, "DAILY_BUDGET_UNAVAILABLE", str(exc))
 
     def _start_agent_operation(self, state: BuildState, phase: Phase, operation_id: str, kind: str,
                                paid_operation: PaidOperation, output: Path, role_name: str,
@@ -1306,7 +1350,7 @@ class Supervisor:
                 code = "MAX_CONSECUTIVE_FAILURES_EXHAUSTED"
                 detail = "consecutive failure ceiling reached; explicit extra-attempt authorization required"
         state.status, state.escalation_code = "human_escalation", code
-        if code.endswith("_EXHAUSTED") and state.current_phase is not None:
+        if (code.endswith("_EXHAUSTED") or code == PHASE_COST_LIMIT) and state.current_phase is not None:
             state.extra_attempt_grant = ExtraAttemptGrant(state.current_phase, code, state.generation,
                                                           secrets.token_hex(16))
         state.escalation_detail = redact(detail, limit=500)
@@ -1639,6 +1683,7 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("status"); commands.add_parser("pause"); commands.add_parser("resume")
     retry = commands.add_parser("retry"); retry.add_argument("--authorize-extra-attempt", action="store_true")
     retry.add_argument("--nonce")
+    retry.add_argument("--extra-phase-cost-usd", type=float, metavar="AMOUNT")
     phase = commands.add_parser("phase"); phase.add_argument("number", type=int)
     approve = commands.add_parser("approve"); approve.add_argument("--nonce", required=True)
     reconcile = commands.add_parser("reconcile"); reconcile.add_argument("--operation", required=True)
@@ -1861,7 +1906,12 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
         print(json.dumps(audit_events(control_root, args.after, args.limit, request=args.request),
                          indent=2, sort_keys=True)); return 0
     if args.command == "costs":
-        print_costs(control_root)
+        trust = TrustStore(root, control_root)
+        try:
+            rates = trust.config().get("operation_cost_usd", {}) if trust.anchor_path.is_file() else {}
+        except TrustError:
+            rates = {}
+        print_costs(control_root, rates)
         return 0
     if args.command == "request":
         return request_command(args, control_root)
@@ -1890,7 +1940,7 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
     elif args.command == "status": print(json.dumps(supervisor.status(), indent=2, sort_keys=True))
     elif args.command == "pause": supervisor.pause()
     elif args.command == "resume": supervisor.resume()
-    elif args.command == "retry": supervisor.retry(args.authorize_extra_attempt, args.nonce)
+    elif args.command == "retry": supervisor.retry(args.authorize_extra_attempt, args.nonce, args.extra_phase_cost_usd)
     elif args.command == "approve": supervisor.approve(args.nonce)
     elif args.command == "debate": supervisor.decide_debate(args.answer, args.text, args.nonce)
     elif args.command == "reconcile": supervisor.reconcile(args.operation, args.action)

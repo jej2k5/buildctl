@@ -7,6 +7,8 @@ Each release section says how it was made.
 
 ### Added
 
+- Buildctl charges reported costs above the flat reservation. `limits.max_phase_cost_usd` adds an optional phase cap with a CLI spending grant. `status` and `costs` flag when recent reported costs exceed twice the flat rate.
+
 - `buildctl costs` shows flat reservations and agent-reported dollars and tokens by phase. New phase receipts include reported usage.
 
 - Buildctl validates and pins specialist rosters and briefs. `inspect` and `validate` show the specialists picked for each phase.
