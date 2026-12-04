@@ -36,7 +36,7 @@
 </header>
 <main id="manual" tabindex="-1">
 <a id="top"></a>
-<header class="title"><h1>The buildctl manual</h1><p class="stamp">For buildctl 0.2.0<span data-commit></span></p>
+<header class="title"><h1>The buildctl manual</h1><p class="stamp">For buildctl 0.3.0<span data-commit></span></p>
 <p>buildctl is a supervisor for agent-built software. You write a roadmap of phases. One agent implements each phase, a second reviews it adversarially, your acceptance commands run in a sandbox with no network, and only what passed is committed. A human approves the phases that matter. buildctl owns the state, the git history and the budget; agents never touch any of them.</p>
 </header>
 <section class="chapter" id="start" aria-labelledby="start-h"><h2 id="start-h"><span class="num">1</span><span class="vh">. </span>Start</h2>
@@ -559,7 +559,7 @@
 <span class="ln">}</span></code></pre>
 <p>Each path must be a unique file path relative to the repository. Leave out globs, directories and files pinned by <code><span class="w">trust init</span></code>. Each command is a non-empty array of strings and can start with <code><span class="w">{python}</span></code>, as gate commands can.</p>
 <p>Leave out <code><span class="w">generated</span></code> or set it to <code><span class="w">[]</span></code> if you have no files to declare. Buildctl validates the declarations and <code><span class="w">trust init</span></code> pins them as part of <code><span class="w">build.yaml</span></code>. A phase may change a declared file only within its allowed paths. When a declared file changes, its command runs in a scratch copy with all declared files restored to the phase base. The gate compares SHA-256 digests and records the command and both digests. See <a href="#GENERATED_FILE_MISMATCH" class="code-link"><svg class="sig" role="img" aria-label="stopped"><use href="#sig-danger"/></svg><code>GENERATED_FILE_MISMATCH</code></a> for failures.</p>
-<p>When the digests match, review coverage says <code><span class="w">rebuilt_and_matched</span></code>. The evidence receipt includes the gate record's command and both digests.</p>
+<p>The gate stops if the command fails, leaves out the output, or writes different bytes. When a docs writer runs, its gate checks the generated files again. For matching outputs, review coverage says <code><span class="w">rebuilt_and_matched</span></code>. The reviewer and evidence receipt get the rebuild command and both digests.</p>
 <p>Rebuilds use the same offline sandbox as acceptance commands. Generators that need the network must wait for the network allowlist.</p>
 <h3 id="screen-words">Words on screen<a class="permalink" href="#screen-words" aria-label="Link to Words on screen">#</a></h3>
 <p>The console, stop messages and agent-written summaries use plain words. Commands, flags, <code><span class="w">build.yaml</span></code> keys, JSON fields and history log events keep their internal names, listed in this reference. This table maps one to the other.</p>

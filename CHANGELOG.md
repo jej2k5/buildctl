@@ -5,18 +5,16 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Added
 
-- The terminal Progress tab shows a heartbeat-driven spinner, elapsed clocks, and phase and step counts. New activity rows are highlighted once.
-
+- The terminal Progress tab shows a heartbeat-driven spinner, elapsed clocks, and phase and step counts. The Phases tab highlights new activity rows once.
 - The web console shows live step and phase clocks, progress counts, and a heartbeat-driven pulse. New activity rows slide in once.
 - The supervisor writes a heartbeat during builds. `buildctl inspect` reports whether the supervisor is working, quiet, stopped responding, or absent.
-
-- The terminal Phases tab shows open findings, agent call timing, readable files, and the docs writer's report.
-- The terminal Phases tab shows what agents did. Press Enter on a feed row to read its full record.
-- Gates rebuild changed generated files offline and stop if the output differs or the command fails to write it.
-- `build.yaml` accepts and validates a pinned list of generated files and their commands.
-- Changelog.
+- The terminal Phases tab shows what agents did. Press Enter on a feed row to read its full record. The tab also shows open findings, agent call timing, files you can open, and the docs writer's report.
+- Declare generated files and their rebuild commands in `build.yaml`. Gates rebuild changed outputs offline and stop if a command fails, leaves out the output, or writes different bytes.
+- The changelog records releases and their user-visible changes.
 - Agent evidence records what each agent does as it works and saves a receipt for each commit that `buildctl evidence verify` checks.
 - In debate mode, the builder and reviewer argue a finding. The operator decides in the console, the terminal UI, or with `buildctl debate decide`.
 - The documentation role keeps the docs in sync with the code after each phase.
@@ -26,8 +24,7 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Changed
 
-- Review coverage and evidence receipts record which generated files rebuilt and matched. Review prompts omit their contents.
-
+- Review coverage and evidence receipts list generated files whose rebuilds matched. Reviewers receive the rebuild command and digests in place of the generated contents.
 - Screens, stop messages, and agent output use plain words.
 - Edits to large existing files reach the reviewer as a diff so review can proceed.
 - Install buildctl with uv.
@@ -35,7 +32,7 @@ Everything up to and including `bd57747` was built by hand, and from milestone 0
 
 ### Fixed
 
-- Fixed request bookkeeping, the attempt baseline, the integrated phase branch, and governance SHA handling.
+- Fixed how buildctl tracks requests, chooses the baseline for an attempt, integrates phase branches, and tracks the commit that pins the plan.
 - Fixed a terminal UI crash when a notification is too long.
 
 ## [0.2.0] - 2026-10-14
