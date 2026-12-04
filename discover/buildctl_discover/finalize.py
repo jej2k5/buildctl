@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from buildctl.buildctl import control_root_for
+from buildctl.supervisor.phases import SPECIALIST_BRIEF_DIRECTORY
 from buildctl.supervisor.safety import ensure_safe_relative
 from buildctl.supervisor.state import StateStore, SupervisorLocked
 
@@ -60,8 +61,15 @@ def finalize(session: Session, repo: Path, confirm: str, by: Identity, *,
         raise RecordError(f"git status failed: {dirty.stderr.strip()}")
     if dirty.stdout.strip():
         raise RecordError("these paths have uncommitted changes; commit or discard them first:\n" + dirty.stdout.rstrip())
-    for path, content in files.items():
+    targets = {}
+    for path in files:
         target = ensure_safe_relative(repo, path)
+        if (path.startswith(SPECIALIST_BRIEF_DIRECTORY)
+                and target.parent.resolve() != repo.resolve() / SPECIALIST_BRIEF_DIRECTORY):
+            raise RecordError(f"specialist brief must stay under {SPECIALIST_BRIEF_DIRECTORY}")
+        targets[path] = target
+    for path, content in files.items():
+        target = targets[path]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
     prompts = repo / "prompts/phases"

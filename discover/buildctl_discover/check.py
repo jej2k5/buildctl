@@ -7,12 +7,15 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from buildctl.supervisor import skills
+from buildctl.supervisor.budget import LimitExceeded
 from buildctl.supervisor.governance import GOVERNANCE_PATHS, is_governance_path
 from buildctl.supervisor.phases import ConfigurationError, load_config_text, merged_metadata
 from buildctl.supervisor.safety import ensure_safe_relative
 
 from .record import SEVERITIES, State
 from .render import DECISIONS, config, contributed, digest, render, review_digest
+from .specialists import extra_cost
 
 BLOCKING = SEVERITIES[:2]
 
@@ -33,9 +36,19 @@ def validate(repo: Path, files: dict[str, bytes]) -> str | None:
         cfg = json.loads(files["build.yaml"])
     except (KeyError, json.JSONDecodeError) as exc:
         return f"build.yaml did not render: {exc}"
+    skill_files = []
+    if cfg.get("skills"):
+        try:
+            problems = skills.validate(cfg, repo)
+            if problems:
+                return " ".join(problems)
+            # Validate the complete folders in the repo. The overlay needs only their entry points.
+            skill_files = [f"{path}/SKILL.md" for path in skills.declared(cfg).values()]
+        except (AttributeError, OSError, TypeError, ValueError) as exc:
+            return f"Could not validate skills: {exc}"
     with tempfile.TemporaryDirectory(prefix="buildctl-discover-") as name:
         root = Path(name)
-        for path in referenced_governed_files(cfg):
+        for path in [*referenced_governed_files(cfg), *skill_files]:
             if path in files:
                 continue
             try:
@@ -115,6 +128,12 @@ def check(state: State, repo: Path, on_disk: dict[str, bytes]) -> dict[str, Any]
     defaults = {"required_files": [], "allowed_paths": [], "commands": [], "invariants": [],
                 "merge_policy": "auto", **cfg.get("phase_defaults", {})}
     for number, (item, entry) in enumerate(zip(state.phases, cfg["phases"])):
+        try:
+            extra_cost(cfg, entry.get("specialists", []))
+        except LimitExceeded as exc:
+            fail("specialist_cost", f"Phase {number} ({item['id']}) could not estimate extra cost ({exc}). "
+                 "Set the rates in the session base.",
+                 item["id"])
         for path in merged_metadata(defaults, entry)["allowed_paths"]:
             covered = _covers_governed(path, documents)
             if covered:

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from buildctl.supervisor.audit import AuditChain
+from buildctl.supervisor.phases import DEFAULT_MAX_SPECIALISTS
 from buildctl.supervisor.state import now
 
 ROLES = ("owner", "operator")
@@ -108,6 +109,7 @@ class State:
     decisions: dict[str, dict[str, Any]] = field(default_factory=dict)
     questions: dict[str, dict[str, Any]] = field(default_factory=dict)
     phases: list[dict[str, Any]] = field(default_factory=list)
+    specialists: dict[str, dict[str, Any]] = field(default_factory=dict)
     withdrawn: dict[str, dict[str, Any]] = field(default_factory=dict)
     milestones: dict[str, Any] | None = None
     reviews: list[dict[str, Any]] = field(default_factory=list)
@@ -137,6 +139,7 @@ class State:
                 "principles": self.principles, "decisions": list(self.decisions.values()),
                 "questions": list(self.questions.values()),
                 "phases": [dict(item, number=number) for number, item in enumerate(self.phases)],
+                **({"specialists": self.specialists} if self.specialists else {}),
                 "withdrawn_phases": list(self.withdrawn.values()), "milestones": self.milestones,
                 "reviews": self.reviews, "accepted_risks": list(self.accepted_risks.values()),
                 "finalized": self.finalized, "sequence": self.sequence}
@@ -207,6 +210,13 @@ def normalize_acceptance(value: Any, allow_clear: bool = False) -> dict[str, Any
     return result
 
 
+def _set_picks(phase: dict[str, Any], picks: list[dict[str, str]]) -> None:
+    if picks:
+        phase["specialists"] = picks
+    else:
+        phase.pop("specialists", None)
+
+
 def apply(state: State, event_type: str, payload: dict[str, Any], timestamp: str) -> None:
     """Replay one event. Validation happens before append; replay trusts the chain."""
     state.sequence += 1
@@ -236,6 +246,16 @@ def apply(state: State, event_type: str, payload: dict[str, Any], timestamp: str
     elif event_type == "question_resolved":
         state.questions[payload["id"]].update(status="resolved", resolution={
             "text": payload["resolution"], "decisions": payload["decisions"], "by": by, "at": timestamp})
+    elif event_type == "specialist_proposed":
+        state.specialists[payload["name"]] = payload["entry"]
+    elif event_type == "specialist_removed":
+        name = payload["name"]
+        del state.specialists[name]
+        for phase in state.phases:
+            picks = [pick for pick in phase.get("specialists", []) if pick["name"] != name]
+            _set_picks(phase, picks)
+    elif event_type == "phase_specialists_set":
+        _set_picks(state.phase(payload["phase_id"]), payload["picks"])
     elif event_type == "phase_proposed":
         item = {"id": payload["id"], "name": payload["name"], "objective": payload["objective"],
                 "details": payload.get("details", ""), "outcome": payload.get("outcome", ""),
@@ -416,6 +436,55 @@ class Session:
         self._mutate(fn)
 
     # Roadmap
+
+    def propose_specialist(self, name: Any, paths: Any, skills: Any, reviewer_only: Any,
+                           reason: Any, brief: Any, by: Identity) -> None:
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", name):
+            raise RecordError("specialist names use lowercase letters, digits, hyphens and underscores")
+        if not isinstance(reviewer_only, bool):
+            raise RecordError("reviewer_only must be true or false")
+        _text(brief, "brief")
+        entry = {"paths": _strings(paths, "paths"), "skills": _strings(skills, "skills"),
+                 "reviewer_only": reviewer_only, "reason": _text(reason, "reason"), "brief": brief}
+        payload = {"name": name, "entry": entry, "by": by.as_dict()}
+        self._mutate(lambda state: ("specialist_proposed", payload, None))
+
+    def remove_specialist(self, name: Any, by: Identity) -> None:
+        name = _text(name, "specialist name")
+
+        def fn(state: State) -> tuple[str, dict[str, Any], Any]:
+            if name not in state.specialists:
+                raise RecordError(f"unknown specialist {name!r}")
+            return "specialist_removed", {"name": name, "by": by.as_dict()}, None
+        self._mutate(fn)
+
+    def set_phase_specialists(self, phase_id: Any, picks: Any, by: Identity) -> None:
+        if not isinstance(picks, list):
+            raise RecordError("picks must be a list")
+        clean = []
+        names = set()
+        for pick in picks:
+            if not isinstance(pick, dict) or set(pick) != {"name", "reason"}:
+                raise RecordError("each specialist pick must contain a name and a reason")
+            name = _text(pick["name"], "specialist name")
+            reason = _text(pick["reason"], "pick reason")
+            if name in names:
+                raise RecordError(f"specialist {name!r} is picked more than once")
+            names.add(name)
+            clean.append({"name": name, "reason": reason})
+
+        def fn(state: State) -> tuple[str, dict[str, Any], Any]:
+            state.phase(phase_id)
+            limit = state.base.get("limits", {}).get("max_specialists_per_phase", DEFAULT_MAX_SPECIALISTS)
+            if type(limit) is not int or limit < 0:
+                raise RecordError("limits.max_specialists_per_phase must be a whole number of at least zero")
+            if len(clean) > limit:
+                raise RecordError(f"a phase may pick at most {limit} specialists")
+            for pick in clean:
+                if pick["name"] not in state.specialists:
+                    raise RecordError(f"unknown specialist {pick['name']!r}")
+            return "phase_specialists_set", {"phase_id": phase_id, "picks": clean, "by": by.as_dict()}, None
+        self._mutate(fn)
 
     def _check_phase_fields(self, state: State, name: str, implements: list[str], exclude: str | None) -> None:
         clash = [item["id"] for item in state.phases if item["id"] != exclude and slug(item["name"]) == slug(name)]

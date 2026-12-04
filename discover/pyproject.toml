@@ -20,4 +20,4 @@ buildctl-discover = "buildctl_discover.__main__:main"
 include = ["buildctl_discover", "buildctl_discover.*"]
 
 [tool.setuptools.package-data]
-buildctl_discover = ["protocol/*.md"]
+buildctl_discover = ["protocol/*.md", "protocol/specialists/*.md"]

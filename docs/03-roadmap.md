@@ -64,6 +64,14 @@ Three optional parts are left out. A phase may set `"documentation": false` to s
 
 The example is a macOS config. On Linux, set each role's `auth_mode` to `environment` and name its API key in `credential_env`: `host_cli` is refused there. See [Running on Linux](#linux).
 
+### Picking specialists during discovery {#discovery-specialists}
+
+The discovery interview reads your repository and proposes specialists for the work it finds. Each phase can pick specialists from that roster and give a reason for each pick. Open the proposal directory from `buildctl-discover status` to review the roster and picks in `build.yaml`, the briefs in `prompts/specialists/`, and the estimates in `docs/ROADMAP.md`.
+
+The estimate adds one review per pick, one combining review, and one implementer brief per pick that also advises the implementer. It counts these calls on top of the ordinary review and excludes retries. Set the rates in the base passed to `buildctl-discover start --base` using `operation_cost_usd.review_specialist`, `operation_cost_usd.review_combine`, and `operation_cost_usd.implement_brief` as needed.
+
+When you finalize, discovery writes the roster, picks, and briefs with the rest of the proposal. Commit and pin the result through the usual workflow.
+
 ### Swapping the roles {#swap-roles}
 
 Either CLI can build and either can review. Swap them when one has hit its usage limit, or when you want the other program's judgment on the code. What each program needs depends on the program, not the role:

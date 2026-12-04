@@ -14,6 +14,7 @@ from typing import Any
 from buildctl.supervisor.phases import merged_metadata
 
 from .record import LIST_FIELDS, State, slug
+from .specialists import brief_path, estimate_line
 
 THESIS = "docs/PRODUCT_THESIS.md"
 DECISIONS = "docs/DISCOVERY_DECISIONS.md"
@@ -81,6 +82,12 @@ def generated_documents(state: State) -> list[str]:
 
 def config(state: State) -> dict[str, Any]:
     result = copy.deepcopy(state.base)
+    if state.specialists:
+        result["specialists"] = {name: {**entry, "brief": brief_path(name)}
+                                 for name, entry in state.specialists.items()}
+    elif result.get("specialists"):
+        # A new roadmap proposes its own roster, even when the base came from an older roadmap.
+        result.pop("specialists")
     generated = generated_documents(state)
     result["governance_documents"] = _dedupe([*result.get("governance_documents", []), *generated])
     reviewer = result.setdefault("roles", {}).setdefault("reviewer", {})
@@ -93,6 +100,8 @@ def config(state: State) -> dict[str, Any]:
         acceptance = phase_acceptance(result.get("phase_defaults", {}), number, item["acceptance"])
         if acceptance:
             entry["acceptance"] = acceptance
+        if item.get("specialists"):
+            entry["specialists"] = copy.deepcopy(item["specialists"])
         phases.append(entry)
     marks = state.milestones
     if marks:
@@ -227,6 +236,13 @@ def roadmap_document(state: State, cfg: dict[str, Any]) -> str:
                 lines.append(f"After phase {checkpoints['mvp_completion']}, the operator: {text}")
             else:
                 lines.append(f"Before phase {numbers[key]}, the operator: {text}")
+    if state.specialists:
+        lines += ["", "## Specialist costs", ""]
+        for number, item in enumerate(state.phases):
+            picks = item.get("specialists", [])
+            lines.append(f"- Phase {number}. {estimate_line(cfg, picks)}")
+            for pick in picks:
+                lines.append(f"  - `{pick['name']}`. {pick['reason']}")
     return "\n".join(lines) + "\n"
 
 
@@ -243,6 +259,9 @@ def render(state: State) -> dict[str, bytes]:
     files[ROADMAP] = roadmap_document(state, cfg)
     for number in range(len(state.phases)):
         files[cfg["phases"][number]["prompt"]] = phase_prompt(state, cfg, number)
+    for name, entry in state.specialists.items():
+        brief = entry["brief"]
+        files[brief_path(name)] = brief if brief.endswith("\n") else brief + "\n"
     return {path: text.encode() for path, text in sorted(files.items())}
 
 

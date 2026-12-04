@@ -21,6 +21,14 @@ You are running discovery for a project that buildctl will build. buildctl execu
 5. **Milestones.** The MVP cut and where the build should stop for operator approval. `set_milestones`, with `notes` saying in one plain instruction what the operator does at each stop.
 6. **Check and review.** Call `check`, fix what it reports, then `request_review`, and work the findings until `check` passes or only the operator's items remain.
 
+## Specialists
+
+While drafting phases, read the repository's languages, frameworks, migrations, UI, test setup, CI, and trust boundaries. Propose only specialists with a reason grounded in that stack. Adapt the templates below to the repository's paths, tools, and conventions. Add other roles when the repository calls for them.
+
+Use `propose_specialist` with the name, paths or globs, declared skills, `reviewer_only`, a repository-specific reason, and the brief as Markdown. Set `reviewer_only` when the specialist should review changes and skip advising the implementer. Resubmit the same name to edit it. Use `remove_specialist` to remove the entry and its picks.
+
+Use `set_phase_specialists` after `propose_phase` to name the specialists the phase needs. Give every pick a reason tied to what that phase touches. Pass an empty list to clear the picks. Leave phases without specialty work unassigned. Check the estimated extra cost in the proposed `docs/ROADMAP.md`.
+
 ## Acceptance is the hard part
 
 A phase prompt is short. What makes a phase real is its acceptance contract, because buildctl merges whatever passes it. For every phase:
