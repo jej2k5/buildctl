@@ -25,14 +25,16 @@
     "docs/planning/large-changes.md",
     "docs/planning/tui-phase-detail.md",
     "docs/planning/live-progress.md",
-    "docs/planning/self-hosted-launch.md"
+    "docs/planning/self-hosted-launch.md",
+    "docs/planning/specialist-agents.md",
+    "docs/planning/discovery-scope.md"
   ],
   "git": {
     "remote": "origin",
     "push": false,
     "create_pr": false,
     "merge": false,
-    "integration_branch": "build/0.3.0"
+    "integration_branch": "build/0.4.0"
   },
   "roles": {
     "implementer": {
@@ -96,16 +98,25 @@
     "generated-files": 3,
     "terminal-detail": 5,
     "live-progress": 8,
-    "0.3.0": 10
+    "0.3.0": 10,
+    "kernel-fixes": 14,
+    "specialist-review": 18,
+    "specialist-implement": 19,
+    "discovery-picks": 22,
+    "0.4.0": 25
   },
   "checkpoints": {
     "before_phases": [
       1,
       4,
       6,
-      9
+      9,
+      11,
+      15,
+      20,
+      25
     ],
-    "mvp_completion": 10
+    "mvp_completion": 25
   },
   "phase_defaults": {
     "required_files": [
@@ -308,6 +319,268 @@
           "docs/handoffs/PHASE_{phase}.md"
         ]
       }
+    },
+    {
+      "number": 11,
+      "name": "Guard every terminal UI lookup against startup and shutdown",
+      "prompt": "prompts/phases/phase-11-ui-guards.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 12,
+      "name": "The secret scan reads only what a phase added",
+      "prompt": "prompts/phases/phase-12-secret-scan-delta.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 13,
+      "name": "The UIs run the installed buildctl, not the folder's",
+      "prompt": "prompts/phases/phase-13-ui-installed-kernel.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 14,
+      "name": "A writable temp folder for every sandboxed role",
+      "prompt": "prompts/phases/phase-14-role-tempdirs.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 15,
+      "name": "Specialists in build.yaml, pinned",
+      "prompt": "prompts/phases/phase-15-specialist-config.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 16,
+      "name": "Route the review to specialists, with a coverage check",
+      "prompt": "prompts/phases/phase-16-specialist-routing.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 17,
+      "name": "Specialist reviews in parallel, each budgeted",
+      "prompt": "prompts/phases/phase-17-specialist-reviews.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 18,
+      "name": "One combining review gives the verdict",
+      "prompt": "prompts/phases/phase-18-combining-review.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 19,
+      "name": "Specialist briefs for the implementer",
+      "prompt": "prompts/phases/phase-19-implementer-briefs.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 20,
+      "name": "Discovery proposes specialists and per-phase picks",
+      "prompt": "prompts/phases/phase-20-discovery-proposes.md",
+      "acceptance": {
+        "allowed_paths": [
+          "discover/",
+          "prompts/specialists/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 21,
+      "name": "The roadmap review checks the picks",
+      "prompt": "prompts/phases/phase-21-roadmap-review-picks.md",
+      "acceptance": {
+        "allowed_paths": [
+          "discover/",
+          "prompts/specialists/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 22,
+      "name": "Discovery adds specialists to a pinned roadmap",
+      "prompt": "prompts/phases/phase-22-discovery-amend.md",
+      "acceptance": {
+        "allowed_paths": [
+          "discover/",
+          "prompts/specialists/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 23,
+      "name": "Specialists in both UIs",
+      "prompt": "prompts/phases/phase-23-specialists-in-uis.md",
+      "acceptance": {
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 24,
+      "name": "A seeded-bug benchmark for specialists",
+      "prompt": "prompts/phases/phase-24-specialist-benchmark.md",
+      "acceptance": {
+        "allowed_paths": [
+          "benchmarks/specialists/",
+          "scripts/benchmark_specialists.py",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 25,
+      "name": "Release 0.4.0",
+      "prompt": "prompts/phases/phase-25-release.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/__init__.py",
+          "ui/pyproject.toml",
+          "drafts/pyproject.toml",
+          "discover/pyproject.toml",
+          "README.md",
+          "tests/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    }
+  ],
+  "generated": [
+    {
+      "path": "ui/buildctl_ui/web/docs/index.html",
+      "command": [
+        "/Users/Shared/buildctl-gate/bin/python",
+        "docs/build.py"
+      ]
+    },
+    {
+      "path": "ui/buildctl_ui/web/docs/icon.svg",
+      "command": [
+        "/Users/Shared/buildctl-gate/bin/python",
+        "docs/build.py"
+      ]
     }
   ]
 }
