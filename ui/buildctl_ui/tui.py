@@ -5,9 +5,10 @@ Signals keep their shapes so they survive a 16-colour terminal: ■ stopped, ◆
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, TypeVar
 
 from rich.markup import escape
 from rich.text import Text
@@ -19,6 +20,7 @@ from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.timer import Timer
+from textual.widget import Widget
 from textual.widgets import (Button, DataTable, Footer, Input, Label, RadioButton, RadioSet, Static, TabbedContent,
                              TabPane, TextArea)
 
@@ -51,6 +53,19 @@ ANSWERS = (("finding-stands", "The finding stands", "The builder makes the chang
            ("own", "My own ruling", "The builder implements what you write below."))
 SETUP_LEVERS = ("trust", "isolation", "auth", "bootstrap")
 ACTIVITY_WIDTHS = (8, 11, 8, 19, 4, 12)
+
+
+WidgetType = TypeVar("WidgetType", bound=Widget)
+
+
+def find_widget(owner: App | Widget, selector: str, widget_type: type[WidgetType]) -> WidgetType | None:
+    if not owner.is_running or (isinstance(owner, Widget) and not owner.is_attached):
+        return None
+    try:
+        widget = owner.query_one(selector, widget_type)
+    except (NoMatches, ScreenStackError):
+        return None
+    return widget if widget.is_attached else None
 
 
 def glyph(aspect: str) -> str:
@@ -163,6 +178,8 @@ class ProgressTrack(Static):
         self.refresh_progress()
 
     def refresh_progress(self) -> None:
+        if not self.is_attached or not self.app.is_running:
+            return
         now = datetime.now(timezone.utc)
         heartbeat = self.model.get("heartbeat") or {}
         if self.spinner_timer and heartbeat_status(heartbeat, now) == "stopped_responding":
@@ -251,20 +268,27 @@ class Confirm(ModalScreen[str | None]):
 
     @on(Input.Changed, "#typed")
     def typed(self, event: Input.Changed) -> None:
+        button = find_widget(self, "#sign", Button)
+        hint = find_widget(self, "#hint", Static)
+        if button is None or hint is None:
+            return
         match = event.value.strip().lower() == self.want.lower()
-        self.query_one("#sign", Button).disabled = not match
-        self.query_one("#hint", Static).update(
+        button.disabled = not match
+        hint.update(
             "Matches. Confirming writes it to the history log." if match
             else "Doesn't match yet." if event.value else "")
 
     @on(Input.Submitted, "#typed")
     def submitted(self) -> None:
-        if not self.query_one("#sign", Button).disabled:
-            self.dismiss(self.query_one("#typed", Input).value)
+        button = find_widget(self, "#sign", Button)
+        if button is not None and not button.disabled:
+            self.sign()
 
     @on(Button.Pressed, "#sign")
     def sign(self) -> None:
-        self.dismiss(self.query_one("#typed", Input).value)
+        typed = find_widget(self, "#typed", Input)
+        if typed is not None:
+            self.dismiss(typed.value)
 
     @on(Button.Pressed, "#cancel")
     def action_cancel(self) -> None:
@@ -296,24 +320,31 @@ class Decide(ModalScreen[tuple[str, str] | None]):
                 yield Button("Cancel", id="cancel")
 
     def answer(self) -> str | None:
-        pressed = self.query_one("#answer", RadioSet).pressed_button
+        answers = find_widget(self, "#answer", RadioSet)
+        pressed = answers.pressed_button if answers is not None else None
         return pressed.name if pressed else None
 
     def ready(self) -> bool:
         answer = self.answer()
-        return answer is not None and (answer != "own" or bool(self.query_one("#text", TextArea).text.strip()))
+        text = find_widget(self, "#text", TextArea)
+        return text is not None and answer is not None and (answer != "own" or bool(text.text.strip()))
 
     @on(RadioSet.Changed)
     @on(TextArea.Changed)
     def changed(self) -> None:
+        label = find_widget(self, "#text-label", Label)
+        button = find_widget(self, "#sign", Button)
+        if label is None or button is None:
+            return
         own = self.answer() == "own"
-        self.query_one("#text-label", Label).update("Your ruling (required)" if own else "A note for the record (optional)")
-        self.query_one("#sign", Button).disabled = not self.ready()
+        label.update("Your ruling (required)" if own else "A note for the record (optional)")
+        button.disabled = not self.ready()
 
     @on(Button.Pressed, "#sign")
     def sign(self) -> None:
-        if self.ready():
-            self.dismiss((self.answer() or "", self.query_one("#text", TextArea).text.strip()))
+        text = find_widget(self, "#text", TextArea)
+        if text is not None and self.ready():
+            self.dismiss((self.answer() or "", text.text.strip()))
 
     @on(Button.Pressed, "#cancel")
     def action_cancel(self) -> None:
@@ -467,54 +498,70 @@ class BuildctlTUI(App[None]):
     def on_mount(self) -> None:
         self.register_theme(THEME)
         self.theme = "interlocking"
-        phases = self.query_one("#phases", DataTable)
+        phases = find_widget(self, "#phases", DataTable)
+        activity = find_widget(self, "#activity-table", DataTable)
+        files = find_widget(self, "#phase-files", DataTable)
+        heading = find_widget(self, "#phase-docs-heading", Static)
+        docs = find_widget(self, "#phase-docs", Static)
+        ledger = find_widget(self, "#ledger", DataTable)
+        if (phases is None or activity is None or files is None
+                or heading is None or docs is None or ledger is None):
+            return
         phases.add_columns("#", " ", "Phase", "Attempts", "Reviews", "Fixes", "Debates", "Cost", "Merge")
-        activity = self.query_one("#activity-table", DataTable)
         for label, width in zip(ACTIVITY_WORDS["columns"], ACTIVITY_WIDTHS):
             activity.add_column(label, width=width)
         activity.display = False
-        files = self.query_one("#phase-files", DataTable)
         files.add_column(PHASE_DETAIL_WORDS["file"], width=57)
         files.add_column(PHASE_DETAIL_WORDS["bytes"], width=13)
         files.display = False
-        self.query_one("#phase-docs-heading").display = False
-        self.query_one("#phase-docs").display = False
-        ledger = self.query_one("#ledger", DataTable)
+        heading.display = False
+        docs.display = False
         ledger.add_columns("#", "Time", "Event", "Phase", "Detail")
         self.action_refresh()
         self.set_interval(2.0, self.action_refresh)
 
     def action_tab(self, name: str) -> None:
-        self.query_one(TabbedContent).active = f"{name}-tab"
+        tabs = find_widget(self, "TabbedContent", TabbedContent)
+        if tabs is not None:
+            tabs.active = f"{name}-tab"
 
-    @work(thread=True, exclusive=True, group="read")
-    def action_refresh(self) -> None:
-        model = self.build.model()
+    @work(exclusive=True, group="read")
+    async def action_refresh(self) -> None:
+        model = await asyncio.to_thread(self.build.model)
+        if self.is_running:
+            self.call_later(self.apply_refresh, model)
+
+    async def apply_refresh(self, model: dict[str, Any]) -> None:
+        if not self.is_running:
+            return
         fingerprint = json.dumps({**model, "generated_at": None,
                                   "isolation": {**model["isolation"], "age_hours": None}}, sort_keys=True, default=str)
         if fingerprint != self.fingerprint:
             self.fingerprint = fingerprint
-            self.call_from_thread(self.render_model, model)
+            await self.render_model(model)
         else:
-            self.call_from_thread(self.refresh_phase_detail)
+            self.refresh_phase_detail()
 
     @on(TabbedContent.TabActivated)
     def refresh_phase_detail(self) -> None:
-        try:
-            if self.query_one(TabbedContent).active != "phases-tab":
-                return
-            table = self.query_one("#phases", DataTable)
-        except (NoMatches, ScreenStackError):
+        tabs = find_widget(self, "TabbedContent", TabbedContent)
+        if tabs is None or tabs.active != "phases-tab":
             return
-        self.show_phase(table.cursor_row)
+        table = find_widget(self, "#phases", DataTable)
+        if table is not None:
+            self.show_phase(table.cursor_row)
 
     async def render_model(self, m: dict[str, Any]) -> None:
+        aspect_view = find_widget(self, "#aspect", Static)
+        facts = find_widget(self, "#facts", Static)
+        if aspect_view is None or facts is None:
+            return
         first = self.model is None
         self.model = m
         aspect, word, sub = build_aspect(m)
-        self.query_one("#aspect", Static).update(f"{glyph(aspect)} [b]{escape(word)}[/b]  [dim]{escape(sub or '')}[/dim]")
+        aspect_view.update(f"{glyph(aspect)} [b]{escape(word)}[/b]  [dim]{escape(sub or '')}[/dim]")
         iso = m["isolation"]
-        self.query_one("#facts", Static).update(
+        facts.update(
             ("[b]╌DEMO╌[/]  " if m.get("demo") else "") +
             f"${m['budget']['spent_today']:.2f} of ${m['budget']['limit']:.2f} today   "
             f"{glyph('clear' if iso['fresh'] else 'caution')} sandbox {ago(iso['verified_at'])}   "
@@ -587,8 +634,12 @@ class BuildctlTUI(App[None]):
         return result
 
     async def render_line(self, m: dict[str, Any]) -> None:
-        view = self.query_one("#line-view", VerticalScroll)
+        view = find_widget(self, "#line-view", VerticalScroll)
+        if view is None:
+            return
         await view.remove_children()
+        if not self.is_running or not view.is_attached:
+            return
         widgets: list[Any] = []
         if m["escalation"]:
             widgets.append(self.stop_panel(m, compact=True))
@@ -619,8 +670,12 @@ class BuildctlTUI(App[None]):
         return Static(text, id="stop", classes=aspect)
 
     async def render_stop(self, m: dict[str, Any]) -> None:
-        view = self.query_one("#stop-view", VerticalScroll)
+        view = find_widget(self, "#stop-view", VerticalScroll)
+        if view is None:
+            return
         await view.remove_children()
+        if not self.is_running or not view.is_attached:
+            return
         if not m["escalation"]:
             _, word, _ = build_aspect(m)
             await view.mount(Static(f"Nothing is stopped. The build is {word.lower()}.\n[dim]When buildctl stops, this tab "
@@ -678,7 +733,9 @@ class BuildctlTUI(App[None]):
         await view.mount(*widgets)
 
     def render_phases(self, m: dict[str, Any]) -> None:
-        table = self.query_one("#phases", DataTable)
+        table = find_widget(self, "#phases", DataTable)
+        if table is None:
+            return
         cursor = table.cursor_row
         table.clear()
         for p in m["phases"]:
@@ -693,14 +750,14 @@ class BuildctlTUI(App[None]):
 
     @on(DataTable.RowHighlighted, "#phases")
     def phase_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        try:
-            tabs = self.query_one(TabbedContent)
-        except (NoMatches, ScreenStackError):
-            return
-        if tabs.active == "phases-tab":
+        tabs = find_widget(self, "TabbedContent", TabbedContent)
+        if tabs is not None and tabs.active == "phases-tab":
             self.show_phase(event.data_table.cursor_row)
 
     def show_phase(self, row: int) -> None:
+        detail = find_widget(self, "#phase-detail", Static)
+        if detail is None:
+            return
         phases = self.model["phases"] if self.model else []
         phase = phases[row] if 0 <= row < len(phases) else None
         lines = []
@@ -709,7 +766,7 @@ class BuildctlTUI(App[None]):
             lines.append(f"{glyph(aspect)} [b]{phase['number']} · {escape(phase['name'])}[/b]  [dim]{WORDS[aspect]}[/dim]")
             if track := steps_text(phase):
                 lines.append(track)
-        self.query_one("#phase-detail", Static).update("\n".join(lines))
+        detail.update("\n".join(lines))
         if self.model is None:
             return
         number = phase["number"] if phase else None
@@ -720,6 +777,9 @@ class BuildctlTUI(App[None]):
         self.show_phase_docs(number if phase and phase.get("documentation") not in (None, "off") else None)
 
     def show_phase_findings(self, number: int | None) -> None:
+        view = find_widget(self, "#phase-findings", Static)
+        if view is None:
+            return
         current = self.model["current"]
         if number is None:
             review = None
@@ -737,9 +797,12 @@ class BuildctlTUI(App[None]):
             if finding.get("line"):
                 location += f":{finding['line']}"
             lines.append(f"{finding['severity']}  {finding['claim']}\n  {location}")
-        self.query_one("#phase-findings", Static).update("\n".join(lines) or PHASE_DETAIL_WORDS["no_findings"])
+        view.update("\n".join(lines) or PHASE_DETAIL_WORDS["no_findings"])
 
     def show_phase_calls(self, operations: list[dict[str, Any]]) -> None:
+        view = find_widget(self, "#phase-calls", Static)
+        if view is None:
+            return
         lines = []
         status_aspect = {"completed": "clear", "started": "occupied", "unknown": "unknown", "failed": "danger"}
         for op in sorted(operations, key=lambda item: item.get("started_at") or ""):
@@ -760,19 +823,21 @@ class BuildctlTUI(App[None]):
             if details:
                 call += "  [dim]" + "  ".join(details) + "[/dim]"
             lines.append(call)
-        self.query_one("#phase-calls", Static).update("\n".join(lines) or PHASE_DETAIL_WORDS["no_calls"])
+        view.update("\n".join(lines) or PHASE_DETAIL_WORDS["no_calls"])
 
     def show_phase_files(self, number: int | None) -> None:
+        empty = find_widget(self, "#phase-files-empty", Static)
+        table = find_widget(self, "#phase-files", DataTable)
+        if empty is None or table is None:
+            return
         message = PHASE_DETAIL_WORDS["no_files"]
         try:
             files = self.build.phase_artifacts(number) if number is not None else []
         except OSError:
             files = []
             message = "The files could not be listed. Try again in a moment."
-        empty = self.query_one("#phase-files-empty", Static)
         empty.update(message)
         empty.display = not files
-        table = self.query_one("#phase-files", DataTable)
         table.display = bool(files)
         if files == self.phase_files:
             return
@@ -802,8 +867,11 @@ class BuildctlTUI(App[None]):
         self.push_screen(ReadOnlyPane(file["name"], text))
 
     def show_phase_docs(self, number: int | None) -> None:
-        body = self.query_one("#phase-docs", Static)
-        self.query_one("#phase-docs-heading").display = body.display = number is not None
+        body = find_widget(self, "#phase-docs", Static)
+        heading = find_widget(self, "#phase-docs-heading", Static)
+        if body is None or heading is None:
+            return
+        heading.display = body.display = number is not None
         if number is None:
             body.update("")
             return
@@ -828,6 +896,11 @@ class BuildctlTUI(App[None]):
         body.update("\n".join(lines))
 
     def show_activity(self, phase: int | None) -> None:
+        flags_view = find_widget(self, "#activity-flags", Static)
+        status_view = find_widget(self, "#activity-status", Static)
+        table = find_widget(self, "#activity-table", DataTable)
+        if flags_view is None or status_view is None or table is None:
+            return
         rows, flags, message = [], [], ""
         if not (self.model.get("evidence") or {}).get("recording"):
             message = ACTIVITY_WORDS["off"]
@@ -855,12 +928,10 @@ class BuildctlTUI(App[None]):
                 flag_lines.append(f"  {detail}")
             flag_lines.append("\n")
         flag_lines.rstrip()
-        for selector, content in (("#activity-flags", flag_lines), ("#activity-status", message)):
-            line = self.query_one(selector, Static)
+        for line, content in ((flags_view, flag_lines), (status_view, message)):
             line.update(content)
             line.display = bool(content)
 
-        table = self.query_one("#activity-table", DataTable)
         table.display = bool(rows)
         if phase == self.activity_phase and rows == self.activity_rows:
             return
@@ -890,7 +961,7 @@ class BuildctlTUI(App[None]):
                 key = table.add_row(*highlighted)
 
                 def clear_highlight(key=key, cells=cells) -> None:
-                    if key in table.rows:
+                    if self.is_running and table.is_attached and key in table.rows:
                         for column, cell in zip(table.columns, cells):
                             table.update_cell(key, column, cell)
 
@@ -918,11 +989,14 @@ class BuildctlTUI(App[None]):
         self.push_screen(ActivityRecord(text))
 
     def render_ledger(self, m: dict[str, Any]) -> None:
+        chain = find_widget(self, "#chain", Static)
+        table = find_widget(self, "#ledger", DataTable)
+        if chain is None or table is None:
+            return
         audit = m["audit"]
-        self.query_one("#chain", Static).update(
+        chain.update(
             f"{glyph('clear' if audit['ok'] else 'danger')} [b]{'History log intact' if audit['ok'] else 'History log damaged'}[/b]"
             f"  {audit['sequence']} events  [dim]latest {audit['head'][:16]}[/dim]")
-        table = self.query_one("#ledger", DataTable)
         table.clear()
         for event in reversed(self.build.audit(max(0, audit["sequence"] - 300), 300)):
             payload = dict(event["payload"])
@@ -937,8 +1011,12 @@ class BuildctlTUI(App[None]):
 
     async def render_plan(self, m: dict[str, Any]) -> None:
         """The roadmap in the operator's words, as the web console's Plan view draws it."""
-        view = self.query_one("#plan-view", VerticalScroll)
+        view = find_widget(self, "#plan-view", VerticalScroll)
+        if view is None:
+            return
         await view.remove_children()
+        if not self.is_running or not view.is_attached:
+            return
         st, plan = m["state"], m.get("plan") or {}
         outcomes = {int(k): v for k, v in (plan.get("outcomes") or {}).items()}
         notes = {where: {int(k): v for k, v in ((plan.get("notes") or {}).get(where) or {}).items()} for where in ("before", "after")}
@@ -999,8 +1077,12 @@ class BuildctlTUI(App[None]):
         await view.mount(Static("\n".join(lines)))
 
     async def render_setup(self, m: dict[str, Any]) -> None:
-        view = self.query_one("#setup-view", VerticalScroll)
+        view = find_widget(self, "#setup-view", VerticalScroll)
+        if view is None:
+            return
         await view.remove_children()
+        if not self.is_running or not view.is_attached:
+            return
         t, iso = m["trust"], m["isolation"]
         rows = [
             ("danger" if m["config"]["error"] else "clear", "build.yaml", m["config"]["error"] or f"valid, from the {config_source(m['config']['source'])}"),

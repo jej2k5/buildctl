@@ -5,6 +5,10 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+### Fixed
+
+- The terminal UI can open or close while a refresh is in progress without crashing on missing widgets.
+
 ## [0.3.0] - 2026-12-03
 
 buildctl built the changelog, generated-file support (declarations, gate rebuilds, and reviewer reports), and terminal phase detail in phases 0 to 10 of milestone 0.3.0. It also built the supervisor heartbeat, live progress in both UIs, and the phase 10 fixes.

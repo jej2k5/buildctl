@@ -28,6 +28,8 @@ The web console pulses the current step while the supervisor sends a heartbeat. 
 
 The step track shows counts such as "Phase 14 of 20 · step 3 of 5 (Docs)" and clocks for the phase attempt and current step. The clocks use the build's recorded times, so reloading the page keeps the elapsed time. A new row in What agents did slides in once. With reduced motion enabled, the step shows a fixed marker and the clocks keep counting. Open `buildctl-ui --demo running` to see all four heartbeat states in order, 20 seconds each.
 
+You can close the terminal UI while it is refreshing.
+
 In the terminal UI, press 2 for Progress. It shows the same counts, elapsed clocks, and heartbeat messages. The current step has a text spinner that slows when output goes quiet and stops when the heartbeat goes stale. Set `TEXTUAL_ANIMATIONS=none` for a fixed marker while the clocks keep counting. In Phases, new rows in What agents did are highlighted once. Run `buildctl-ui tui --demo running` to see the four heartbeat states.
 
 The recordings in this chapter were made with buildctl-drafts' [recorder](#demos) from the console's demo builds, in `docs/demo/`, sandboxed with loopback only.
