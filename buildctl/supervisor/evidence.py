@@ -626,10 +626,12 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
         name = path.name
         if name.startswith("REVIEW_ROUTING-") and not name.startswith(f"REVIEW_ROUTING-{attempt}-"):
             continue
-        if name.startswith("REVIEW_ASSIGNMENT-") and not name.startswith(f"REVIEW_ASSIGNMENT-{attempt}-"):
+        if any(name.startswith(prefix) and not name.startswith(f"{prefix}{attempt}-")
+               for prefix in ("REVIEW_ASSIGNMENT-", "REVIEW_COMBINE-")):
             continue
         kind = next((label for prefix, label in (("GATE_RESULT", "gate"), ("REVIEW_RESULT", "review"),
                                                  ("REVIEW_ASSIGNMENT-", "review_assignment"),
+                                                 ("REVIEW_COMBINE-", "review_combine"),
                                                  ("REVIEW_ROUTING-", "review_routing"),
                                                  ("DEBATE_DECISION", "operator_decision"),
                                                  ("DEBATE_TURN", "debate_turn"), ("DEBATE_", "debate"),
@@ -658,8 +660,10 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, 
                 entry["rebuilt_and_matched"] = matches
         if kind == "documentation_result":
             entry["status"] = value.get("status")
-        if kind in {"review", "review_assignment"}:
+        if kind in {"review", "review_assignment", "review_combine"}:
             entry["verdict"] = value.get("verdict")
+        if kind == "review" and "merges" in value:
+            entry["merges"] = value["merges"]
         if kind == "review_routing":
             entry.update({key: value[key] for key in ("attempt", "review", "delta_id", "routing")
                           if key in value})

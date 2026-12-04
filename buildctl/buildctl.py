@@ -42,7 +42,8 @@ from .supervisor.review import (NON_BLOCKING_FINDING_STATUSES, OPERATOR_ACCEPTED
                                 open_finding_obligations, operator_rulings, realign_findings_to_delta,
                                 reduce_review, strategic_findings, validate_review)
 from .supervisor.review_routing import coverage_gaps, review_outline, route_review
-from .supervisor.specialist_review import ReviewAssignment, accept_reports, assignments, specialist_transition
+from .supervisor.combining_review import combine_reviews
+from .supervisor.specialist_review import ReviewAssignment, accept_reports, assignments
 from .supervisor import documentation, levers, requests, skills
 from .supervisor.documentation import DocumenterAdapter
 from .supervisor.operations import PaidOperation
@@ -649,7 +650,6 @@ class Supervisor:
             calls = []
             if getattr(phase, "specialists", ()):
                 calls = self._review_assignments(state, phase, role_runner, evidence, review_path)
-                state.semantic_review_attempts[key] = semantic
             else:
                 state.semantic_review_attempts[key] = semantic
                 review = self._agent_operation(state, phase, f"review-{semantic}", PaidOperation.REVIEW, review_path,
@@ -669,12 +669,31 @@ class Supervisor:
                                              if item.get("disposition") == REBUILT_COVERAGE_DISPOSITION}}
             try:
                 if calls:
-                    review = accept_reports(calls, expected, state.findings, state.snapshot_digest or "")
+                    candidate = state.findings.copy()
+                    partials = accept_reports(calls, expected, candidate, state.snapshot_digest or "")
+                    kind = f"review-{semantic}-combine"
+                    output = review_path.with_name(f"REVIEW_COMBINE-{attempt}-{semantic}.json")
+                    combining_evidence = {**evidence, "open_findings": [
+                        item for item in evidence["open_findings"] if item.get("review_source") == "combining"
+                    ]}
+
+                    def combine(payload: dict[str, Any]) -> dict[str, Any]:
+                        return self._agent_operation(
+                            state, phase, kind, PaidOperation.REVIEW_COMBINE, output,
+                            lambda timeout: claude.review(phase, {**combining_evidence, **payload},
+                                                          phase_result, output, timeout),
+                            format_retry=True)
+
+                    review = combine_reviews(partials, evidence["review_outline"], combine, expected,
+                                             candidate, state.snapshot_digest or "")
+                    state.semantic_review_attempts[key] = semantic
+                    state.findings.update(candidate)
                     review_path.write_text(json.dumps(review, indent=2, sort_keys=True) + "\n")
                 else:
                     validate_review(review, expected)
                     accumulate_findings(state.findings, review, state.snapshot_digest or "")
             except ReviewValidationError as exc:
+                state.semantic_review_attempts[key] = semantic
                 formats = state.review_format_attempts.get(key, 0) + 1
                 state.review_format_attempts[key] = formats
                 # Record why the report was rejected; an attempt counter alone hid a
@@ -695,7 +714,7 @@ class Supervisor:
                              attempts={"remediation": remediation,
                                        "debate": state.debate_attempts.get(key, 0) - bool(unfinished)},
                              budget_available=budget_available, approvals_valid=approvals_valid)
-            transition = specialist_transition(calls, **reduction) if calls else reduce_review(**reduction)
+            transition = reduce_review(**reduction)
             self.store.event(state, "review_reduced", rule=transition.rule_id, disposition=transition.disposition,
                              evidence_digest=evidence["digest"], delta_id=delta.digest,
                              reviewer=review["reviewer"])
@@ -882,6 +901,10 @@ class Supervisor:
             pending = []
             reservations = []
             try:
+                paid = PaidOperation.REVIEW_COMBINE
+                semantic = output.stem.removeprefix("REVIEW_RESULT-")
+                combine_id = f"phase-{phase.number}:review-{semantic}-combine:{attempt}"
+                reservations.append((paid.value, phase.number, combine_id, configured_cost(self.config, paid)))
                 for call in calls:
                     operation_id = f"phase-{phase.number}:{call.kind}:{attempt}"
                     operation = state.operations.get(operation_id)
@@ -901,6 +924,7 @@ class Supervisor:
                     reservations.append((paid.value, phase.number, operation_id, configured_cost(self.config, paid)))
                     pending.append((call, operation_id))
                 if not pending:
+                    self.budget.reserve_batch(reservations)
                     return calls
                 self._require_authentication("reviewer")
                 for call, _ in pending:
@@ -969,7 +993,8 @@ class Supervisor:
         self._heartbeat_step(phase.number, kind)
         # A debate turn names its speaker: either side may take a turn.
         role_name = role or {PaidOperation.IMPLEMENTATION: "implementer", PaidOperation.REMEDIATION: "implementer",
-                             PaidOperation.REVIEW: "reviewer", PaidOperation.DEBATE: "arbiter",
+                             PaidOperation.REVIEW: "reviewer", PaidOperation.REVIEW_COMBINE: "reviewer",
+                             PaidOperation.DEBATE: "arbiter",
                              PaidOperation.DOCUMENTATION: "documenter",
                              PaidOperation.DOCUMENTATION_REMEDIATION: "documenter"}[paid_operation]
         try:

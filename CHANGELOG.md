@@ -12,6 +12,8 @@ Each release section says how it was made.
 - Buildctl records planned specialist assignments in review receipts, checks that every changed file has an assignment, and gives the reviewer a change outline.
 - Buildctl runs picked specialist reviews in parallel. It reserves the cost of the whole review round up front and records each call in the receipt.
 
+- One combining review gives the phase verdict after the specialist reviews. The receipt records its cost and shows which findings it merged.
+
 ### Fixed
 
 - Sandboxed build roles and gate commands get private temporary folders outside the workspace. buildctl removes each folder when the command finishes.

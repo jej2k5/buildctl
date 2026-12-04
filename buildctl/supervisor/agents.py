@@ -168,7 +168,8 @@ class RoleRunner:
 
     def run(self, role: str, prompt: str, output: Path, timeout: float,
             credentials: dict[str, str] | None = None, debate: bool = False,
-            phase: int | None = None, extra_skills: tuple[str, ...] = ()) -> dict[str, Any]:
+            phase: int | None = None, extra_skills: tuple[str, ...] = (),
+            disable_helpers: bool = False) -> dict[str, Any]:
         """Launch one agent call. A debate turn runs either role against a read-only workspace."""
         role_config = self.config["roles"][role]
         if credentials is None:
@@ -209,7 +210,7 @@ class RoleRunner:
         # Claude and Codex read the prompt from standard input, so a large review prompt never
         # meets the operating system's limit on command-line length (1 MB on macOS).
         configured, stdin_prompt = prompt_on_stdin(configured)
-        if self.context.peer_workspaces or (role == "reviewer" and self.context.source_workspace):
+        if disable_helpers or self.context.peer_workspaces or (role == "reviewer" and self.context.source_workspace):
             if cli == "claude":
                 configured += ["--disallowedTools", "Agent,Task"]
             elif cli == "codex":

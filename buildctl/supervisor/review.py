@@ -52,6 +52,8 @@ class Transition:
 
 def stable_finding_id(finding: dict[str, Any]) -> str:
     value = [finding["path"], finding["claim_key"], finding["evidence_digest"], finding["violated_invariant"]]
+    if "review_source" in finding:
+        value.append(finding["review_source"])
     if "specialist" in finding:
         value.append(finding["specialist"])
     return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
@@ -190,7 +192,7 @@ def open_finding_obligations(register: dict[str, dict[str, Any]], claim_limit: i
                             "severity": entry.get("severity"), "kind": entry.get("kind"),
                             "status": entry.get("status", "open"),
                             "claim": str(entry.get("claim", ""))[:claim_limit],
-                            **({"specialist": entry["specialist"]} if "specialist" in entry else {})})
+                            **{key: entry[key] for key in ("specialist", "review_source") if key in entry}})
     return sorted(obligations, key=lambda item: (item["path"] or "", item["claim_key"] or ""))
 
 
@@ -252,19 +254,23 @@ def realign_findings_to_delta(register: dict[str, dict[str, Any]],
     return tuple(sorted(set(parked))), tuple(sorted(set(restored)))
 
 
+def finding_owner(finding: dict[str, Any]) -> tuple[str | None, str | None]:
+    return finding.get("specialist"), finding.get("review_source")
+
+
 def accumulate_findings(register: dict[str, dict[str, Any]], report: dict[str, Any], policy_digest: str,
-                        *, routed_reviewers: dict[str, set[str | None]] | None = None) -> None:
+                        *, routed_reviewers: dict[str, set[tuple[str | None, str | None]]] | None = None) -> None:
     candidate = {key: dict(value) for key, value in register.items()}
     evidence = report["evidence_digest"]
     for finding in report["findings"]:
         related = [item for item in candidate.values()
                    if item.get("path") == finding["path"] and item.get("claim_key") == finding["claim_key"]]
-        same_reviewer = [item for item in related if item.get("specialist") == finding.get("specialist")]
+        same_reviewer = [item for item in related if finding_owner(item) == finding_owner(finding)]
         if finding["status"] == "resolved":
             active = routed_reviewers[finding["path"]] if routed_reviewers is not None else set()
             for previous in related:
-                owner = previous.get("specialist")
-                if owner == finding.get("specialist") or owner not in active:
+                owner = finding_owner(previous)
+                if owner == finding_owner(finding) or owner not in active:
                     previous["status"] = "resolved"
                     previous["resolved_by_evidence"] = evidence
         key = f"{evidence}:{policy_digest}:{REDUCER_VERSION}:{finding['id']}"

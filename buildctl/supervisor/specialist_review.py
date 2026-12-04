@@ -7,13 +7,8 @@ from typing import Any
 
 from .git import GitSafetyError, json_like
 from .operations import PaidOperation
-from .review import (FINDING_COVERAGE_DISPOSITION, Transition, accumulate_findings,
-                     normalize_finding_identities, reduce_review, validate_review)
+from .review import accumulate_findings, normalize_finding_identities, validate_review
 from .safety import digest_file, ensure_safe_relative
-
-
-VERDICT_ORDER = {"PASS": 0, "REMEDIATE": 1, "DEBATE": 2, "HUMAN_ESCALATION": 3}
-DISPOSITION_ORDER = {**VERDICT_ORDER, "ADVANCE": 0}
 
 
 @dataclass
@@ -61,6 +56,7 @@ def assignments(picks: tuple[str, ...], roster: dict[str, Any], evidence: dict[s
         for key in ("changed_files", "coverage", "operator_rulings"):
             scoped[key] = [item for item in evidence[key] if item["path"] in paths]
         scoped["open_findings"] = [item for item in evidence["open_findings"] if item["path"] in paths
+                                   and not item.get("review_source")
                                    and (item.get("specialist") == name or
                                         _reviewer_label(item.get("specialist")) not in routing[item["path"]])]
         scoped["diff"] = json_like(scoped["changed_files"])
@@ -89,14 +85,13 @@ def _reviewer_label(name: str | None) -> str:
 
 
 def accept_reports(calls: list[ReviewAssignment], expected: dict[str, Any],
-                   register: dict[str, Any], snapshot_digest: str) -> dict[str, Any]:
+                   register: dict[str, Any], snapshot_digest: str) -> list[dict[str, Any]]:
     candidate = register.copy()
     reports = []
-    covered = {}
-    routed_reviewers: dict[str, set[str | None]] = {}
+    routed_reviewers: dict[str, set[tuple[str | None, str | None]]] = {}
     for call in calls:
         for item in call.evidence["coverage"]:
-            routed_reviewers.setdefault(item["path"], set()).add(call.name)
+            routed_reviewers.setdefault(item["path"], set()).update({(call.name, None), (None, "combining")})
     for call in calls:
         coverage = call.evidence["coverage"]
         identities = {(item["path"], item["digest"], item["change_type"]) for item in coverage}
@@ -109,29 +104,6 @@ def accept_reports(calls: list[ReviewAssignment], expected: dict[str, Any],
                 finding["specialist"] = call.name
             normalize_finding_identities(report)
         accumulate_findings(candidate, report, snapshot_digest, routed_reviewers=routed_reviewers)
-        reports.append(report)
-        for item in report["coverage"]:
-            entry = covered.setdefault(item["path"], {**item, "finding_refs": []})
-            entry["finding_refs"].extend(item["finding_refs"])
-            if item["disposition"] == FINDING_COVERAGE_DISPOSITION:
-                entry["disposition"] = FINDING_COVERAGE_DISPOSITION
-    verdict = max((report["verdict"] for report in reports), key=VERDICT_ORDER.get)
-    combined = {**reports[0], "verdict": verdict,
-                "findings": [finding for report in reports for finding in report["findings"]],
-                "coverage": list(covered.values())}
+        reports.append({**report, "assignment": _reviewer_label(call.name)})
     register.update(candidate)
-    return combined
-
-
-def specialist_transition(calls: list[ReviewAssignment], report: dict[str, Any],
-                          findings: list[dict[str, Any]], **policy: Any) -> Transition:
-    transitions = [reduce_review(report=report, findings=findings, **policy)]
-    local_policy = {**policy, "budget_available": True, "approvals_valid": True}
-    for call in calls:
-        paths = {item["path"] for item in call.evidence["coverage"]}
-        local = [item for item in findings if item.get("specialist") == call.name and item["path"] in paths]
-        transitions.append(reduce_review(report=call.report, findings=local, **local_policy))
-    transition = max(transitions, key=lambda item: DISPOSITION_ORDER[item.disposition])
-    if VERDICT_ORDER[report["verdict"]] > DISPOSITION_ORDER[transition.disposition]:
-        return Transition("HUMAN_ESCALATION", "R1_SPECIALIST_HOLD", "a reviewer gave a stricter verdict")
-    return transition
+    return reports

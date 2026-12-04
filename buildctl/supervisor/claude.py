@@ -34,6 +34,19 @@ class ClaudeAdapter:
             prompt += "\nAgent configuration files are included in the evidence and kept out of the workspace."
             if "specialist_brief" in evidence:
                 prompt += untrusted("specialist_brief", evidence["specialist_brief"])
+        if "partial_reviews" in evidence:
+            prompt += (
+                "\nThis is the combining review. Look only for problems between the areas in the "
+                "partial reviews, such as a changed contract and its caller, a migration and its "
+                "consumer, or a check one layer relies on another to perform. Use the outline to "
+                "trace those dependencies. Use the partial reviews for coverage within each area. "
+                "Give one verdict for the whole phase based on the partial findings and your own. "
+                "Judge the findings directly. The partial verdicts do not decide the phase. "
+                "Report new findings and updates to your open finding obligations. Do not copy "
+                "the partial findings into your report. Buildctl merges duplicates by claim_key "
+                "and carries the original authors forward."
+            )
+            prompt += untrusted("partial_reviews", json.dumps(evidence["partial_reviews"], indent=2))
         prompt += untrusted("architecture_docs", architecture)
         prompt += "\nTRUSTED DELTA BINDING\n" + json.dumps({"protocol_version": REVIEW_PROTOCOL_VERSION,
                     "delta_id": evidence["delta_id"], "evidence_digest": evidence["digest"],
@@ -85,4 +98,5 @@ class ClaudeAdapter:
     def review(self, phase: Any, evidence: dict[str, Any], phase_result: dict[str, Any],
                output: Path, timeout: float, *, extra_skills: tuple[str, ...] = ()) -> dict[str, Any]:
         return self.role_runner.run("reviewer", self.build_prompt(phase, evidence, phase_result), output, timeout,
-                                     phase=phase.number, **({"extra_skills": extra_skills} if extra_skills else {}))
+                                     phase=phase.number, **({"extra_skills": extra_skills} if extra_skills else {}),
+                                     **({"disable_helpers": True} if "partial_reviews" in evidence else {}))

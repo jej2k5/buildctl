@@ -7,6 +7,7 @@ class PaidOperation(str, Enum):
     IMPLEMENTATION = "implementation"
     REVIEW = "review"
     REVIEW_SPECIALIST = "review_specialist"
+    REVIEW_COMBINE = "review_combine"
     REMEDIATION = "remediation"
     DEBATE = "debate"
     DEBATE_TURN = "debate_turn"
