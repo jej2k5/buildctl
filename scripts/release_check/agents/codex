@@ -1,0 +1,30 @@
+import json
+import sys
+from pathlib import Path
+
+
+def main():
+    sys.stdin.read()
+    module = Path("answer.py") if Path("answer.py").is_file() else Path("answer.js")
+    module.write_text(module.read_text().replace("return 41", "return 42"))
+    result = {
+        "status": "complete",
+        "summary": "Return 42 from the fixture module.",
+        "tests": [],
+        "files_changed": [module.name],
+        "risks": [],
+        "architecture_questions": [],
+    }
+    output = Path(sys.argv[sys.argv.index("--output-last-message") + 1])
+    output.write_text(json.dumps(result))
+    print(json.dumps({"type": "item.completed", "item": {
+        "id": "item_0", "type": "file_change", "status": "completed",
+        "changes": [{"path": module.name, "kind": "update"}],
+    }}))
+    print(json.dumps({"type": "turn.completed", "usage": {
+        "input_tokens": 120, "cached_input_tokens": 20, "output_tokens": 30,
+    }}))
+
+
+if __name__ == "__main__":
+    main()

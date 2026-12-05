@@ -192,3 +192,16 @@ buildctl-drafts record --milestone mvp      # or --until <ref>
 - **For a project's own docs:** `python -m buildctl_drafts.recorder --demo demo.json --scenario scenario.json --out DIR` records from a working tree, still sandboxed with loopback only, but not from a pinned milestone. buildctl's own console vignettes are made this way, from `docs/demo/`.
 - **In the console:** the Drafts view shows a recording as its list of steps, to sign or discard like a draft. It does not show the frames or the GIF yet.
 - **Not yet:** an agent-written scenario (today you write and commit it), and an agent check of each frame.
+
+
+### Check a release candidate on the host {#release-check}
+
+Before approving the MVP completion checkpoint, run this from the buildctl checkout on the macOS host.
+
+```sh
+python scripts/release_check.py --from HEAD --project .
+```
+
+`--from` accepts a Git ref or a checkout path. A checkout path selects its committed `HEAD`. Keep `uv`, your installed `buildctl`, and Node and npm on `PATH`. The Python behind `buildctl` and the Node tools must be outside the home folder so the gate sandbox can run them. Installing the candidate may download build dependencies.
+
+The check builds disposable Python and Node projects with stand-in agents. Their project dependencies need no network. Add `--with-typescript` to download TypeScript and check a third project. The check prints the folder containing the JSON result and saved command output. `--project` also saves `release-check.json` in that project's control folder. Use `--keep` to keep the disposable projects and tool installation.

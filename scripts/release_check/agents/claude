@@ -1,0 +1,28 @@
+import json
+import sys
+
+
+def main():
+    prompt = sys.stdin.read()
+    binding, _ = json.JSONDecoder().raw_decode(prompt.split("\nTRUSTED DELTA BINDING\n", 1)[1])
+    report = {key: binding[key] for key in (
+        "protocol_version", "governance_sha", "snapshot_digest", "base_sha", "phase",
+        "delta_id", "evidence_digest", "reviewer",
+    )}
+    report.update(schema_version=2, attempt=1, verdict="PASS", findings=[], coverage=[
+        {
+            "path": entry["path"], "digest": entry["digest"], "change_type": entry["change_type"],
+            "disposition": binding["disposition_for_path_with_no_finding"],
+            "finding_refs": [], "unreviewed": False,
+        }
+        for entry in binding["coverage_obligations"]
+    ])
+    print(json.dumps({
+        "type": "result", "subtype": "success", "is_error": False,
+        "result": json.dumps(report), "total_cost_usd": 0.123456,
+        "usage": {"input_tokens": 100, "output_tokens": 25},
+    }))
+
+
+if __name__ == "__main__":
+    main()

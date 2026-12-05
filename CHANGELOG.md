@@ -5,7 +5,11 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
-Made by hand, not by a buildctl phase.
+PRs #36 and #37 were made by hand. buildctl phase 29 added the Node tool checks, and phase 30 added the host release check.
+
+### Added
+
+- Run `scripts/release_check.py` on the host to test an installed release candidate on disposable Python and Node projects with stand-in agents. The check saves command output and a JSON result.
 
 ### Fixed
 
