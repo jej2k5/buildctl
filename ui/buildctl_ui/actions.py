@@ -118,6 +118,9 @@ class Build:
 
     def model(self) -> dict[str, Any]:
         value = inspect(self.repo, self.control_root)
+        approval = value["state"]["pending_approval"]
+        if approval and approval["checkpoint"] == "mvp_completion":
+            value["release_check"] = self.release_check()
         if self.demo == "running":
             from .demo import running_heartbeat
 
@@ -150,6 +153,22 @@ class Build:
         value["jobs"] = [self._job_view(job) for job in self.jobs[-8:]]
         value["drafts_waiting"] = drafts_view.waiting(self.control_root)
         return value
+
+    def release_check(self) -> dict[str, str]:
+        env = cli.environment()
+        env["BUILDCTL_STATE_DIR"] = str(self.control_root)
+        try:
+            result = subprocess.run(self._command(["release-check", "--json"]), text=True,
+                                    capture_output=True, timeout=5, cwd=cli.working_directory(self.repo), env=env)
+            if result.returncode == 0:
+                check = json.loads(result.stdout)
+                if (isinstance(check, dict) and check.get("status") in ("passed", "failed", "stale", "none")
+                        and isinstance(check.get("message"), str) and check["message"].strip()):
+                    return {"aspect": "clear" if check["status"] == "passed" else "caution",
+                            "message": check["message"]}
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        return {"aspect": "caution", "message": "Could not read the release check for this commit."}
 
     def trusted_sha(self, model: dict[str, Any]) -> str | None:
         """The commit trust init pinned: the anchor, even while it no longer verifies (stale trust).

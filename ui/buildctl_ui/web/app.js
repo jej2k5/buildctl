@@ -682,6 +682,11 @@ function docsPanel(m, number) {
     ${docGates(gate, sum.mode)}`;
 }
 
+function releaseCheckLine(m) {
+  const check = m.release_check;
+  return check ? `<p class="note">${sig(check.aspect, check.aspect === "clear" ? "Passed" : "Caution")} ${esc(check.message)}</p>` : "";
+}
+
 function viewLine(m) {
   const done = m.state.completed_phases.length;
   const primary = m.levers.filter((l) => PRIMARY.includes(l.action));
@@ -691,7 +696,7 @@ function viewLine(m) {
     ${receipt()}${m.escalation ? stopBlock(m, true) : ""}
     <div class="section">${renderLine(m)}</div>
     <div class="cols section">
-      <section><h2 class="h2">What you can do <small>Each action unlocks only when everything under it is true.</small></h2>${renderLevers(shown)}</section>
+      <section><h2 class="h2">What you can do <small>Each action unlocks only when everything under it is true.</small></h2>${releaseCheckLine(m)}${renderLevers(shown)}</section>
       <aside><h2 class="h2">Current agent call</h2>${opCard(m)}
         <h2 class="h2 gap">Spend by phase</h2>${costList(m)}${jobsList(m)}</aside>
     </div>`;
@@ -817,7 +822,7 @@ function viewStop(m) {
     ${p && p.track?.steps.some((st) => st.aspect !== "pending" || st.skipped) ? `<div class="section">${stepTrack(m, p)}</div>` : ""}
     <div class="cols section">
       <section><h2 class="h2">What happened</h2>${tabs("stop", entries)}</section>
-      <aside><h2 class="h2">What you can do <small>Only what buildctl will accept right now.</small></h2>${renderLevers(levers, { emptyText: "Nothing to do here. Fix the cause outside buildctl, then come back." })}</aside>
+      <aside><h2 class="h2">What you can do <small>Only what buildctl will accept right now.</small></h2>${releaseCheckLine(m)}${renderLevers(levers, { emptyText: "Nothing to do here. Fix the cause outside buildctl, then come back." })}</aside>
     </div>`;
 }
 

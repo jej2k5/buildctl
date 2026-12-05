@@ -31,6 +31,7 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `bootstrap` | Create the build state. Requires fresh isolation conformance. |
 | `validate` | Check `build.yaml` and list each phase's specialist picks when a roster is configured. |
 | `inspect` | The full read model as one JSON document: state, phases and their specialist picks, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |
+| `release-check` | Show whether the host release check passed for the build branch commit. Use `--json` for the status and message as JSON. Read-only. |
 | `audit --after <seq>` | Audit events after a sequence number, as JSON. `--limit` caps how many. `--request <id>` keeps only the events that request caused. |
 | `request show <id>` | What became of a `--request-id` request: `accepted`, or `terminal` with its outcome. Exits 1 with `not_accepted` if it never landed. Read-only; needs no trust. |
 | `costs` | Show call counts, flat reservations, reported dollars and tokens by phase, with totals. |

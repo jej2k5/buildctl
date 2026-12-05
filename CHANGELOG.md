@@ -11,6 +11,8 @@ PRs #36 and #37 were made by hand. buildctl phase 29 added the Node tool checks,
 
 - Run `scripts/release_check.py` on the host to test an installed release candidate on disposable Python and Node projects with stand-in agents. The check saves command output and a JSON result.
 
+- The web console and terminal UI show the host release check at MVP sign-off. Run `buildctl release-check` to see the result in the shell.
+
 ### Fixed
 
 - Startup and `buildctl isolation verify` report missing or hidden Node tools for checks that use Node placeholders. Tool launch failures during setup stop at `GATE_ENVIRONMENT_FAILURE` before a fix round.

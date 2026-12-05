@@ -1758,6 +1758,8 @@ def parser() -> argparse.ArgumentParser:
     auth = commands.add_parser("auth"); auth_sub = auth.add_subparsers(dest="auth_command", required=True)
     auth_sub.add_parser("check")
     commands.add_parser("validate")
+    release_check = commands.add_parser("release-check", help="show the host release check for the build branch")
+    release_check.add_argument("--json", action="store_true", help="include the result status as JSON")
     commands.add_parser("inspect", help="the full read model as JSON: state, phases, trust, levers")
     audit = commands.add_parser("audit", help="audit events after a sequence number, as JSON")
     audit.add_argument("--after", type=int, default=0); audit.add_argument("--limit", type=int, default=500)
@@ -1954,6 +1956,12 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
         note = same_cli_note(config["roles"])
         if note:
             print(f"note: {note}")
+        return 0
+    if args.command == "release-check":
+        from .supervisor.release_check import read_release_check
+
+        result = read_release_check(root, control_root)
+        print(json.dumps(result) if args.json else result["message"])
         return 0
     if args.command == "inspect":
         print(json.dumps(inspect_build(root, control_root), indent=2, sort_keys=True)); return 0

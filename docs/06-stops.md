@@ -18,6 +18,10 @@ A checkpoint needs your OK before the build goes on. It is one of: a phase liste
 
 **Clear it:** look at what the checkpoint asks you to check, then approve. `buildctl approve --nonce <n>`, with the nonce from `status`. In the console, Approve checkpoint asks you to type the first 7 characters of the tree hash you looked at. If the build has moved on since the checkpoint was set, buildctl refuses the approval.
 
+**Release check at MVP sign-off.** The web console and terminal UI show whether the host release check passed for the commit at the head of the build branch. A caution means a step failed, the check ran for a different commit, or there is no usable result. You can still approve the checkpoint.
+
+For a buildctl release, run `python scripts/release_check.py --from <candidate-commit> --project .` on the host from the buildctl checkout. Use the commit you are signing off and pass the project root to `--project`. Run `buildctl release-check` from that project to read the same result in the shell.
+
 **If you committed while it waited:** the checkpoint covers the files as they were when it was set, so approve refuses it. Run `buildctl retry`. It sets the same checkpoint again for the files as they are now, and you approve that. Nothing else changes, and no attempt is used. A before-phase checkpoint also takes the current pinned commit, so pinning a new commit at a checkpoint asks for a fresh approval.
 
 **If a phase waiting to merge should not land:** `buildctl reject --phase <n> --confirm <n>` throws away its commit without merging. The next run starts a fresh attempt from the build's branch. Use it when the work is wrong, or when the build's branch moved and the fast-forward merge refuses.
