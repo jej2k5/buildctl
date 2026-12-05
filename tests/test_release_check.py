@@ -23,7 +23,8 @@ class ReleaseCheckTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        # Resolved: on macOS the temp folder is /var/..., which is a link to /private/var/....
+        self.root = Path(directory.name).resolve()
 
     def test_arguments(self):
         args = check.arguments(["--from", "HEAD", "--project", ".", "--with-typescript", "--keep"])

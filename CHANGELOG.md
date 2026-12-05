@@ -7,7 +7,7 @@ Each release section says how it was made.
 
 ## [0.4.1] - 2026-12-05
 
-Three fixes were made by hand on `main` before the build. Commit `4dde945` added the check for a Python the sandbox cannot run and rounded costs to cents. Commit `fd7ac1b` stopped phases when the sandbox could not start a check. buildctl built phases 29 to 32. There were no settings-only commits on the build branch after the milestone setup merge.
+Three fixes were made by hand on `main` before the build. Commit `4dde945` added the check for a Python the sandbox cannot run and rounded costs to cents. Commit `fd7ac1b` stopped phases when the sandbox could not start a check. buildctl built phases 29 to 32. One fix was made by hand on the build branch after phase 32: the first host run of the new release check found that its Node project could never pass, because a lockfile with no packages made buildctl report a failed install. That commit is named in the release notes.
 
 ### Added
 
@@ -19,6 +19,7 @@ Three fixes were made by hand on `main` before the build. Commit `4dde945` added
 - Startup and `buildctl isolation verify` report missing or hidden Node tools for checks that use Node placeholders. They also refuse to proceed when a check uses `{python}` and buildctl runs on a Python inside the home folder. The Python error names the interpreter and explains how to reinstall.
 - When the sandbox cannot start a check or a setup command, the phase stops at `GATE_ENVIRONMENT_FAILURE` with the launch error before a paid fix round.
 - `buildctl costs` prints dollars to the cent.
+- A Node project whose lockfile pins no packages can run its checks. `npm ci` writes no `node_modules` when there is nothing to install, and buildctl treated that as a failed install.
 
 ## [0.4.0] - 2026-12-04
 

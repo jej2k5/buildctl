@@ -407,7 +407,11 @@ class MechanicalGates:
                                         f"{redact(detail, limit=1500)}")
         modules = project / NODE_MODULES
         if not modules.is_dir():
-            raise ProvisioningError("npm ci finished without producing node_modules")
+            if count:
+                raise ProvisioningError("npm ci finished without producing node_modules")
+            # A lockfile with no packages: npm ci succeeds and writes nothing. That is an empty
+            # install, not a failed one, so checks such as `{node} --test` can still run.
+            modules.mkdir()
         self._node = (digest, modules)
         return modules, count
 

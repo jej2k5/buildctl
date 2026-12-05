@@ -40,7 +40,8 @@ def arguments(argv=None):
 def visible_tool(name, path, home):
     path = path.absolute()
     resolved = path.resolve()
-    if path.is_relative_to(home) or resolved.is_relative_to(home):
+    homes = {home, home.resolve()}
+    if any(path.is_relative_to(each) or resolved.is_relative_to(each) for each in homes):
         raise CheckError(f"{name} is inside the home folder ({path}, resolves to {resolved}). "
                          f"The gate sandbox hides it. Install {name} outside the home folder.")
     return resolved
