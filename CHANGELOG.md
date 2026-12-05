@@ -5,6 +5,14 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
+buildctl built this release in phases 11 to 28. Two settings-only commits were made by hand on the build branch. `6adb938` added the cost phases before the UI and benchmark work. `d65e079` supplied the cost figures to the release phase.
+
+The operator ran `buildctl costs` on the host on 2026-12-04. For phases 11 to 27, buildctl charged $70.00 at its flat rate. The Claude reviewer reported $76.52. Codex reported 72,066,457 input tokens (70,589,824 of them cached) and 297,908 output tokens. The Codex plan bills by usage limits, with no per-call charges. Phase 28 was still running and is outside these totals.
+
+The reported figures are what the agents said they used. They come from records kept by the 0.3.0 supervisor. Those records omit pruned attempts, and one Codex call in phase 22 reported no usage. The usage log added in phase 23 starts recording when 0.4.0 runs the build.
+
 ### Added
 
 - Added a seeded-bug benchmark that compares generalist and specialist reviews with the Claude Code prompt cache on and off. The report uses agent-reported costs.
@@ -24,10 +32,8 @@ Each release section says how it was made.
 
 - One combining review gives the phase verdict after the specialist reviews. The receipt records its cost and shows which findings it merged.
 - Picked specialists can brief the implementer from a read-only workspace. Buildctl reserves their costs up front and records each brief and any cut in the phase receipt.
-- Discovery proposes specialist rosters, phase picks, and briefs. The draft roadmap shows the estimated extra cost per phase.
+- Discovery proposes specialist rosters, phase picks, and briefs for new and pinned roadmaps. The draft roadmap shows the estimated extra cost per phase. Finalize shows the diff against the pin.
 - Discovery checks specialist picks and rejects unused roster entries. Roadmap review flags briefs that loosen rules and missing security picks on phases that touch trust boundaries.
-
-- Discovery can amend a pinned roadmap with specialist rosters, briefs, and picks. Finalize shows the diff against the pin.
 
 ### Fixed
 
@@ -95,7 +101,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jej2k5/buildctl/tree/v0.4.0
 [0.3.0]: https://github.com/jej2k5/buildctl/tree/v0.3.0
 [0.2.0]: https://github.com/jej2k5/buildctl/tree/v0.2.0
 [0.1.0]: https://github.com/jej2k5/buildctl/tree/ee1468d85ae3209c1f80292d62625df368284a40
