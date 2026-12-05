@@ -1,8 +1,21 @@
 # Roadmap
 
-buildctl builds itself. The supervisor runs from a pinned install of v0.3.0; this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
+buildctl builds itself. The supervisor runs from a pinned install of the latest release (v0.4.0 for milestone 0.4.1); this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
 
-## Milestone 0.4.0: specialist sub-agents, chosen by discovery
+## Milestone 0.4.1
+
+Fixes from the 0.4.0 demo rerun, and a check that runs the installed buildctl before sign-off. Three fixes were made by hand on `main` first (PRs #36 and #37): refuse a Python the sandbox can't run, dollars to the cent, and stop when the sandbox can't start a check. Spec: `docs/planning/release-check.md`.
+
+29. Refuse tools the sandbox can't run, before any paid call
+   Node gets the same up-front refusal as Python, and machine problems found while setting up a check stop the phase instead of paying for fix rounds.
+30. A free release check, run on the host
+   A script installs the candidate and runs a Python project and a Node project end to end with stand-in agents, then checks what buildctl prints.
+31. Show the release check at sign-off
+   Both UIs show whether a release check passed for the commit being signed off. It warns and never blocks.
+32. Release 0.4.1
+   Version 0.4.1, the changelog, and a manual that matches.
+
+## Milestone 0.4.0: specialist sub-agents, chosen by discovery (shipped)
 
 First, four fixes for problems the 0.3.0 build exposed (phases 11 to 14). Then specialists: the reviewer splits a phase's review across specialists picked for it and combines their findings into one verdict, the implementer gets short briefs from them, and discovery decides which specialists a project needs and which phases use them (phases 15 to 22, 26 and 27), with real cost tracking before the UIs and the benchmark (phases 23 to 25). Spec: `docs/planning/specialist-agents.md`.
 

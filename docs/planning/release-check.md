@@ -1,6 +1,6 @@
 # Spec: try the installed buildctl before signing off a release
 
-Status: drafted 2026-12-05 against `57d357b`, for 0.4.1. Not built.
+Status: drafted 2026-12-05 against `57d357b`. Updated the same day: Node added, and set up as phases 29 to 31 of milestone 0.4.1. Not built.
 
 ## The problem
 
@@ -16,6 +16,19 @@ Reviewing a phase's changes catches bugs in those changes. It misses code no pha
 A phase runs sealed in the sandbox. It can't read buildctl's control folder, the installed tools, or the home folder. The 0.4.0 release phase got blocked when its prompt asked it to run `buildctl costs`: 16 calls and three debates before it stopped (fixed by hand in `d65e079`). So this check runs on the host, before the final sign-off. It can't be something an agent is asked to do.
 
 ## What to build
+
+### Part 1: no paid fix rounds for machine problems (phase 29)
+
+Made by hand before the build: buildctl refuses at start when its own Python is hidden from the sandbox and a check uses `{python}` (`4dde945`), and a check the sandbox couldn't start stops at `GATE_ENVIRONMENT_FAILURE` (PR #37). Node was missed: `node_executables()` refuses a hidden or missing Node only during the gate, as a provisioning failure, which goes to a paid fix round. JJ found the gap on 2026-12-05 by asking whether the release check covered Node. Phase 29 gives Node the same up-front refusal, makes every machine-caused provisioning failure stop the phase, and looks for others like it.
+
+### Part 2: the release check script (phase 30)
+
+As below, with one change: the script runs two projects, not one. A **Python** project (`{python} -m unittest`) and a **Node** project with an empty lockfile (`{node} --test`), so neither needs the network. `--with-typescript` adds a third that installs `typescript` and runs `{npx} tsc --noEmit`, which does download.
+
+### Part 3: the sign-off shows it (phase 31)
+
+As in section 2 below. The script writes `release-check.json` to the project's control folder; a read-only `buildctl release-check` command reads it; both UIs show its answer at sign-off by running that command.
+
 
 ### 1. `scripts/release_check.py`, run on the host
 
@@ -47,11 +60,11 @@ At the `mvp_completion` checkpoint, the console and the terminal UI show whether
 
 ### 3. The release phase prompt says where the check lives
 
-The release phase writes no check results. Its prompt says the operator runs the check on the host and pastes the result into the release notes, the same way the cost figures were handled in `d65e079`.
+The release phase writes no check results. Its prompt says the operator runs the check on the host and pastes the result into the release notes, the same way the cost figures were handled in `d65e079`. Done in the 0.4.1 setup: `prompts/phases/phase-32-release.md`.
 
 ### 4. Fix a whole class of problem, not one instance
 
-Add one line to the reviewer prompt: when a phase fixes a problem in one place (one tool, one platform, one file type), check whether the same problem exists in the siblings, and name any it leaves open. The Node fix in `bc2a640` would have raised Python.
+Done in the 0.4.1 setup. Added one line to the reviewer prompt: when a phase fixes a problem in one place (one tool, one platform, one file type), check whether the same problem exists in the siblings, and name any it leaves open. The Node fix in `bc2a640` would have raised Python.
 
 ## Not in scope
 
