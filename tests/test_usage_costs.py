@@ -61,17 +61,17 @@ class UsageTests(unittest.TestCase):
         self.assertEqual({row["cli"]: row["reported_usage"] for row in rows},
                          {row["cli"]: row["reported_usage"] for row in operations})
         self.assertTrue(evidence.verify(self.project.repo, head)["status"].startswith("verified"))
-        self.assertIn("Total | Calls 2 | Flat $4.00 | Reported $3.1711002", self._costs())
+        self.assertIn("Total | Calls 2 | Flat $4.00 | Reported $3.17", self._costs())
         self.assertIn("codex tokens | input 103,172 | cached input 94,720", self._costs())
         usage_path = self.control / "usage.jsonl"
         log = usage_path.read_bytes()
         usage_path.unlink()
         costs = self._costs()
         self.assertIn("Read from agent records for phases 1.", costs)
-        self.assertIn("Total | Calls 2 | Flat $4.00 | Reported $3.1711002", costs)
+        self.assertIn("Total | Calls 2 | Flat $4.00 | Reported $3.17", costs)
         usage_path.write_bytes(log)
         evidence.prune_records(self.control, 1)
-        self.assertIn("Total | Calls 2 | Flat $4.00 | Reported $3.1711002", self._costs())
+        self.assertIn("Total | Calls 2 | Flat $4.00 | Reported $3.17", self._costs())
 
     def test_missing_usage_and_legacy_records(self):
         executable = Path(self.supervisor.config["roles"]["implementer"]["command"][0])

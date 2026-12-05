@@ -13,7 +13,7 @@ import tomllib
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Callable
+from typing import Any, BinaryIO, Callable, Iterable
 
 from . import generated
 from .isolation import IsolationBackend, IsolationContext, role_temp_dir, sanitized_environment
@@ -206,6 +206,30 @@ def node_executables() -> dict[str, str]:
     return {"{" + name + "}": str(Path(path)) for name, path in found.items()}
 
 
+def product_python() -> Path:
+    """The interpreter the product environment is built from, symlinks followed.
+
+    A virtual environment's python is a link back to this file, so the gate sandbox has to be
+    able to read it. The macOS and Linux gate sandboxes both hide the operator's home folder.
+    """
+    return Path(sys.executable).resolve()
+
+
+def hidden_python_problem(python: Path | None = None) -> str | None:
+    """Plain words when the product interpreter sits where the gate sandbox can't run it."""
+    python = python or product_python()
+    if not python.is_relative_to(Path.home().resolve()):
+        return None
+    return (f"buildctl is running on a Python inside your home folder ({python}). The sandbox hides "
+            f"the home folder, so every check that uses {PYTHON_PLACEHOLDER} would fail. Reinstall "
+            f"buildctl on a Python outside it, for example: uv tool install --force --python "
+            f"/opt/homebrew/bin/python3 <buildctl source>")
+
+
+def uses_product_python(commands: Iterable[Iterable[str]]) -> bool:
+    return any(PYTHON_PLACEHOLDER in part for argv in commands for part in argv)
+
+
 def provisioning_environment() -> dict[str, str]:
     """Environment for the supervisor-side dependency install.
 
@@ -265,6 +289,9 @@ class MechanicalGates:
         requirements = product_dependencies(raw, self.python, constraints)
         if self._environment and self._environment[0] == digest:
             return self._environment[1], requirements
+        problem = hidden_python_problem()
+        if problem:
+            raise ProvisioningError(problem)
         root = Path(tempfile.mkdtemp(prefix="buildctl-product-env-")).resolve()
         created = self.runner([sys.executable, "-m", "venv", str(root)], text=True,
                               capture_output=True, env=provisioning_environment(),
@@ -363,7 +390,7 @@ class MechanicalGates:
                         if generated.output_changed(self.workspace, entry["path"],
                                                     self.baseline.get(entry["path"])))
         interpreter: Path | None = None
-        if any(PYTHON_PLACEHOLDER in part for argv in commands for part in argv):
+        if uses_product_python(commands):
             try:
                 interpreter, requirements = self.product_interpreter()
                 details.append({"gate": "dependency_provision", "target": PRODUCT_MANIFEST,
