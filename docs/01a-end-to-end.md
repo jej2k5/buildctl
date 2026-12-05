@@ -1,15 +1,15 @@
 ## A real build, end to end {#end-to-end}
 
-I gave buildctl a one-page request for a small app and left it alone. Seven minutes and $12 later, the code was written, checked, reviewed and documented, and the build was waiting for my signature. I wrote the plan on 27 November 2026 and ran it that day. I ran the same plan again on 29 November, after buildctl's screens changed to plain words. This chapter follows the second run, with the first where it went differently, and gives the commands so you can repeat it. The times and costs come from buildctl's own logs.
+I gave buildctl a one-page request for a small app and left it alone. Eight minutes later, the code was written, checked, reviewed and documented, and the build was waiting for my signature. I wrote the plan on 27 November 2026 and ran it that day. I ran the same plan again on 29 November, after buildctl's screens changed to plain words, and a third time on 4 December, on buildctl 0.4.0. This chapter follows the third run, with the earlier ones where they went differently, and gives the commands so you can repeat it. The times and costs come from buildctl's own logs.
 
 AI agents write decent code now. What I couldn't do was leave one alone. An agent says it's done, and the proof is tests it wrote itself. It edits files nobody asked about. It doesn't stop when it should, and nobody counts what it spends. Afterwards, all I had was its word. buildctl sits between me and the agents. It locks a written plan, including what "done" means, before any code. It checks the work with tests the builder didn't write. A second AI reviews the work with read-only tools. The agents run in a sandbox. It stops at a daily spending limit, waits for my signature where the plan says to, and logs everything.
 
 | Step | Time | Cost |
 |---|---|---|
 | The plan, 27 November (my Claude subscription, outside buildctl's budget; the interviewer's reported usage, without the 12 review calls) | 43 min | $8.50 |
-| The run, both pieces, 29 November | 7 min 4 s | $12.00 |
-| Recorded demo | 9 s | $0 |
-| Release notes and demo script | 70 s | $4.00 |
+| The run, both pieces, 4 December (buildctl's estimate; the Claude reviewer reported $1.56) | 7 min 52 s | $12.00 |
+| Recorded demo | 10 s | $0 |
+| Release notes and demo script | 73 s | $4.00 |
 
 ### The plan {#e2e-discovery}
 
@@ -56,7 +56,7 @@ $ buildctl auth check
   "reviewer": { "auth_method": "claude.ai", "authenticated": true, … }, "status": "PASS" }
 ```
 
-On the second run, the same `trust init` printed the same fingerprint of the plan, byte for byte. That is how I know both runs built from the same plan. `trust init` records a fingerprint of the plan, the instructions, the exact agent programs and buildctl itself. If any of those change, work stops until someone looks. `isolation verify` checks that the sandbox actually holds on this machine. The first `finalize` refused because `build.yaml` wasn't committed yet; it won't overwrite a file Git can't restore.
+On the second and third runs, the same `trust init` printed the same fingerprint of the plan, `4ed25b91…`, byte for byte. That is how I know all three runs built from the same plan. `trust init` records a fingerprint of the plan, the instructions, the exact agent programs and buildctl itself. If any of those change, work stops until someone looks. `isolation verify` checks that the sandbox actually holds on this machine. The first `finalize` refused because `build.yaml` wasn't committed yet; it won't overwrite a file Git can't restore.
 
 ![The console as the run starts: two pieces of work in plain words and a stop after the web page, then Setup with the pinned commit and a sandbox checked just now.](media/e2e-plan.gif)
 
@@ -70,25 +70,29 @@ I did something else. For each piece, Codex wrote the code and the checks ran in
 
 ![Mid-run: the first piece being written, $2 spent, Start locked while work is running, with the reason in plain words.](media/e2e-running.gif)
 
-Both pieces were done in 7 minutes 4 seconds, for $12.
+Both pieces were done in 7 minutes 52 seconds.
 
-| Piece | What it took | Cost | Time |
-|---|---|---|---|
-| Core and command line | build, docs, review | $6.00 | 3 min 22 s |
-| Web page | build, docs, review | $6.00 | 3 min 42 s |
+| Piece | What it took | Estimate | Reviewer reported | Time |
+|---|---|---|---|---|
+| Core and command line | build, docs, review | $6.00 | $1.09 | 4 min 0 s |
+| Web page | build, docs, review | $6.00 | $0.47 | 3 min 52 s |
 
-Every check passed on the first attempt. The first run had cost $16 because the first piece failed its check twice, and that was my fault. My starter files included an empty `tests/__init__.py`, and buildctl won't accept an empty required file. It sent the work back until the file had content, which cost $4. For the second run I gave that file one line.
+Every check passed on the first attempt, as on the second run. The first run had cost $16 because the first piece failed its check twice, and that was my fault. My starter files included an empty `tests/__init__.py`, and buildctl won't accept an empty required file. It sent the work back until the file had content, which cost $4. For the later runs I gave that file one line.
 
-On the first run, the reviewer flagged a real risk: the number parser accepted numbers of any length, and the web page passed it whatever anyone typed, so a huge number could tie up the server. This time the builder capped the head count at 50 and the page answers an oversized total with an error, and the release notes list that limit. The reviewer passed both pieces. It left one low note for later: the first piece's handoff doesn't say its checks ran in the sandbox. buildctl's own test results show they did.
+**The estimate is a budget, not a bill.** buildctl reserves a flat $2 before every agent call, so a call that can't be paid for never starts. Since 0.4.0 it also keeps what each agent reports. Here the Claude reviewer reported $1.56 for both reviews, against $4 reserved for them. Codex runs on a ChatGPT plan, so it reports tokens, not dollars: about 981,000 input tokens, most of them repeats it had already read. On buildctl's own much larger changes, the same reviews averaged about $5 each, so the flat rate runs high on a small app and low on a big one. `buildctl costs` shows both numbers side by side.
+
+**The third run failed once before it started for real, and that was my fault too.** I had reinstalled buildctl the day before on a copy of Python kept inside my home folder. The sandbox hides the home folder from every check, so the test environment buildctl built from that Python couldn't start, and every check failed before running a line of the app. The builder spent three fix rounds, $8, trying to repair tests that had never run. I reinstalled buildctl on a Python outside the home folder and ran the plan again from the start. buildctl should catch that setup before spending anything; that fix is next.
+
+On the first run, the reviewer flagged a real risk: the number parser accepted numbers of any length, and the web page passed it whatever anyone typed, so a huge number could tie up the server. The later runs capped the head count at 50 and answer bad input with an error page. The reviewer passed both pieces this time, with one low note on each about the same corner: a fallback that reads amounts longer than Python's usual 4,300-digit limit, which no test exercises. Low notes stay open as "fix later" and don't block the sign-off.
 
 The documentation pass left this in the changelog:
 
 ```markdown
 - Added `python -m splitbill TOTAL --people N --tip PCT` to print each person's share
-  and the total with tip. It splits in whole cents and gives leftover cents to the
-  first people in order.
-- Added `python -m splitbill.web PORT` to serve a bill-splitting form on `127.0.0.1`.
-  The page shows each person's share and the total with tip.
+  and the total with tip. The command rounds tips half up to the cent and assigns
+  leftover cents to the first people.
+- Added `python -m splitbill.web PORT` to serve a bill-splitting form on `127.0.0.1`
+  only. Submitting the form shows each person's share and the total with tip.
 ```
 
 ### Seeing it work {#e2e-demo}
@@ -100,10 +104,10 @@ $ buildctl-drafts record --milestone mvp
   ok    3. Three people
   ok    4. Eighteen percent tip
   ok    5. Split it
-Recording in …/drafts/20261129-230400/demo. Nothing was committed or published.
+Recording in …/drafts/20261205-020855/demo. Nothing was committed or published.
 ```
 
-buildctl started the finished app from a clean copy of the code awaiting sign-off, in a sandbox where it can serve a local page and reach nothing else, and a browser locked to that address followed my steps. Nine seconds, no cost.
+buildctl started the finished app from a clean copy of the code awaiting sign-off, in a sandbox where it can serve a local page and reach nothing else, and a browser locked to that address followed my steps. Ten seconds, no cost.
 
 ![The app the build produced: $84.50 for three at 18% comes to $33.24, $33.24 and $33.23, total $99.71.](media/e2e-product.gif)
 
@@ -113,20 +117,20 @@ The plan said to stop after the web page, so it stopped ([CHECKPOINT_REQUIRED](#
 
 ![Waiting for sign-off: a plain sentence on what is waiting, what happened, and only the actions buildctl will accept.](media/e2e-checkpoint.gif)
 
-![The signature: no open findings this time, and the field for the first seven characters of the tree hash.](media/e2e-sign.gif)
+![The signature: the one open low note, marked fix later, and the field for the first seven characters of the tree hash.](media/e2e-sign.gif)
 
 ### Release notes {#e2e-drafts}
 
-Last, buildctl drafted release notes and a demo script. Each factual sentence has to cite the line it came from, and buildctl checks that the line exists. All 20 claims in the release notes checked out. The first:
+Last, buildctl drafted release notes and a demo script. Each factual sentence has to cite the line it came from, and buildctl checks that the line exists. All 17 claims in the release notes checked out. The first:
 
-> splitbill splits a restaurant bill between friends, tip included, down to the cent.
+> It splits a restaurant bill between friends, tip included, down to the cent.
 > (README.md, line 3)
 
-On the first run my own tool told me no. I asked for four drafts. Four could cost up to $16, and only $9 of the day's $25 limit was left, so the console refused. From the terminal, two drafts fit, for $4. The second run had the same $9 left, so I asked for the same two:
+On the first run my own tool told me no. I asked for four drafts. Four could cost up to $16, and only $9 of the day's $25 limit was left, so the console refused. From the terminal, two drafts fit, for $4. The later runs had the same $9 left, so I asked for the same two:
 
 ```sh
 $ buildctl-drafts make --milestone mvp --only release-notes,demo-script
-  release-notes  sourced    20 of 20 claims backed
+  release-notes  sourced    17 of 17 claims backed
   demo-script    sourced    24 of 24 claims backed
 ```
 
@@ -134,7 +138,7 @@ $ buildctl-drafts make --milestone mvp --only release-notes,demo-script
 
 ### What I took from it {#e2e-lessons}
 
-Run the plan's checks against a throwaway version before you pay; it found a check that would have failed correct code. It missed the empty-file rule, which cost $4 on the first run, so model the file checks too. The same plan ran twice and wrote different code both times. What stayed the same is what buildctl controls: the pinned plan, the checks, the review and the stop. On macOS, write tests that don't need a network, and let the recorded demo prove the live parts. The spending limit applies to you too.
+Run the plan's checks against a throwaway version before you pay; it found a check that would have failed correct code. It missed the empty-file rule, which cost $4 on the first run, so model the file checks too. Check your own setup the same way; the third run lost $8 to mine. The same plan ran three times and wrote different code each time. What stayed the same is what buildctl controls: the pinned plan, the checks, the review and the stop. On macOS, write tests that don't need a network, and let the recorded demo prove the live parts. The spending limit applies to you too.
 
 This run didn't hit the harder cases: two agents disagreeing about a design, a reviewer refusing to pass the work, a docs pass editing files it shouldn't. The [built-in demos](#demo) show each one for free: `buildctl-ui --demo debate`, `--demo blocked` and `--demo docs`.
 
