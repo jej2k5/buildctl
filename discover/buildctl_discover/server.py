@@ -259,6 +259,7 @@ class Server:
         return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
     def serve(self, reader: TextIO = sys.stdin, writer: TextIO = sys.stdout, log: TextIO = sys.stderr) -> None:
+        # Shared by Unavailable, which only overrides handle().
         for line in reader:
             if not line.strip():
                 continue
@@ -276,3 +277,42 @@ class Server:
             if response is not None:
                 writer.write(json.dumps(response) + "\n")
                 writer.flush()
+
+
+class Unavailable(Server):
+    """Served when `serve` cannot attach to a session: outside a Git repository, or before
+    `buildctl-discover start`. It stays up and says why, instead of exiting and leaving the
+    client with a closed connection. It records nothing and lists one read-only tool."""
+
+    def __init__(self, reason: str):
+        self.reason, self.client = reason, None
+        self.tools = {}
+
+    def handle(self, message: Any) -> dict[str, Any] | None:
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or "method" not in message:
+            return self._error(message.get("id") if isinstance(message, dict) else None, INVALID_REQUEST,
+                               "not a JSON-RPC 2.0 request")
+        ident, method, params = message.get("id"), message["method"], message.get("params") or {}
+        if "id" not in message:
+            return None
+        if method == "initialize":
+            requested = params.get("protocolVersion")
+            self.client = (params.get("clientInfo") or {}).get("name")
+            return self._result(ident, {
+                "protocolVersion": requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
+                "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}},
+                "serverInfo": {"name": "buildctl-discover", "version": __version__},
+                "instructions": f"Not attached to a discovery session. {self.reason}"})
+        if method == "ping":
+            return self._result(ident, {})
+        if method == "tools/list":
+            return self._result(ident, {"tools": [{
+                "name": "get_session", "inputSchema": _schema(),
+                "description": "Not attached to a discovery session; call this to see why and what to do."}]})
+        if method == "tools/call":
+            return self._result(ident, {"content": [{"type": "text", "text": self.reason}], "isError": True})
+        if method == "prompts/list":
+            return self._result(ident, {"prompts": []})
+        if method == "prompts/get":
+            return self._error(ident, INVALID_PARAMS, self.reason)
+        return self._error(ident, METHOD_NOT_FOUND, f"unknown method: {method}")
