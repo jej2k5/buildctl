@@ -497,6 +497,11 @@ class MechanicalGates:
                 if source_workspace is None:
                     raise
                 return {**result, "output": redact(str(exc), limit=1600)}
+        launch = self.backend.launch_failure(completed.returncode, completed.stderr or "")
+        if launch:
+            return {**result, "environment": True,
+                    "output": redact(f"The sandbox could not start this check, so its code never ran: {launch}",
+                                     limit=2000)}
         raw = completed.stdout + completed.stderr
         if contains_secret(raw):
             return {**result, "output": "[REDACTED: secret-like output]"}

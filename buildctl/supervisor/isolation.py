@@ -127,6 +127,20 @@ class IsolationBackend:
         """What the conformance record pins about this host, beyond the OS string."""
         return {"machine": platform.machine()}
 
+    def launch_failure(self, returncode: int, stderr: str) -> str | None:
+        """The sandbox's own line when it failed to start the command, else None.
+
+        Gate commands come from build.yaml, never from the agent, so a check the sandbox could
+        not start says nothing about the agent's code. A command can print the same line
+        itself; that only stops the phase for the operator instead of paying for fixes.
+        """
+        return None
+
+
+def _first_line_with(prefix: str, stderr: str) -> str | None:
+    first = (stderr or "").lstrip().splitlines()[:1]
+    return first[0].strip() if first and first[0].startswith(prefix) else None
+
 
 class MacOSSandboxBackend(IsolationBackend):
     name = "macos-sandbox-exec-v2-deny-default"
@@ -233,6 +247,10 @@ class MacOSSandboxBackend(IsolationBackend):
         return ["/usr/bin/sandbox-exec", "-p", profile, *argv]
 
 
+    def launch_failure(self, returncode: int, stderr: str) -> str | None:
+        # sandbox-exec exits 71 and names itself when execvp or the profile fails.
+        return _first_line_with("sandbox-exec: ", stderr) if returncode == 71 else None
+
 # Listen and accept on localhost, nothing else: no outbound, so neither the host's loopback
 # services nor the internet. A spike on macOS 26 confirmed both refusals with these rules.
 LOOPBACK_LISTEN_RULES = ('(allow network-bind (local ip "localhost:*"))',
@@ -323,6 +341,10 @@ class LinuxBubblewrapBackend(IsolationBackend):
 
     def available(self) -> bool:
         return platform.system() == "Linux" and self.executable.is_file()
+
+    def launch_failure(self, returncode: int, stderr: str) -> str | None:
+        # bwrap names itself on stderr when it can't set up the sandbox or exec the command.
+        return _first_line_with("bwrap: ", stderr) if returncode else None
 
     def version(self) -> tuple[int, ...]:
         completed = subprocess.run([str(self.executable), "--version"], capture_output=True, text=True)

@@ -70,6 +70,12 @@ A declared output failed its rebuild check. The command failed, did not write th
 
 **Clear it:** read the gate result in `artifacts/phase-N/`. Fix the generator or its inputs and regenerate the file. If the declared command needs to change, update `build.yaml`, commit, and pin it with `buildctl trust init`. Then run `buildctl retry`.
 
+#### GATE_ENVIRONMENT_FAILURE {#GATE_ENVIRONMENT_FAILURE signal=danger}
+
+The sandbox couldn't start one of the phase's checks, so the code was never tested. Buildctl stops here instead of sending the failure to the implementer, because no code change can fix it. The stop detail names the check and the sandbox's own message, such as `sandbox-exec: execvp() of '…/bin/python' failed: Operation not permitted`. A common cause is a tool the check needs that is installed inside the home folder, which the sandbox hides.
+
+**Clear it:** fix the machine. Reinstall the tool outside the home folder, or fix the command in `build.yaml` and pin it with `buildctl trust init`. Run `buildctl isolation verify`, then `buildctl retry`.
+
 #### REVIEW_COVERAGE_GAP {#REVIEW_COVERAGE_GAP signal=danger}
 
 Buildctl stopped before review because some changed files had no covered assignment. The stop detail lists the affected paths.
