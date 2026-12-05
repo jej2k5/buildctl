@@ -62,6 +62,8 @@ from .supervisor.usage import UsageLog
 
 # Bounded length for redacted provider diagnostics persisted to trusted state.
 DIAGNOSTIC_LIMIT = 800
+# The sandbox couldn't start a check. The machine needs fixing; fix rounds can't help.
+GATE_ENVIRONMENT_FAILURE = "GATE_ENVIRONMENT_FAILURE"
 
 
 class HumanEscalation(RuntimeError):
@@ -634,6 +636,7 @@ class Supervisor:
             gate_path = paths["gate"].with_name(f"GATE_RESULT-{round_id}.json")
             gate = self._gate_operation(state, phase, gate_runner, gate_path, f"gate-{round_id}")
             self._stop_on_generated_failure(state, gate)
+            self._stop_on_gate_environment_failure(state, gate)
             if not gate["passed"]:
                 if remediation >= phase.max_remediation_attempts:
                     self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for failing tests")
@@ -1313,6 +1316,12 @@ class Supervisor:
         for item in gate["details"]:
             if item.get("gate") == "generated_file" and not item["passed"]:
                 self._escalate(state, GENERATED_FILE_MISMATCH, f'{item["target"]}\n{item["output"]}')
+
+    def _stop_on_gate_environment_failure(self, state: BuildState, gate: dict[str, Any]) -> None:
+        """A check the sandbox couldn't start is the machine's problem. Fix rounds can't help."""
+        for item in gate["details"]:
+            if item.get("environment") and not item["passed"]:
+                self._escalate(state, GATE_ENVIRONMENT_FAILURE, f'{" ".join(item["target"])}\n{item["output"]}')
 
     def _phase_deadline(self) -> str:
         """Wall-clock deadline for a phase attempt that is starting now."""
