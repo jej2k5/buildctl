@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "limits": {
+    "max_phase_attempts": 1,
+    "max_review_format_attempts": 1,
+    "max_semantic_review_attempts": 1,
+    "max_debate_rounds": 1,
+    "max_phase_minutes": 5,
+    "max_daily_cost_usd": 10,
+    "max_consecutive_failures": 2
+  },
+  "operation_cost_usd": {
+    "implementation": 2,
+    "review": 2,
+    "remediation": 2,
+    "debate": 2
+  },
+  "governance_documents": [],
+  "git": {
+    "push": false,
+    "create_pr": false,
+    "merge": false,
+    "integration_branch": "main"
+  },
+  "roles": {
+    "implementer": {
+      "vendor": "openai",
+      "model_family": "codex",
+      "prompt_lineage": "release-check",
+      "network": false,
+      "auth_mode": "none",
+      "credential_env": [],
+      "command": [
+        "codex",
+        "exec",
+        "--json",
+        "--output-last-message",
+        "{output}",
+        "{prompt}"
+      ]
+    },
+    "reviewer": {
+      "vendor": "anthropic",
+      "model_family": "claude",
+      "prompt_lineage": "release-check",
+      "protocol_version": "buildctl-review-v2",
+      "network": false,
+      "auth_mode": "none",
+      "credential_env": [],
+      "context_documents": [],
+      "command": [
+        "claude",
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "stream-json",
+        "--verbose"
+      ]
+    },
+    "arbiter": {
+      "mode": "interactive",
+      "network": false,
+      "auth_mode": "none",
+      "credential_env": [],
+      "command": [
+        "/usr/bin/false"
+      ]
+    }
+  },
+  "checkpoints": {
+    "before_phases": [],
+    "mvp_completion": 0
+  },
+  "phase_defaults": {
+    "required_files": [],
+    "commands": [],
+    "invariants": [],
+    "claude_review_required": true,
+    "debate_on_architecture_disagreement": false,
+    "max_remediation_attempts": 1,
+    "merge_policy": "auto",
+    "allowed_paths": []
+  },
+  "phases": [
+    {
+      "number": 0,
+      "name": "Fix the answer",
+      "prompt": "prompts/fix.md"
+    }
+  ]
+}

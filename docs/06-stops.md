@@ -18,6 +18,10 @@ A checkpoint needs your OK before the build goes on. It is one of: a phase liste
 
 **Clear it:** look at what the checkpoint asks you to check, then approve. `buildctl approve --nonce <n>`, with the nonce from `status`. In the console, Approve checkpoint asks you to type the first 7 characters of the tree hash you looked at. If the build has moved on since the checkpoint was set, buildctl refuses the approval.
 
+**Release check at MVP sign-off.** The web console and terminal UI show whether the host release check passed for the commit at the head of the build branch. A caution means a step failed, the check ran for a different commit, or there is no usable result. You can still approve the checkpoint.
+
+For a buildctl release, run `python scripts/release_check.py --from <candidate-commit> --project .` on the host from the buildctl checkout. Use the commit you are signing off and pass the project root to `--project`. Run `buildctl release-check` from that project to read the same result in the shell.
+
 **If you committed while it waited:** the checkpoint covers the files as they were when it was set, so approve refuses it. Run `buildctl retry`. It sets the same checkpoint again for the files as they are now, and you approve that. Nothing else changes, and no attempt is used. A before-phase checkpoint also takes the current pinned commit, so pinning a new commit at a checkpoint asks for a fresh approval.
 
 **If a phase waiting to merge should not land:** `buildctl reject --phase <n> --confirm <n>` throws away its commit without merging. The next run starts a fresh attempt from the build's branch. Use it when the work is wrong, or when the build's branch moved and the fast-forward merge refuses.
@@ -72,7 +76,7 @@ A declared output failed its rebuild check. The command failed, did not write th
 
 #### GATE_ENVIRONMENT_FAILURE {#GATE_ENVIRONMENT_FAILURE signal=danger}
 
-The sandbox couldn't start one of the phase's checks, so the code was never tested. Buildctl stops here instead of sending the failure to the implementer, because no code change can fix it. The stop detail names the check and the sandbox's own message, such as `sandbox-exec: execvp() of '…/bin/python' failed: Operation not permitted`. A common cause is a tool the check needs that is installed inside the home folder, which the sandbox hides.
+The setup step couldn't find or run a tool, or the sandbox couldn't start a check. Buildctl stops before requesting a fix round. The stop detail names the setup step or check and gives the error. A common cause is a tool installed inside the home folder, which the sandbox hides.
 
 **Clear it:** fix the machine. Reinstall the tool outside the home folder, or fix the command in `build.yaml` and pin it with `buildctl trust init`. Run `buildctl isolation verify`, then `buildctl retry`.
 

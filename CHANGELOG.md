@@ -5,13 +5,21 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
-Made by hand, not by a buildctl phase.
+## [0.4.1] - 2026-12-05
+
+Three fixes were made by hand on `main` before the build. Commit `4dde945` added the check for a Python the sandbox cannot run and rounded costs to cents. Commit `fd7ac1b` stopped phases when the sandbox could not start a check. buildctl built phases 29 to 32. One fix was made by hand on the build branch after phase 32: the first host run of the new release check found that its Node project could never pass, because a lockfile with no packages made buildctl report a failed install. That commit is named in the release notes.
+
+### Added
+
+- Run `scripts/release_check.py` on the host to test an installed release candidate on disposable Python and Node projects with stand-in agents. The check saves command output and a JSON result.
+- The web console and terminal UI show the host release check at MVP sign-off. Run `buildctl release-check` to see the result in the shell.
 
 ### Fixed
 
-- buildctl refuses to start a run, and `buildctl isolation verify` fails, when a project's checks use `{python}` and buildctl itself runs on a Python inside the home folder. The sandbox hides that folder, so every such check failed and the failures were paid for as rounds of fixes. The message names the Python and how to reinstall.
+- Startup and `buildctl isolation verify` report missing or hidden Node tools for checks that use Node placeholders. They also refuse to proceed when a check uses `{python}` and buildctl runs on a Python inside the home folder. The Python error names the interpreter and explains how to reinstall.
+- When the sandbox cannot start a check or a setup command, the phase stops at `GATE_ENVIRONMENT_FAILURE` with the launch error before a paid fix round.
 - `buildctl costs` prints dollars to the cent.
-- A check the sandbox couldn't start now stops the phase at `GATE_ENVIRONMENT_FAILURE`, with the sandbox's own message. Before, buildctl sent it to the implementer as a failing test and paid for fix rounds that couldn't help, because the code never ran.
+- A Node project whose lockfile pins no packages can run its checks. `npm ci` writes no `node_modules` when there is nothing to install, and buildctl treated that as a failed install.
 
 ## [0.4.0] - 2026-12-04
 
@@ -109,7 +117,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/jej2k5/buildctl/tree/v0.4.1
 [0.4.0]: https://github.com/jej2k5/buildctl/tree/v0.4.0
 [0.3.0]: https://github.com/jej2k5/buildctl/tree/v0.3.0
 [0.2.0]: https://github.com/jej2k5/buildctl/tree/v0.2.0

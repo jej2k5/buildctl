@@ -647,6 +647,11 @@ class BuildctlTUI(App[None]):
                       style=MUTED)
         return result
 
+    def release_check_line(self, m: dict[str, Any]) -> list[Static]:
+        if check := m.get("release_check"):
+            return [Static(f"{glyph(check['aspect'])} {escape(check['message'])}", classes=check["aspect"])]
+        return []
+
     async def render_line(self, m: dict[str, Any]) -> None:
         view = find_widget(self, "#line-view", VerticalScroll)
         if view is None:
@@ -664,6 +669,7 @@ class BuildctlTUI(App[None]):
         current = next((p for p in m["phases"] if p["number"] == number), None)
         widgets.append(ProgressTrack(current, m))
         widgets.append(Static("What you can do  [dim]each action unlocks only when everything under it is true[/dim]", classes="h2"))
+        widgets.extend(self.release_check_line(m))
         widgets.extend(self.lever_widgets(m, PRIMARY, always=("start", "recover")))
         if self.result:
             widgets.append(Static(self.result, id="result"))
@@ -744,6 +750,7 @@ class BuildctlTUI(App[None]):
             widgets.append(Static(f"Debate  [dim]{len(debate.get('findings') or [])} finding(s)[/dim]", classes="h2"))
             widgets.append(Static("\n".join(lines)))
         widgets.append(Static("What you can do  [dim]only what buildctl will accept right now[/dim]", classes="h2"))
+        widgets.extend(self.release_check_line(m))
         levers = self.lever_widgets(m, STOP_LEVERS)
         widgets.extend(levers or [Static("Nothing to do here. Fix the cause outside buildctl, then come back.")])
         if self.result:
