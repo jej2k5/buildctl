@@ -5,6 +5,13 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+Made by hand, not by a buildctl phase.
+
+### Fixed
+
+- buildctl refuses to start a run, and `buildctl isolation verify` fails, when a project's checks use `{python}` and buildctl itself runs on a Python inside the home folder. The sandbox hides that folder, so every such check failed and the failures were paid for as rounds of fixes. The message names the Python and how to reinstall.
+- `buildctl costs` prints dollars to the cent.
+
 ## [0.4.0] - 2026-12-04
 
 buildctl built this release in phases 11 to 28. Two settings-only commits were made by hand on the build branch. `6adb938` added the cost phases before the UI and benchmark work. `d65e079` supplied the cost figures to the release phase.

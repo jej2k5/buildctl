@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict, deque
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +60,7 @@ def _dollars(values: list[int | float | None]) -> str:
     if not known:
         return "not reported"
     total = sum(known, Decimal(0))
-    return "$" + format(total, f".{max(2, -total.as_tuple().exponent)}f")
+    return "$" + format(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ".2f")
 
 
 def _print_group(label: str, rows: list[dict[str, Any]]) -> None:

@@ -31,7 +31,8 @@ from .supervisor.evidence import (EvidenceBranch, EvidenceError, EvidenceStore, 
                                   build_manifest, discrepancies, phase_records, prune_records, recording_enabled,
                                   show as evidence_show, unclosed_records, verify as evidence_verify)
 from .supervisor.inspect import audit_events, inspect as inspect_build
-from .supervisor.gates import GateResult, MechanicalGates, write_gate_result
+from .supervisor.gates import (GateResult, MechanicalGates, hidden_python_problem, uses_product_python,
+                               write_gate_result)
 from .supervisor.generated import STOP_CODE as GENERATED_FILE_MISMATCH
 from .supervisor.heartbeat import Heartbeat
 from .supervisor.git import Delta, GitManager, GitSafetyError
@@ -136,6 +137,9 @@ class Supervisor:
     def bootstrap(self) -> None:
         if self.dry_run:
             return
+        problem = self._hidden_python_problem()
+        if problem:
+            raise RuntimeError(f"can't run: {problem}")
         if (self.root / ".build/state.json").exists():
             raise TrustError("legacy in-repository state detected; explicit migration/discard is required")
         require_fresh_conformance(self.control_root, self.backend, self.anchor["snapshot_digest"])
@@ -466,6 +470,12 @@ class Supervisor:
             # The wait was yours, not the phase's: the attempt resumes with its full time.
             state.deadline_at = self._phase_deadline()
             self.store.event(state, "debate_decided", phase=pending.phase, debate=pending.debate, answer=answer)
+
+    def _hidden_python_problem(self) -> str | None:
+        """Refuse before any paid call when no check could run on this Python."""
+        commands = [argv for phase in self.phases for argv in phase.commands]
+        commands.extend(entry["command"] for entry in self.config.get("generated", []))
+        return hidden_python_problem() if uses_product_python(commands) else None
 
     def run(self, until: int | None = None, only: int | None = None) -> None:
         if self.dry_run:
@@ -1547,6 +1557,9 @@ class Supervisor:
     def verify_isolation(self) -> dict[str, Any]:
         if self.dry_run:
             raise IsolationError("dry-run cannot certify production isolation")
+        problem = self._hidden_python_problem()
+        if problem:
+            raise IsolationError(problem)
         verify_backend(self.backend, self.control_root, self.root, self.runner)
         record = conformance_record(self.control_root, self.backend, self.anchor["snapshot_digest"])
         path = self.control_root / "isolation-conformance.json"
