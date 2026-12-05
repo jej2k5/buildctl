@@ -131,6 +131,8 @@ def rebuild(workspace: Path, runtime: Path, entries: list[dict[str, Any]],
                 before = _file_stamp(rebuilt)
                 command_result = run(argv, scratch, Path(directory))
                 result["output"] = command_result["output"]
+                if command_result.get("environment"):
+                    result["environment"] = True
                 if command_result["passed"]:
                     output = _read_rebuilt(scratch, relative)
                     if output is None or before == output[1]:

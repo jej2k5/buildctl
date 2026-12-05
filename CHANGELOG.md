@@ -9,6 +9,8 @@ Made by hand, not by a buildctl phase.
 
 ### Fixed
 
+- Startup and `buildctl isolation verify` report missing or hidden Node tools for checks that use Node placeholders. Tool launch failures during setup stop at `GATE_ENVIRONMENT_FAILURE` before a fix round.
+
 - buildctl refuses to start a run, and `buildctl isolation verify` fails, when a project's checks use `{python}` and buildctl itself runs on a Python inside the home folder. The sandbox hides that folder, so every such check failed and the failures were paid for as rounds of fixes. The message names the Python and how to reinstall.
 - `buildctl costs` prints dollars to the cent.
 - A check the sandbox couldn't start now stops the phase at `GATE_ENVIRONMENT_FAILURE`, with the sandbox's own message. Before, buildctl sent it to the implementer as a failing test and paid for fix rounds that couldn't help, because the code never ran.

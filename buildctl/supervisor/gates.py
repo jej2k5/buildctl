@@ -5,6 +5,7 @@ import json
 import locale
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterable
 
 from . import generated
-from .isolation import IsolationBackend, IsolationContext, role_temp_dir, sanitized_environment
+from .isolation import IsolationBackend, IsolationError, IsolationContext, role_temp_dir, sanitized_environment
 from .safety import contains_secret, ensure_safe_relative, redact, suppress_ephemeral_artifacts
 
 
@@ -46,6 +47,16 @@ class GateResult:
 
 class ProvisioningError(RuntimeError):
     """The declared product dependency environment could not be built."""
+
+
+class ProvisioningEnvironmentError(ProvisioningError):
+    """A machine problem prevented dependency setup."""
+
+
+def _provision_failure(target: str, exc: ProvisioningError) -> dict[str, Any]:
+    return {"gate": "dependency_provision", "target": target, "passed": False,
+            "environment": isinstance(exc, ProvisioningEnvironmentError),
+            "output": redact(str(exc), limit=2000)}
 
 
 # A requirement must constrain its upper end. Any of these operators bounds it; a bare name
@@ -192,18 +203,39 @@ def node_lock_packages(raw: bytes) -> int:
     return count
 
 
-def node_executables() -> dict[str, str]:
-    import shutil
-    found = {name: shutil.which(name) for name in ("node", "npm", "npx")}
-    missing = [name for name, path in found.items() if not path]
-    if missing:
-        raise ProvisioningError(f"Node tooling not found on PATH: {', '.join(missing)}")
+def requested_node_tools(commands: list[Iterable[str]]) -> tuple[str, ...]:
+    return tuple(token for token in NODE_PLACEHOLDERS
+                 if any(token in part for argv in commands for part in argv))
+
+
+def node_executables(requested: tuple[str, ...]) -> dict[str, str]:
+    tools = {}
     home = Path.home().resolve()
-    for name, path in found.items():
-        if Path(path).resolve().is_relative_to(home):
-            raise ProvisioningError(f"{name} lives under the home folder ({path}); the gate sandbox "
-                                    f"cannot read it. Install Node outside the home folder.")
-    return {"{" + name + "}": str(Path(path)) for name, path in found.items()}
+    # npm ci needs Node and npm even if the check only requests npx.
+    for token in dict.fromkeys((*requested, "{node}", "{npm}")):
+        name = token[1:-1]
+        found = shutil.which(name)
+        if found is None:
+            raise ProvisioningEnvironmentError(
+                f"{name} was not found on PATH. Install Node outside the home folder and add its bin folder to PATH.")
+        path = Path(found).absolute()
+        resolved = path.resolve()
+        if path.is_relative_to(home) or resolved.is_relative_to(home):
+            raise ProvisioningEnvironmentError(
+                f"{name} lives under the home folder ({path}, resolves to {resolved}). "
+                "The gate sandbox hides that folder. Install Node outside the home folder and update PATH.")
+        tools[token] = str(path)
+    return tools
+
+
+def node_tool_problem(commands: list[Iterable[str]]) -> str | None:
+    requested = requested_node_tools(commands)
+    if requested:
+        try:
+            node_executables(requested)
+        except ProvisioningEnvironmentError as exc:
+            return str(exc)
+    return None
 
 
 def product_python() -> Path:
@@ -268,6 +300,12 @@ class MechanicalGates:
         self._environment: tuple[str, Path] | None = None
         self._node: tuple[str, Path] | None = None
 
+    def _run_provision_tool(self, argv: list[str], **kwargs: Any) -> Any:
+        try:
+            return self.runner(argv, text=True, capture_output=True, timeout=PROVISION_TIMEOUT, **kwargs)
+        except OSError as exc:
+            raise ProvisioningEnvironmentError(f"Could not start {argv[0]}: {exc}") from exc
+
     def product_interpreter(self) -> tuple[Path, tuple[str, ...]]:
         """Build the declared dependency environment and return its interpreter.
 
@@ -291,21 +329,20 @@ class MechanicalGates:
             return self._environment[1], requirements
         problem = hidden_python_problem()
         if problem:
-            raise ProvisioningError(problem)
+            raise ProvisioningEnvironmentError(problem)
         root = Path(tempfile.mkdtemp(prefix="buildctl-product-env-")).resolve()
-        created = self.runner([sys.executable, "-m", "venv", str(root)], text=True,
-                              capture_output=True, env=provisioning_environment(),
-                              timeout=PROVISION_TIMEOUT)
+        created = self._run_provision_tool([sys.executable, "-m", "venv", str(root)],
+                                           env=provisioning_environment())
         if created.returncode:
-            raise ProvisioningError(f"could not create the product environment: "
+            raise ProvisioningEnvironmentError(f"could not create the product environment: "
                                     f"{redact((created.stderr or '').strip(), limit=1000)}")
         interpreter = root / "bin" / "python"
         if requirements:
             constraint_args = ["-c", str(constraints_path)] if constraints_path else []
-            installed = self.runner([str(interpreter), "-m", "pip", "install", "--no-input",
-                                     "--no-cache-dir", "--only-binary=:all:", *constraint_args, "--", *requirements],
-                                    text=True, capture_output=True, env=provisioning_environment(),
-                                    timeout=PROVISION_TIMEOUT)
+            installed = self._run_provision_tool(
+                [str(interpreter), "-m", "pip", "install", "--no-input", "--no-cache-dir",
+                 "--only-binary=:all:", *constraint_args, "--", *requirements],
+                env=provisioning_environment())
             if installed.returncode:
                 detail = (installed.stderr or "").strip() or (installed.stdout or "").strip()
                 raise ProvisioningError(f"declared dependencies could not be installed: "
@@ -314,7 +351,7 @@ class MechanicalGates:
         self._environment = (digest, interpreter)
         return interpreter, requirements
 
-    def node_environment(self) -> tuple[Path, int]:
+    def node_environment(self, tools: dict[str, str]) -> tuple[Path, int]:
         """Install the lockfile's packages, sandboxed, and return the node_modules directory."""
         try:
             manifest = (self.workspace / NODE_MANIFEST).read_bytes()
@@ -330,13 +367,15 @@ class MechanicalGates:
             return self._node[1], count
         root = Path(tempfile.mkdtemp(prefix="buildctl-node-env-")).resolve()
         project, home = root / "project", root / "home"
-        project.mkdir(); home.mkdir(mode=0o700)
+        project.mkdir()
+        # The Linux backend mounts this directory read-only, as it does for generated checks.
+        (project / ".git").mkdir()
+        home.mkdir(mode=0o700)
         (project / NODE_MANIFEST).write_bytes(manifest)
         (project / NODE_LOCKFILE).write_bytes(lockfile)
         if schema_bytes:
             (project / "prisma").mkdir()
             (project / "prisma" / "schema.prisma").write_bytes(schema_bytes)
-        tools = node_executables()
         context = IsolationContext("provision", project, self.control_root, self.authoritative_repo,
                                    output_dir=None, home_dir=home, network_allowed=True,
                                    host_home=Path.home())
@@ -354,8 +393,14 @@ class MechanicalGates:
             with role_temp_dir(context, phase_workspace=self.workspace) as launch_context:
                 env = sanitized_environment("provision", home=home, temp_dir=launch_context.temp_dir)
                 env.update(npm_env)
-                completed = self.runner(self.backend.command(argv, launch_context), cwd=project, text=True,
-                                        capture_output=True, env=env, timeout=PROVISION_TIMEOUT)
+                try:
+                    command = self.backend.command(argv, launch_context)
+                except IsolationError as exc:
+                    raise ProvisioningEnvironmentError(f"Could not start the setup sandbox: {exc}") from exc
+                completed = self._run_provision_tool(command, cwd=project, env=env)
+            launch = self.backend.launch_failure(completed.returncode, completed.stderr or "")
+            if launch and (argv[0] == tools["{npm}"] or Path(argv[0]).is_file()):
+                raise ProvisioningEnvironmentError(f"The sandbox could not start {argv[0]}: {launch}")
             if completed.returncode:
                 detail = (completed.stderr or "").strip() or (completed.stdout or "").strip()
                 raise ProvisioningError(f"{' '.join(Path(argv[0]).name.split()) } {argv[1]} failed: "
@@ -397,26 +442,27 @@ class MechanicalGates:
                                 "passed": True,
                                 "output": f"installed {len(requirements)} declared dependencies"})
             except ProvisioningError as exc:
-                details.append({"gate": "dependency_provision", "target": PRODUCT_MANIFEST,
-                                "passed": False, "output": redact(str(exc), limit=2000)})
+                details.append(_provision_failure(PRODUCT_MANIFEST, exc))
         node_tools: dict[str, str] | None = None
         node_link: Path | None = None
-        if any(token in part for argv in commands for part in argv for token in NODE_PLACEHOLDERS):
+        requested = requested_node_tools(commands)
+        if requested and not any(item.get("environment") for item in details):
             try:
-                modules, count = self.node_environment()
+                tools = node_executables(requested)
+                modules, count = self.node_environment(tools)
                 link = self.workspace / NODE_MODULES
                 if link.exists() or link.is_symlink():
                     raise ProvisioningError(f"the workspace already has {NODE_MODULES}; it must "
                                             f"come from the lockfile, not the repository")
                 link.symlink_to(modules, target_is_directory=True)
-                node_link, node_tools = link, node_executables()
+                node_link, node_tools = link, tools
                 details.append({"gate": "dependency_provision", "target": NODE_LOCKFILE, "passed": True,
                                 "output": f"installed {count} locked packages"})
             except ProvisioningError as exc:
-                details.append({"gate": "dependency_provision", "target": NODE_LOCKFILE,
-                                "passed": False, "output": redact(str(exc), limit=2000)})
+                details.append(_provision_failure(NODE_LOCKFILE, exc))
         try:
-            self._run_checks(phase, timeout, details, interpreter, node_tools, runtime, isolated_home)
+            if not any(item.get("environment") for item in details):
+                self._run_checks(phase, timeout, details, interpreter, node_tools, runtime, isolated_home)
         finally:
             if node_link is not None and node_link.is_symlink():
                 node_link.unlink()
@@ -481,7 +527,6 @@ class MechanicalGates:
                                    output_dir=runtime, home_dir=home, network_allowed=False,
                                    host_home=Path.home(), source_workspace=source_workspace)
         with role_temp_dir(context) as launch_context:
-            command = self.backend.command(resolved, launch_context)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return {**result, "output": "TIMEOUT"}
@@ -490,13 +535,13 @@ class MechanicalGates:
             if source_workspace is not None:
                 env["PYTHONPATH"] = str(workspace / "src")
             try:
+                command = self.backend.command(resolved, launch_context)
                 completed = self._capture_command(command, workspace, runtime, max(0.01, remaining), env)
             except subprocess.TimeoutExpired:
                 return {**result, "output": "TIMEOUT"}
-            except OSError as exc:
-                if source_workspace is None:
-                    raise
-                return {**result, "output": redact(str(exc), limit=1600)}
+            except (OSError, IsolationError) as exc:
+                return {**result, "environment": True,
+                        "output": redact(f"Could not start the check: {exc}", limit=1600)}
         launch = self.backend.launch_failure(completed.returncode, completed.stderr or "")
         if launch:
             return {**result, "environment": True,

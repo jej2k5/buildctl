@@ -72,7 +72,7 @@ A declared output failed its rebuild check. The command failed, did not write th
 
 #### GATE_ENVIRONMENT_FAILURE {#GATE_ENVIRONMENT_FAILURE signal=danger}
 
-The sandbox couldn't start one of the phase's checks, so the code was never tested. Buildctl stops here instead of sending the failure to the implementer, because no code change can fix it. The stop detail names the check and the sandbox's own message, such as `sandbox-exec: execvp() of '…/bin/python' failed: Operation not permitted`. A common cause is a tool the check needs that is installed inside the home folder, which the sandbox hides.
+The setup step couldn't find or run a tool, or the sandbox couldn't start a check. Buildctl stops before requesting a fix round. The stop detail names the setup step or check and gives the error. A common cause is a tool installed inside the home folder, which the sandbox hides.
 
 **Clear it:** fix the machine. Reinstall the tool outside the home folder, or fix the command in `build.yaml` and pin it with `buildctl trust init`. Run `buildctl isolation verify`, then `buildctl retry`.
 

@@ -31,7 +31,7 @@ from .supervisor.evidence import (EvidenceBranch, EvidenceError, EvidenceStore, 
                                   build_manifest, discrepancies, phase_records, prune_records, recording_enabled,
                                   show as evidence_show, unclosed_records, verify as evidence_verify)
 from .supervisor.inspect import audit_events, inspect as inspect_build
-from .supervisor.gates import (GateResult, MechanicalGates, hidden_python_problem, uses_product_python,
+from .supervisor.gates import (GateResult, MechanicalGates, hidden_python_problem, node_tool_problem, uses_product_python,
                                write_gate_result)
 from .supervisor.generated import STOP_CODE as GENERATED_FILE_MISMATCH
 from .supervisor.heartbeat import Heartbeat
@@ -139,7 +139,7 @@ class Supervisor:
     def bootstrap(self) -> None:
         if self.dry_run:
             return
-        problem = self._hidden_python_problem()
+        problem = self._gate_tool_problem()
         if problem:
             raise RuntimeError(f"can't run: {problem}")
         if (self.root / ".build/state.json").exists():
@@ -473,11 +473,17 @@ class Supervisor:
             state.deadline_at = self._phase_deadline()
             self.store.event(state, "debate_decided", phase=pending.phase, debate=pending.debate, answer=answer)
 
-    def _hidden_python_problem(self) -> str | None:
-        """Refuse before any paid call when no check could run on this Python."""
+    def _gate_commands(self) -> list:
         commands = [argv for phase in self.phases for argv in phase.commands]
         commands.extend(entry["command"] for entry in self.config.get("generated", []))
-        return hidden_python_problem() if uses_product_python(commands) else None
+        return commands
+
+    def _hidden_python_problem(self) -> str | None:
+        """Refuse before any paid call when checks need a Python the sandbox hides."""
+        return hidden_python_problem() if uses_product_python(self._gate_commands()) else None
+
+    def _gate_tool_problem(self) -> str | None:
+        return self._hidden_python_problem() or node_tool_problem(self._gate_commands())
 
     def run(self, until: int | None = None, only: int | None = None) -> None:
         if self.dry_run:
@@ -635,8 +641,8 @@ class Supervisor:
             round_id = remediation + 1
             gate_path = paths["gate"].with_name(f"GATE_RESULT-{round_id}.json")
             gate = self._gate_operation(state, phase, gate_runner, gate_path, f"gate-{round_id}")
-            self._stop_on_generated_failure(state, gate)
             self._stop_on_gate_environment_failure(state, gate)
+            self._stop_on_generated_failure(state, gate)
             if not gate["passed"]:
                 if remediation >= phase.max_remediation_attempts:
                     self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for failing tests")
@@ -1318,10 +1324,13 @@ class Supervisor:
                 self._escalate(state, GENERATED_FILE_MISMATCH, f'{item["target"]}\n{item["output"]}')
 
     def _stop_on_gate_environment_failure(self, state: BuildState, gate: dict[str, Any]) -> None:
-        """A check the sandbox couldn't start is the machine's problem. Fix rounds can't help."""
+        """Stop before remediation when the machine could not set up or run a check."""
         for item in gate["details"]:
             if item.get("environment") and not item["passed"]:
-                self._escalate(state, GATE_ENVIRONMENT_FAILURE, f'{" ".join(item["target"])}\n{item["output"]}')
+                target = item["target"]
+                if not isinstance(target, str):
+                    target = " ".join(target)
+                self._escalate(state, GATE_ENVIRONMENT_FAILURE, f'{target}\n{item["output"]}')
 
     def _phase_deadline(self) -> str:
         """Wall-clock deadline for a phase attempt that is starting now."""
@@ -1491,6 +1500,7 @@ class Supervisor:
             checked = self._doc_gate_operation(state, phase, gate_runner, baseline, result,
                                                paths["gate"].with_name(f"DOC_GATE_RESULT-{label}.json"),
                                                f"doc-gate-{label}")
+            self._stop_on_gate_environment_failure(state, checked["acceptance"])
             self._stop_on_generated_failure(state, checked["acceptance"])
             view = {"mode": mode, "result": result, "gates": checked}
             if checked["passed"]:
@@ -1566,7 +1576,7 @@ class Supervisor:
     def verify_isolation(self) -> dict[str, Any]:
         if self.dry_run:
             raise IsolationError("dry-run cannot certify production isolation")
-        problem = self._hidden_python_problem()
+        problem = self._gate_tool_problem()
         if problem:
             raise IsolationError(problem)
         verify_backend(self.backend, self.control_root, self.root, self.runner)
