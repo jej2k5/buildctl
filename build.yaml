@@ -34,7 +34,7 @@
     "push": false,
     "create_pr": false,
     "merge": false,
-    "integration_branch": "build/0.4.0"
+    "integration_branch": "build/0.4.1"
   },
   "roles": {
     "implementer": {
@@ -104,7 +104,8 @@
     "specialist-implement": 19,
     "discovery-picks": 22,
     "0.4.0": 28,
-    "real-cost": 25
+    "real-cost": 25,
+    "0.4.1": 32
   },
   "checkpoints": {
     "before_phases": [
@@ -116,9 +117,11 @@
       15,
       20,
       23,
-      28
+      28,
+      29,
+      32
     ],
-    "mvp_completion": 28
+    "mvp_completion": 32
   },
   "phase_defaults": {
     "required_files": [
@@ -599,6 +602,78 @@
       "number": 28,
       "name": "Release 0.4.0",
       "prompt": "prompts/phases/phase-28-release.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/__init__.py",
+          "ui/pyproject.toml",
+          "drafts/pyproject.toml",
+          "discover/pyproject.toml",
+          "README.md",
+          "tests/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 29,
+      "name": "Refuse tools the sandbox can't run, before any paid call",
+      "prompt": "prompts/phases/phase-29-refuse-hidden-tools.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 30,
+      "name": "A free release check, run on the host",
+      "prompt": "prompts/phases/phase-30-release-check-script.md",
+      "acceptance": {
+        "allowed_paths": [
+          "scripts/release_check.py",
+          "scripts/release_check/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 31,
+      "name": "Show the release check at sign-off",
+      "prompt": "prompts/phases/phase-31-release-check-at-sign-off.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 32,
+      "name": "Release 0.4.1",
+      "prompt": "prompts/phases/phase-32-release.md",
       "acceptance": {
         "allowed_paths": [
           "buildctl/__init__.py",

@@ -12,4 +12,6 @@ buildctl's promises are the product. Reject changes that:
 - put an internal name (snake_case, an enum value, a file name) on screen where `PRODUCT.md`'s plain words apply, or break `DESIGN.md`'s rules (signal shapes carry state, occupancy blue only for work in flight, stamp violet only where a human signs);
 - change audited state formats without a migration, or break `trust init` for existing repos.
 
+When a change fixes a problem in one place (one tool, one platform, one file type, one code path), check whether the same problem exists in its siblings, and treat a sibling left open without a reason as a finding. The Node fix in `bc2a640` left Python open for two weeks, and the Python fix in `4dde945` left Node open again.
+
 Review for races between the supervisor and the UIs, crash and restart safety, stale or forged files, paths that escape the workspace, symlinks, oversized inputs, and misleading wording in stops and docs. Every new stop code needs a manual section and every new configuration key a reference row; the docs tests enforce this. Require tests that prove the refusals and failure paths, not only the happy path.
