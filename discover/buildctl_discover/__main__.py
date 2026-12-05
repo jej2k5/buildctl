@@ -24,7 +24,7 @@ from .check import check
 from .finalize import finalize
 from .record import BUILTIN_BASE, Identity, RecordError, Session
 from .render import read_proposal, render, write_proposal
-from .server import Server
+from .server import Server, Unavailable
 
 
 def default_name(repo: Path) -> str:
@@ -82,8 +82,47 @@ def status(session: Session, repo: Path) -> int:
     return 0
 
 
+def unattached(exc: Exception) -> bool:
+    """The two cases `serve` survives: no project here, or no session yet."""
+    return ((isinstance(exc, ValueError) and "not inside a Git repository" in str(exc))
+            or (isinstance(exc, RecordError) and "no discovery session" in str(exc)))
+
+
+def unavailable_reason(args: argparse.Namespace, exc: Exception, repo: Path | None = None) -> str:
+    """Why `serve` cannot attach, and what the operator does about it. The server's project is fixed
+    when it launches, so every fix ends with reconnecting the tool."""
+    flag = f" --session {args.session}" if args.session != "default" else ""
+    if isinstance(exc, ValueError) and "not inside a Git repository" in str(exc):
+        return (f"{exc}. Open your agent inside the project's folder, or add --repo <folder> to this server's "
+                f"settings. Then run `buildctl-discover{flag} start` there and reconnect this tool.")
+    if isinstance(exc, RecordError) and "no discovery session" in str(exc):
+        return (f"No discovery session named '{args.session}' in {repo or args.repo or Path.cwd()}. Run "
+                f"`buildctl-discover{flag} start` in that folder, then reconnect this tool.")
+    raise AssertionError(exc)  # unattached() admits only the two cases above
+
+
+def serve(args: argparse.Namespace) -> int:
+    repo = None
+    try:
+        repo = resolve_repository(args.repo)
+        session = Session.for_repo(repo, args.session)
+        session.state()  # refuse to serve a session that does not exist
+    except (RecordError, AuditIntegrityError, ValueError, OSError) as exc:
+        if not unattached(exc):  # anything else, such as a damaged record, still exits loudly
+            print(f"buildctl-discover: {exc}", file=sys.stderr)
+            return 2
+        reason = unavailable_reason(args, exc, repo)
+        print(f"buildctl-discover: serving without a session: {reason}", file=sys.stderr)
+        Unavailable(reason).serve()
+        return 0
+    Server(session, repo, Identity(args.name or default_name(repo), args.role)).serve()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.command == "serve":
+        return serve(args)
     try:
         repo = resolve_repository(args.repo)
         session = Session.for_repo(repo, args.session)
@@ -98,10 +137,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Session started at {session.directory}, base from {source}.")
             print("Point an agent at: buildctl-discover serve" + (f" --session {args.session}"
                                                                   if args.session != "default" else ""))
-            return 0
-        if args.command == "serve":
-            session.state()  # refuse to serve a session that does not exist
-            Server(session, repo, Identity(name, args.role)).serve()
             return 0
         if args.command == "status":
             return status(session, repo)
