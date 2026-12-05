@@ -5,21 +5,20 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
-PRs #36 and #37 were made by hand. buildctl phase 29 added the Node tool checks, and phase 30 added the host release check.
+## [0.4.1] - 2026-12-05
+
+Three fixes were made by hand on `main` before the build. Commit `4dde945` added the check for a Python the sandbox cannot run and rounded costs to cents. Commit `fd7ac1b` stopped phases when the sandbox could not start a check. buildctl built phases 29 to 32. There were no settings-only commits on the build branch after the milestone setup merge.
 
 ### Added
 
 - Run `scripts/release_check.py` on the host to test an installed release candidate on disposable Python and Node projects with stand-in agents. The check saves command output and a JSON result.
-
 - The web console and terminal UI show the host release check at MVP sign-off. Run `buildctl release-check` to see the result in the shell.
 
 ### Fixed
 
-- Startup and `buildctl isolation verify` report missing or hidden Node tools for checks that use Node placeholders. Tool launch failures during setup stop at `GATE_ENVIRONMENT_FAILURE` before a fix round.
-
-- buildctl refuses to start a run, and `buildctl isolation verify` fails, when a project's checks use `{python}` and buildctl itself runs on a Python inside the home folder. The sandbox hides that folder, so every such check failed and the failures were paid for as rounds of fixes. The message names the Python and how to reinstall.
+- Startup and `buildctl isolation verify` report missing or hidden Node tools for checks that use Node placeholders. They also refuse to proceed when a check uses `{python}` and buildctl runs on a Python inside the home folder. The Python error names the interpreter and explains how to reinstall.
+- When the sandbox cannot start a check or a setup command, the phase stops at `GATE_ENVIRONMENT_FAILURE` with the launch error before a paid fix round.
 - `buildctl costs` prints dollars to the cent.
-- A check the sandbox couldn't start now stops the phase at `GATE_ENVIRONMENT_FAILURE`, with the sandbox's own message. Before, buildctl sent it to the implementer as a failing test and paid for fix rounds that couldn't help, because the code never ran.
 
 ## [0.4.0] - 2026-12-04
 
@@ -117,7 +116,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/jej2k5/buildctl/tree/v0.4.1
 [0.4.0]: https://github.com/jej2k5/buildctl/tree/v0.4.0
 [0.3.0]: https://github.com/jej2k5/buildctl/tree/v0.3.0
 [0.2.0]: https://github.com/jej2k5/buildctl/tree/v0.2.0

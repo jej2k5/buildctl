@@ -36,7 +36,7 @@
 </header>
 <main id="manual" tabindex="-1">
 <a id="top"></a>
-<header class="title"><h1>The buildctl manual</h1><p class="stamp">For buildctl 0.4.0<span data-commit></span></p>
+<header class="title"><h1>The buildctl manual</h1><p class="stamp">For buildctl 0.4.1<span data-commit></span></p>
 <p>buildctl is a supervisor for agent-built software. You write a roadmap of phases. One agent implements each phase, a second reviews it adversarially, your acceptance commands run in a sandbox with no network, and only what passed is committed. A human approves the phases that matter. buildctl owns the state, the git history and the budget; agents never touch any of them.</p>
 </header>
 <section class="chapter" id="start" aria-labelledby="start-h"><h2 id="start-h"><span class="num">1</span><span class="vh">. </span>Start</h2>
@@ -378,7 +378,7 @@
 <p><strong>What it records.</strong> Every turn is a recorded agent call: it shows in the feed, and the commit's receipt lists it with its actions, cost and record hash. Arguments stay in the full records on your machine. Your ruling is in the receipt as <code><span class="w">DEBATE_DECISION-&lt;n&gt;.json</span></code>, labelled <code><span class="w">operator</span></code>. Each debate also writes one <code><span class="w">debate_outcome</span></code> entry to the history log: <code><span class="w">findings_upheld</span></code>, <code><span class="w">findings_changed</span></code>, <code><span class="w">findings_dropped</span></code> or <code><span class="w">operator_decided</span></code>. Those tell you, after a few debates, whether they change anything the reviewer asked for, and so whether they are worth their cost.</p>
 <h3 id="drafts">Release drafts<a class="permalink" href="#drafts" aria-label="Link to Release drafts">#</a></h3>
 <p><code><span class="w">buildctl-drafts</span></code> is an optional companion, like the console: it lives in <code><span class="w">drafts/</span></code> as its own package, outside what <code><span class="w">trust init</span></code> pins, so changing it never needs a new pin. When a milestone is done, it writes release material from what the build recorded, checks that every factual claim cites a source that exists, and leaves the result for you to read against that list of claims. It never commits, never pushes and never posts.</p>
-<pre data-lang="sh" class="wide"><code><span class="ln">buildctl-drafts make --milestone mvp        # or --since v0.4.0 [--until &lt;ref&gt;]</span>
+<pre data-lang="sh" class="wide"><code><span class="ln">buildctl-drafts make --milestone mvp        # or --since v0.4.1 [--until &lt;ref&gt;]</span>
 <span class="ln">buildctl-drafts list</span>
 <span class="ln">buildctl-drafts show release-notes          # a type means its newest draft</span>
 <span class="ln">buildctl-drafts approve release-notes       # or discard</span></code></pre>

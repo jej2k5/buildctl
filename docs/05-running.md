@@ -162,7 +162,7 @@ A debate interrupted mid-way, by a crash whose unfinished call you then settle, 
 `buildctl-drafts` is an optional companion, like the console: it lives in `drafts/` as its own package, outside what `trust init` pins, so changing it never needs a new pin. When a milestone is done, it writes release material from what the build recorded, checks that every factual claim cites a source that exists, and leaves the result for you to read against that list of claims. It never commits, never pushes and never posts.
 
 ```sh
-buildctl-drafts make --milestone mvp        # or --since v0.4.0 [--until <ref>]
+buildctl-drafts make --milestone mvp        # or --since v0.4.1 [--until <ref>]
 buildctl-drafts list
 buildctl-drafts show release-notes          # a type means its newest draft
 buildctl-drafts approve release-notes       # or discard
