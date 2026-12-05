@@ -12,14 +12,19 @@ import hashlib
 import socket
 import struct
 from datetime import datetime, timedelta, timezone
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from .safety import ensure_safe_relative
 
 
 class IsolationError(RuntimeError):
+    pass
+
+
+class RoleTempError(IsolationError):
     pass
 
 
@@ -43,6 +48,8 @@ class IsolationContext:
     # can reach. Off for every agent role.
     loopback: bool = False
     source_workspace: Path | None = None
+    temp_dir: Path | None = None
+    peer_workspaces: tuple[Path, ...] = ()
 
     def canonical(self) -> "IsolationContext":
         return IsolationContext(self.role, self.workspace.resolve(), self.control_root.resolve(),
@@ -51,7 +58,54 @@ class IsolationContext:
                                 self.home_dir.resolve() if self.home_dir else None,
                                 self.network_allowed, self.host_home.resolve() if self.host_home else None,
                                 self.host_session, self.loopback,
-                                self.source_workspace.resolve() if self.source_workspace else None)
+                                self.source_workspace.resolve() if self.source_workspace else None,
+                                self.temp_dir.resolve() if self.temp_dir else None,
+                                tuple(path.resolve() for path in self.peer_workspaces))
+
+
+def _other_workspaces(context: IsolationContext) -> tuple[Path, ...]:
+    if context.source_workspace is None:
+        return context.peer_workspaces
+    return (context.source_workspace, *context.peer_workspaces)
+
+
+@contextmanager
+def role_temp_dir(context: IsolationContext, *, phase_workspace: Path | None = None) -> Iterator[IsolationContext]:
+    """Allocate and check the temporary folder before launching the role."""
+    configured = next((os.environ[key] for key in ("TMPDIR", "TMP", "TEMP") if os.environ.get(key)), "/tmp")
+    parent = Path(configured)
+    try:
+        parent = parent.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise RoleTempError(f"Cannot resolve the {context.role} temporary location {parent}.") from exc
+    protected = (context.workspace, context.source_workspace, phase_workspace,
+                 context.authoritative_repo, context.control_root)
+    if any(root is not None and parent.is_relative_to(root.resolve()) for root in protected):
+        raise RoleTempError(f"Cannot use {parent} for the {context.role} temporary folder. "
+                            "Choose a temporary location outside the protected folders.")
+    try:
+        directory = tempfile.TemporaryDirectory(prefix="buildctl-role-", dir=parent)
+    except OSError as exc:
+        raise RoleTempError(f"Cannot create the {context.role} temporary folder in {parent}.") from exc
+    with directory as name:
+        path = Path(name)
+        try:
+            with tempfile.TemporaryFile(dir=path) as probe:
+                probe.write(b"buildctl")
+                probe.flush()
+        except OSError as exc:
+            raise RoleTempError(f"Cannot write to the {context.role} temporary folder {path}.") from exc
+        yield replace(context, temp_dir=path)
+
+
+def temp_environment(path: Path) -> dict[str, str]:
+    return dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(path))
+
+
+def _check_temp_home(context: IsolationContext) -> None:
+    if context.temp_dir and context.host_home and context.temp_dir.is_relative_to(context.host_home):
+        raise RoleTempError(f"Cannot use {context.temp_dir} for the {context.role} temporary folder. "
+                            "Choose a temporary location outside the host home.")
 
 
 class IsolationBackend:
@@ -92,6 +146,7 @@ class MacOSSandboxBackend(IsolationBackend):
         if not self.available():
             raise IsolationError("macOS sandbox backend is unavailable")
         context = context.canonical()
+        _check_temp_home(context)
         if context.host_home is None or context.output_dir is None:
             raise IsolationError("host-session isolation requires a host home and an output directory")
         def literal(path: Path) -> str:
@@ -103,11 +158,13 @@ class MacOSSandboxBackend(IsolationBackend):
                  '(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.security.agent"))',
                  "(allow sysctl-read)",
                  "(allow file-read*)",
-                 '(allow file-write* (literal "/dev/null"))',
-                 f"(deny file-write* (subpath {literal(home)}))",
-                 f"(deny file-write* (subpath {literal(context.workspace)}))",
-                 f"(deny file-read* file-write* (subpath {literal(context.control_root)}))",
-                 f"(deny file-read* file-write* (subpath {literal(context.authoritative_repo)}))"]
+                 '(allow file-write* (literal "/dev/null"))']
+        if context.temp_dir:
+            rules.append(f"(allow file-write* (subpath {literal(context.temp_dir)}))")
+        rules.extend((f"(deny file-write* (subpath {literal(home)}))",
+                      f"(deny file-write* (subpath {literal(context.workspace)}))",
+                      f"(deny file-read* file-write* (subpath {literal(context.control_root)}))",
+                      f"(deny file-read* file-write* (subpath {literal(context.authoritative_repo)}))"))
         rules.extend(f"(deny file-read* file-write* (subpath {literal((home / name).resolve())}))"
                      for name in (".ssh", ".aws", ".config/gh", ".gnupg", ".docker"))
         rules.extend(f"(deny file-read* file-write* (literal {literal(home / name)}))"
@@ -117,6 +174,8 @@ class MacOSSandboxBackend(IsolationBackend):
         rules.append(f"(deny file-read* file-write* (subpath {literal(runtime_area)}))")
         rules.append(f"(allow file-read-metadata (literal {literal(runtime_area)}))")
         rules.append(f"(allow file-read* file-write* (subpath {literal(context.output_dir)}))")
+        rules.extend(f"(deny file-read* file-write* (subpath {literal(path)}))"
+                     for path in _other_workspaces(context))
         if context.network_allowed:
             rules.append("(allow network-outbound)")
         return ["/usr/bin/sandbox-exec", "-p", " ".join(rules), *argv]
@@ -127,6 +186,7 @@ class MacOSSandboxBackend(IsolationBackend):
         if context.host_session:
             return self.host_session_command(argv, context)
         context = context.canonical()
+        _check_temp_home(context)
         def literal(path: Path) -> str:
             return json.dumps(str(path))
         readable = [Path("/System"), Path("/usr"), Path("/bin"), Path("/sbin"),
@@ -137,6 +197,8 @@ class MacOSSandboxBackend(IsolationBackend):
         writable = [] if context.read_only_workspace else [context.workspace]
         if context.output_dir: readable.append(context.output_dir); writable.append(context.output_dir)
         if context.home_dir: readable.append(context.home_dir); writable.append(context.home_dir)
+        if context.temp_dir:
+            writable.append(context.temp_dir)
         runtime_area = (context.workspace / ".factory-runtime").resolve()
         rules = ["(version 1)", "(deny default)", "(allow process*)", "(allow signal)",
                  "(allow ipc*)", "(allow mach*)",
@@ -159,8 +221,8 @@ class MacOSSandboxBackend(IsolationBackend):
         rules.extend((f"(deny file-read* file-write* (subpath {literal(context.control_root)}))",
                       f"(deny file-read* file-write* (subpath {literal(context.authoritative_repo)}))"))
         rules.append(f"(deny file-write* (subpath {literal(context.workspace / '.git')}))")
-        if context.source_workspace:
-            rules.append(f"(deny file-read* file-write* (subpath {literal(context.source_workspace)}))")
+        rules.extend(f"(deny file-read* file-write* (subpath {literal(path)}))"
+                     for path in _other_workspaces(context))
         if context.host_home:
             rules.append(f"(deny file-read* file-write* (subpath {literal(context.host_home)}))")
         if context.network_allowed:
@@ -308,6 +370,7 @@ class LinuxBubblewrapBackend(IsolationBackend):
             # Linux hosts authenticate agents per operation; no host login is ever readable.
             raise IsolationError("host-session isolation is not supported on Linux")
         context = context.canonical()
+        _check_temp_home(context)
         git_dir = context.workspace / ".git"
         for required in (context.control_root, context.authoritative_repo, git_dir):
             # A deny over a missing path would let the sandbox create it.
@@ -326,15 +389,15 @@ class LinuxBubblewrapBackend(IsolationBackend):
         runtime_area = (context.workspace / ".factory-runtime").resolve()
         if runtime_area.exists():
             args.extend(("--perms", "0111", "--tmpfs", str(runtime_area)))
-        for path in (context.output_dir, context.home_dir):
+        for path in (context.output_dir, context.home_dir, context.temp_dir):
             if path:
                 bind(path)
         if runtime_area.exists():
             args.extend(("--remount-ro", str(runtime_area)))
         deny(context.control_root)
         deny(context.authoritative_repo)
-        if context.source_workspace:
-            deny(context.source_workspace)
+        for path in _other_workspaces(context):
+            deny(path)
         args.extend(("--ro-bind", str(git_dir), str(git_dir)))
         if context.host_home and context.host_home.exists():
             deny(context.host_home)
@@ -640,15 +703,22 @@ def _probe_loopback(backend: IsolationBackend, runner: Any, workspace: Path, con
 
 
 def sanitized_environment(role: str, credentials: dict[str, str] | None = None,
-                          home: Path | None = None) -> dict[str, str]:
+                          home: Path | None = None, *, temp_dir: Path | None = None) -> dict[str, str]:
     allow = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
     result = {key: os.environ[key] for key in allow if key in os.environ}
     result.update(credentials or {})
     if home:
-        home = home.resolve(); temporary = home / "tmp"; temporary.mkdir(parents=True, exist_ok=True)
-        result.update({"HOME": str(home), "TMPDIR": str(temporary), "GIT_CONFIG_GLOBAL": "/dev/null",
+        home = home.resolve()
+        if temp_dir is None:
+            # Callers that manage their own scratch space can still use HOME/tmp.
+            legacy_temp = home / "tmp"
+            legacy_temp.mkdir(parents=True, exist_ok=True)
+            result["TMPDIR"] = str(legacy_temp)
+        result.update({"HOME": str(home), "GIT_CONFIG_GLOBAL": "/dev/null",
                        "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
                        "GCM_INTERACTIVE": "never", "SSH_AUTH_SOCK": ""})
+    if temp_dir is not None:
+        result.update(temp_environment(temp_dir))
     result["BUILDCTL_SUBPROCESS_ROLE"] = role
     if role == "gate":
         result["BUILDCTL_GATE_PROCESS"] = "1"

@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import skills_view
 from .actions import Build, Refused, dumps
+from .cli import checkout_warning
 from .words import ACTIVITY_WORDS, HEARTBEAT_WORDS, PHASE_DETAIL_WORDS
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -31,6 +32,8 @@ SECURITY_HEADERS = {
 
 
 def handler_for(build: Build, token: str, port_ref: list[int]) -> type[BaseHTTPRequestHandler]:
+    warning = checkout_warning(build.repo)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "buildctl-ui"
 
@@ -79,7 +82,7 @@ def handler_for(build: Build, token: str, port_ref: list[int]) -> type[BaseHTTPR
             query = parse_qs(url.query)
             try:
                 if url.path == "/api/model":
-                    return self._send(HTTPStatus.OK, dumps(build.model()))
+                    return self._send(HTTPStatus.OK, dumps({**build.model(), "checkout_warning": warning}))
                 if url.path == "/api/audit":
                     after = int(query.get("after", ["0"])[0]); limit = int(query.get("limit", ["500"])[0])
                     return self._send(HTTPStatus.OK, dumps(build.audit(after, min(limit, 2000))))

@@ -9,12 +9,14 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from .isolation import IsolationBackend, IsolationContext, sanitized_environment
+from .isolation import (IsolationBackend, IsolationContext, RoleTempError, role_temp_dir,
+                        sanitized_environment, temp_environment)
 from .safety import contains_secret, matches_secret_pattern, redact, suppress_ephemeral_artifacts
 from .auth import cleanup_staged_auth, stage_codex_auth
 from . import skills as skill_set
 from .evidence import (EvidenceStore, RecordIncomplete, adapter_for, digest_path, known_secret, read_record,
                        stream_process)
+from .usage import UsageLog
 
 
 class AgentError(RuntimeError):
@@ -161,13 +163,14 @@ def workspace_digest(workspace: Path) -> str:
 class RoleRunner:
     def __init__(self, config: dict[str, Any], backend: IsolationBackend,
                  context: IsolationContext, runner: Callable[..., Any] = subprocess.run,
-                 evidence: EvidenceStore | None = None):
+                 evidence: EvidenceStore | None = None, usage: UsageLog | None = None):
         self.config, self.backend, self.context, self.runner = config, backend, context, runner
-        self.evidence = evidence
+        self.evidence, self.usage = evidence, usage
 
     def run(self, role: str, prompt: str, output: Path, timeout: float,
             credentials: dict[str, str] | None = None, debate: bool = False,
-            phase: int | None = None) -> dict[str, Any]:
+            phase: int | None = None, extra_skills: tuple[str, ...] = (),
+            disable_helpers: bool = False) -> dict[str, Any]:
         """Launch one agent call. A debate turn runs either role against a read-only workspace."""
         role_config = self.config["roles"][role]
         if credentials is None:
@@ -208,6 +211,11 @@ class RoleRunner:
         # Claude and Codex read the prompt from standard input, so a large review prompt never
         # meets the operating system's limit on command-line length (1 MB on macOS).
         configured, stdin_prompt = prompt_on_stdin(configured)
+        if disable_helpers or self.context.peer_workspaces or (role == "reviewer" and self.context.source_workspace):
+            if cli == "claude":
+                configured += ["--disallowedTools", "Agent,Task"]
+            elif cli == "codex":
+                configured[1:1] = ["-c", "features.multi_agent=false"]
         prompt_file = None
         if stdin_prompt:
             prompt_file = runtime_root / "prompt.txt"
@@ -217,7 +225,7 @@ class RoleRunner:
         argv = [part.format(prompt=prompt, output=str(agent_output)) for part in argv]
         # Pinned skills, copied from the trusted snapshot into this call's own scratch space. A
         # debate turn gets none: it argues from the record, not from instructions.
-        names = [] if debate else skill_set.for_call(self.config, role, phase)
+        names = [] if debate else list(dict.fromkeys([*skill_set.for_call(self.config, role, phase), *extra_skills]))
         kind = skill_set.harness(configured)
         offered: list[dict[str, Any]] = []
         launched = list(configured)  # what the record shows: the command as actually launched
@@ -234,45 +242,60 @@ class RoleRunner:
                 raise AgentError(f"{role.upper()}_SKILLS_UNSUPPORTED:{Path(configured[0]).name}")
         except skill_set.SkillError as exc:
             raise AgentError(f"{role.upper()}_SKILL_UNAVAILABLE:{exc}") from exc
+        read_only = self.context.read_only_workspace or role == "reviewer" or debate
         context = IsolationContext(role, self.context.workspace, self.context.control_root,
                                    self.context.authoritative_repo,
-                                   read_only_workspace=role == "reviewer" or debate,
-                                   output_dir=runtime_root, home_dir=isolated_home,
+                                   read_only_workspace=read_only,
+                                   output_dir=runtime_root, home_dir=None if host_authenticated_reviewer else isolated_home,
                                    network_allowed=bool(role_config.get("network", False)),
-                                   host_home=Path.home())
+                                   host_home=Path.home(), host_session=host_authenticated_reviewer,
+                                   source_workspace=self.context.source_workspace,
+                                   peer_workspaces=self.context.peer_workspaces)
         # Labelled so a leak can be classified by kind without ever naming the value.
         labelled = {name: value for name, value in (credentials or {}).items() if value}
         labelled.update(staged_secrets)
         secrets = list(labelled.values())
-        read_only = role == "reviewer" or debate
         before_digest = workspace_digest(self.context.workspace) if read_only else None
         try:
-            if host_authenticated_reviewer:
-                # OS-sandboxed under the host-session profile: the operator's HOME stays
-                # readable for the login session, the workspace is read-only, and trusted
-                # state, the canonical repository and credential stores remain denied.
-                command = self.backend.command(argv, IsolationContext(
-                    role, self.context.workspace, self.context.control_root,
-                    self.context.authoritative_repo, read_only_workspace=True,
-                    output_dir=runtime_root, home_dir=None,
-                    network_allowed=bool(role_config.get("network", False)),
-                    host_home=Path.home(), host_session=True))
-                env = suppress_ephemeral_artifacts(host_auth_environment(role, credentials))  # keep the operator's HOME
-            else:
-                command = self.backend.command(argv, context)
-                # The agent runs with the workspace as its cwd and freely runs Python while
-                # implementing, so it — not just the gate — leaves bytecode beside the sources.
-                env = suppress_ephemeral_artifacts(sanitized_environment(role, credentials, home=isolated_home))
-                if staged_codex:
-                    env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
-            if self.evidence is not None:
-                return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
-                                          agent_output, labelled, secrets, before_digest, offered,
-                                          prompt_file=prompt_file)
-            # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
-            with open_stdin(prompt_file) as stdin:
-                completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
-                                        timeout=max(0.01, timeout), env=env, stdin=stdin)
+            with role_temp_dir(context) as launch_context:
+                command = self.backend.command(argv, launch_context)
+                if host_authenticated_reviewer:
+                    env = host_auth_environment(role, credentials)
+                    env.update(temp_environment(launch_context.temp_dir))
+                else:
+                    env = sanitized_environment(role, credentials, home=isolated_home,
+                                                temp_dir=launch_context.temp_dir)
+                    if staged_codex:
+                        env["CODEX_HOME"] = str(isolated_home.resolve() / ".codex")
+                if role == "reviewer" and not debate and cli == "claude" and role_config.get("disable_prompt_cache"):
+                    env["DISABLE_PROMPT_CACHING"] = "1"
+                env = suppress_ephemeral_artifacts(env)
+                usage_log = self.usage
+                collect_usage = usage_log is not None and output in usage_log.operations
+                prompt_bytes = len(prompt.encode("utf-8")) if role == "reviewer" and not debate else None
+
+                def save_usage(cli: str, usage: Any) -> None:
+                    if collect_usage:
+                        try:
+                            usage_log.append(output, role, cli, usage, prompt_bytes=prompt_bytes)
+                        except OSError as exc:
+                            raise RecordIncomplete(f"cannot write usage.jsonl: {exc.strerror}") from exc
+
+                if self.evidence is not None:
+                    return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
+                                              agent_output, labelled, secrets, before_digest, offered,
+                                              prompt_file=prompt_file, save_usage=save_usage)
+                # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
+                with open_stdin(prompt_file) as stdin:
+                    try:
+                        completed = self.runner(command, cwd=self.context.workspace, text=True, capture_output=True,
+                                                timeout=max(0.01, timeout), env=env, stdin=stdin)
+                    except subprocess.TimeoutExpired as exc:
+                        if collect_usage:
+                            _save_unrecorded_usage(launched, exc.stdout, labelled, save_usage)
+                        raise
+                if collect_usage:
+                    _save_unrecorded_usage(launched, completed.stdout, labelled, save_usage)
             combined = completed.stdout + completed.stderr
             exposed = classify_secret_exposure(combined, labelled)
             if exposed:
@@ -292,6 +315,8 @@ class RoleRunner:
             if before_digest is not None and workspace_digest(self.context.workspace) != before_digest:
                 raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
             return load_structured(agent_output, role.upper())
+        except RoleTempError as exc:
+            raise AgentError(f"{role.upper()}_TEMP_FOLDER_FAILED:{exc}") from exc
         finally:
             if staged_codex:
                 cleanup_staged_auth(isolated_home)
@@ -300,13 +325,28 @@ class RoleRunner:
                       env: dict[str, str], timeout: float, agent_output: Path, labelled: dict[str, str],
                       secrets: list[str], before_digest: str | None,
                       offered: list[dict[str, Any]] | None = None,
-                      prompt_file: Path | None = None) -> dict[str, Any]:
+                      prompt_file: Path | None = None,
+                      save_usage: Callable[[str, Any], None] | None = None) -> dict[str, Any]:
         """The same contract as the blocking launch, with every line recorded as it arrives."""
         adapter = adapter_for(configured)
         record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered)
-        with open_stdin(prompt_file) as stdin:
-            result = stream_process(command, cwd=self.context.workspace, env=env, timeout=max(0.01, timeout),
-                                    record=record, adapter=adapter, labelled=labelled, stdin=stdin)
+        started = False
+
+        def mark_started() -> None:
+            nonlocal started
+            started = True
+
+        try:
+            with open_stdin(prompt_file) as stdin:
+                result = stream_process(command, cwd=self.context.workspace, env=env, timeout=max(0.01, timeout),
+                                        record=record, adapter=adapter, labelled=labelled, stdin=stdin,
+                                        on_started=mark_started)
+        finally:
+            if not started:
+                record.abandon()
+                record.path.unlink()
+            elif save_usage is not None:
+                save_usage(adapter.name, adapter.usage)
         closed = {"file": record.path.name, "sha256": digest_path(record.path),
                   "lines": record.sequence + 1, "operation": self.evidence.operation[0]}
         if offered:
@@ -340,6 +380,23 @@ class RoleRunner:
         if before_digest is not None and workspace_digest(self.context.workspace) != before_digest:
             raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
         return load_structured(agent_output, role.upper())
+
+
+def _save_unrecorded_usage(configured: list[str], stdout: str | bytes | None,
+                           labelled: dict[str, str], save: Callable[[str, Any], None]) -> None:
+    adapter = adapter_for(configured)
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode(errors="replace")
+    if adapter.has_final_event and stdout and not known_secret(stdout, labelled):
+        final_event = {"claude": "result", "codex": "turn.completed"}[adapter.name]
+        for line in stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == final_event:
+                adapter.feed(line)
+    save(adapter.name, adapter.usage)
 
 
 def prompt_on_stdin(configured: list[str]) -> tuple[list[str], bool]:

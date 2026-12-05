@@ -31,7 +31,9 @@ The `heartbeat` field in `buildctl inspect` gives the status and, when the file 
 
 Each paid agent call has an estimated cost in `operation_cost_usd`. buildctl sets that amount aside against `max_daily_cost_usd` before the call runs, and refuses the call if it would go over. The day is measured in UTC.
 
-The spending record holds the estimates you configured, not your provider's bill.
+When an agent reports a higher cost, buildctl adds the difference to the spending record. It keeps the original charge when the report is lower or missing. A top-up can put the day over budget. Buildctl records it and refuses the next reservation.
+
+Set `limits.max_phase_cost_usd` to cap reservations for each phase across all its attempts. The cap counts flat reservations and top-ups. A top-up can put the phase over the cap. Buildctl refuses the next reservation that would leave the phase over its cap and stops with `PHASE_COST_LIMIT`. Run `buildctl status` to see what the phase has been charged and how much is left.
 
 ### Where state lives {#state}
 
@@ -42,13 +44,20 @@ The build's state, the history log, the spending record, the pinned copy and eve
 | `state.json` | The build state: status, current phase, step, attempts, pending approval, operations. |
 | `heartbeat.json` | The running supervisor and its current step. |
 | `audit.jsonl` | The history log: every state change, each entry chained by hash to the one before. |
-| `costs.jsonl` | The spending record: one line per paid agent call, set aside against the budget. |
+| `costs.jsonl` | The spending record. Each paid call has a reservation and may have a `reported_topup` entry. |
+| `usage.jsonl` | What each agent call reported about its cost and tokens, alongside its flat reservation. One-shot review calls also record the UTF-8 prompt size as `prompt_bytes`. |
 | `trust.json` and `snapshot/` | What you pinned, and the read-only pinned copy of the pinned files. |
 | `isolation-conformance.json` | The last sandbox check. |
 | `artifacts/phase-N/` | The files the agents wrote: results, review reports, test results, debate turns, requests and decisions, and ADR proposals. |
 | `records/phase-N/` | The full record of each agent call, kept until you [prune it](#evidence). |
 | `repo.json` | The path of the repository this folder belongs to. |
 | `drafts/` | [Release drafts](#drafts) and demo recordings, one folder per run, with `costs.jsonl` for their spend and `events.jsonl` for approvals and discards. |
+
+Run `buildctl costs` to see how many calls ran in each phase, their flat reservations, the dollars agents reported, and token counts by CLI. Codex supplies token counts. Claude can also supply a dollar amount. Buildctl marks missing figures as not reported.
+
+`buildctl costs` and `buildctl status` flag a call kind when all of its last five calls reported dollars and their average exceeds twice the flat rate. Review the average before changing that kind's `operation_cost_usd` setting.
+
+For phases without usage log entries, the command reads the full records that are still on disk. It names those phases and warns that pruned attempts are missing. New phase receipts mark usage as reported by the agent.
 
 ### What agents did {#evidence}
 
@@ -100,6 +109,20 @@ Most of a record is the agent's own account. Every row says who vouches for it:
 **Flags.** Before each review, buildctl compares the writes the implementer reported with what actually changed. It flags a change the agent never mentioned, and a reported write that left no change. A command can write files without reporting them, so a change in a call that also ran commands gets the weaker flag `changed_possibly_by_command`. Flags never stop the build. The reviewer sees them, and so do you at an approval.
 
 **Receipts.** Each commit's receipt is a manifest on the `buildctl/evidence` branch, which never merges with your code, so the code branch still holds only reviewed bytes. It lists every attempt, every agent call's actions and a hash of the full record. Prompts, command output and reasoning stay on your machine, in the [state directory](#state). With `git.push` on, the branch is pushed before the code. With it off, push it yourself to share it.
+
+**Specialist briefs.** Before the implementer starts, buildctl reserves the cost of all briefs for the phase. Each picked specialist with `reviewer_only` set to false uses the implementer CLI to read the phase prompt and repository and suggest what to check and test. The workspace is read-only during these calls. The implementer gets the advice with the phase prompt, labelled by specialist. Buildctl keeps the first 2,000 characters of each brief. The phase receipt lists each brief artifact and marks any cut.
+
+**Review routing.** Buildctl assigns each changed path to every picked specialist whose paths match. Paths with no match go to the generalist. A missing assignment stops the phase at [REVIEW_COVERAGE_GAP](#REVIEW_COVERAGE_GAP). A phase with no picks runs one generalist review.
+
+For a phase with picks, buildctl checks the whole review round against the daily cap and any phase cap before starting a reviewer. The estimate includes the specialists, the generalist when it has files, and the combining review. Once routing is known, `buildctl status` shows `review_estimate_usd` and its review attempt. If either cap falls short, no reviewer starts.
+
+The reviewers run in parallel in separate read-only workspaces. Every specialist prompt starts with the same shared context, including the phase brief and the outline of the whole change. The specialist's pinned brief and assigned files follow. The call also receives its pinned skills.
+
+After a fix, buildctl checks routing coverage and runs the combining review again. It repeats assignments with changed files or blocking findings. Moving a file between assignments changes both. The receipt lists each assignment as reviewed or carried over and identifies the original review attempt. A phase with no picks repeats its full generalist review.
+
+The combining reviewer checks dependencies between assigned areas and gives the phase verdict. The verdict goes through the usual checks for findings, coverage and approvals. Buildctl merges duplicate findings by `claim_key` in the combined report and lists their authors in the receipt. Each original finding stays linked to its author for debate and follow-up.
+
+The source checkout includes a seeded-bug benchmark at `benchmarks/specialists/README.md`. It compares a generalist review with specialist and combining reviews with Claude Code prompt caching on and off. Run `python scripts/benchmark_specialists.py --spend` to authorize the paid calls. The report shows bugs caught and dollars per bug using the agent-reported usage log.
 
 **Checking one.** `buildctl evidence verify <commit>` works on any clone with the branch. It proves the receipt matches the commit, links to the receipt before it and, given the full record, matches that too. After a squash merge it falls back to matching the commit's tree and says so.
 

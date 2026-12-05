@@ -29,7 +29,27 @@ class ClaudeAdapter:
             # Kernel-owned, so the criteria arrive even when the repository overrides review.md.
             prompt += "\n" + (SKIPPED_NOTE if documentation.get("skipped") else REVIEW_CRITERIA)
         prompt += untrusted("phase_prompt", phase.prompt.read_text())
+        if "review_outline" in evidence:
+            prompt += untrusted("review_outline", json.dumps(evidence["review_outline"], indent=2))
         prompt += untrusted("architecture_docs", architecture)
+        if "review_assignment" in evidence:
+            prompt += "\nReview only the paths in coverage_obligations. The outline is context for the whole change."
+            prompt += "\nAgent configuration files are included in the evidence and kept out of the workspace."
+            if "specialist_brief" in evidence:
+                prompt += untrusted("specialist_brief", evidence["specialist_brief"])
+        if "partial_reviews" in evidence:
+            prompt += (
+                "\nThis is the combining review. Look only for problems between the areas in the "
+                "partial reviews, such as a changed contract and its caller, a migration and its "
+                "consumer, or a check one layer relies on another to perform. Use the outline to "
+                "trace those dependencies. Use the partial reviews for coverage within each area. "
+                "Give one verdict for the whole phase based on the partial findings and your own. "
+                "Judge the findings directly. The partial verdicts do not decide the phase. "
+                "Report new findings and updates to your open finding obligations. Do not copy "
+                "the partial findings into your report. Buildctl merges duplicates by claim_key "
+                "and carries the original authors forward."
+            )
+            prompt += untrusted("partial_reviews", json.dumps(evidence["partial_reviews"], indent=2))
         prompt += "\nTRUSTED DELTA BINDING\n" + json.dumps({"protocol_version": REVIEW_PROTOCOL_VERSION,
                     "delta_id": evidence["delta_id"], "evidence_digest": evidence["digest"],
                     "governance_sha": evidence.get("governance_sha"),
@@ -43,7 +63,10 @@ class ClaudeAdapter:
                     "disposition_for_path_with_findings": FINDING_COVERAGE_DISPOSITION,
                     "disposition_for_deleted_path": DELETED_COVERAGE_DISPOSITION,
                     "disposition_for_matched_generated_path": REBUILT_COVERAGE_DISPOSITION,
-                    "coverage_obligations": evidence["coverage"],
+                    "coverage_obligations": [
+                        {key: value for key, value in item.items() if key != "planned_reviewers"}
+                        for item in evidence["coverage"]
+                    ],
                     # Findings from earlier reviews of this phase that are still blocking.
                     # Supervisor-held records: the reviewer must adjudicate each one, and
                     # can only do so by re-stating its exact path and claim_key.
@@ -62,7 +85,8 @@ class ClaudeAdapter:
         prompt += untrusted("changed_files", json.dumps(evidence["changed_files"], indent=2))
         prompt += untrusted("gate_artifacts", json.dumps(evidence["gates"], indent=2))
         prompt += untrusted("relevant_tests", evidence["tests"])
-        prompt += untrusted("implementer_claims", json.dumps(phase_result, indent=2))
+        if "review_assignment" not in evidence:
+            prompt += untrusted("implementer_claims", json.dumps(phase_result, indent=2))
         if documentation is not None and not documentation.get("skipped"):
             prompt += untrusted("doc_result", json.dumps(documentation, indent=2, sort_keys=True))
         if "evidence_discrepancies" in evidence:
@@ -72,6 +96,7 @@ class ClaudeAdapter:
         return prompt + "\nPINNED OUTPUT CONTRACT\n" + contract("REVIEW_RESULT")
 
     def review(self, phase: Any, evidence: dict[str, Any], phase_result: dict[str, Any],
-               output: Path, timeout: float) -> dict[str, Any]:
+               output: Path, timeout: float, *, extra_skills: tuple[str, ...] = ()) -> dict[str, Any]:
         return self.role_runner.run("reviewer", self.build_prompt(phase, evidence, phase_result), output, timeout,
-                                     phase=phase.number)
+                                     phase=phase.number, **({"extra_skills": extra_skills} if extra_skills else {}),
+                                     **({"disable_helpers": True} if "partial_reviews" in evidence else {}))

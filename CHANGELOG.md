@@ -5,6 +5,43 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
+buildctl built this release in phases 11 to 28. Two settings-only commits were made by hand on the build branch. `6adb938` added the cost phases before the UI and benchmark work. `d65e079` supplied the cost figures to the release phase.
+
+The operator ran `buildctl costs` on the host on 2026-12-04. For phases 11 to 27, buildctl charged $70.00 at its flat rate. The Claude reviewer reported $76.52. Codex reported 72,066,457 input tokens (70,589,824 of them cached) and 297,908 output tokens. The Codex plan bills by usage limits, with no per-call charges. Phase 28 was still running and is outside these totals.
+
+The reported figures are what the agents said they used. They come from records kept by the 0.3.0 supervisor. Those records omit pruned attempts, and one Codex call in phase 22 reported no usage. The usage log added in phase 23 starts recording when 0.4.0 runs the build.
+
+### Added
+
+- Added a seeded-bug benchmark that compares generalist and specialist reviews with the Claude Code prompt cache on and off. The report uses agent-reported costs.
+
+- The web console and terminal UI show specialist picks and briefs, review routing, carried reviews, and recorded call costs. The Stop view can approve extra phase spending.
+
+- Specialist reviews share a prompt prefix and carry unchanged assignments forward after fixes. Receipts show which reviews ran and which carried over. `buildctl status` shows the round's estimate, usage records prompt bytes, and Claude Code reviewers can disable the prompt cache.
+
+- Buildctl charges reported costs above the flat reservation. `limits.max_phase_cost_usd` adds an optional phase cap with a CLI spending grant. `status` and `costs` flag when recent reported costs exceed twice the flat rate.
+
+- `buildctl costs` shows flat reservations and agent-reported dollars and tokens by phase. New phase receipts include reported usage.
+
+- Buildctl validates and pins specialist rosters and briefs. `inspect` and `validate` show the specialists picked for each phase.
+
+- Buildctl records planned specialist assignments in review receipts, checks that every changed file has an assignment, and gives the reviewer a change outline.
+- Buildctl runs picked specialist reviews in parallel. It reserves the cost of the whole review round up front and records each call in the receipt.
+
+- One combining review gives the phase verdict after the specialist reviews. The receipt records its cost and shows which findings it merged.
+- Picked specialists can brief the implementer from a read-only workspace. Buildctl reserves their costs up front and records each brief and any cut in the phase receipt.
+- Discovery proposes specialist rosters, phase picks, and briefs for new and pinned roadmaps. The draft roadmap shows the estimated extra cost per phase. Finalize shows the diff against the pin.
+- Discovery checks specialist picks and rejects unused roster entries. Roadmap review flags briefs that loosen rules and missing security picks on phases that touch trust boundaries.
+
+### Fixed
+
+- Sandboxed build roles and gate commands get private temporary folders outside the workspace. buildctl removes each folder when the command finishes.
+- Both UIs isolate CLI actions from the launch folder and warn when the UI loads buildctl from the governed repository.
+- The phase secret scan checks added and changed lines, so unchanged credential-like text in an edited file no longer stops the phase.
+- The terminal UI can open or close while a refresh is in progress without crashing on missing widgets.
+
 ## [0.3.0] - 2026-12-03
 
 buildctl built the changelog, generated-file support (declarations, gate rebuilds, and reviewer reports), and terminal phase detail in phases 0 to 10 of milestone 0.3.0. It also built the supervisor heartbeat, live progress in both UIs, and the phase 10 fixes.
@@ -64,7 +101,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jej2k5/buildctl/tree/v0.4.0
 [0.3.0]: https://github.com/jej2k5/buildctl/tree/v0.3.0
 [0.2.0]: https://github.com/jej2k5/buildctl/tree/v0.2.0
 [0.1.0]: https://github.com/jej2k5/buildctl/tree/ee1468d85ae3209c1f80292d62625df368284a40

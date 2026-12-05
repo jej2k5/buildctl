@@ -7,6 +7,7 @@ These reproduce the three concrete defects that prevented `codex exec` from star
 Only non-model provider commands are used.
 """
 import json
+import os
 import platform
 import subprocess
 import tempfile
@@ -52,6 +53,7 @@ class ImplementerLaunchProfileTests(unittest.TestCase):
             self.assertNotIn("(allow sysctl*)", profile)
 
 
+@unittest.skipIf(os.environ.get("BUILDCTL_TESTS_IN_GATE") == "1", "real sandboxes cannot run inside the gate")
 @unittest.skipUnless(DARWIN, "production macOS sandbox backend not supported on this host")
 class RealBackendLaunchTests(unittest.TestCase):
     @unittest.skipUnless(PINNED_CODEX.is_file(), "pinned Codex CLI is not installed")

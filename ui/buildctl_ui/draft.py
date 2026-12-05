@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import cli
 from .actions import Refused, read_plan
 
 FINDING = re.compile(r"^review \[(F-\d+)[^\]]*\]: F-\d+ \((CRITICAL|HIGH|MEDIUM|LOW), ([^)]*)\): (.+)$")
@@ -57,7 +58,8 @@ class Draft:
         return draft
 
     def _discover(self, *args: str) -> str:
-        result = subprocess.run(["buildctl-discover", "--repo", str(self.repo), "--session", self.session, *args],
+        command = cli.command(self.repo, ["--session", self.session, *args], "buildctl_discover")
+        result = subprocess.run(command, cwd=cli.working_directory(self.repo), env=cli.environment(),
                                 capture_output=True, text=True)
         return result.stdout
 

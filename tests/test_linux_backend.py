@@ -4,6 +4,7 @@ Everything but the last class runs on any host: the layout is checked as argumen
 filter is run through a small BPF interpreter. The last class needs Linux with bubblewrap.
 """
 import json
+import os
 import platform
 import struct
 import subprocess
@@ -218,6 +219,7 @@ class LinuxRefusalTests(unittest.TestCase):
                     require_fresh_conformance(control, backend, "digest")
 
 
+@unittest.skipIf(os.environ.get("BUILDCTL_TESTS_IN_GATE") == "1", "real sandboxes cannot run inside the gate")
 @unittest.skipUnless(platform.system() == "Linux" and LinuxBubblewrapBackend().available(),
                      "bubblewrap backend not supported on this host")
 class LinuxConformanceTests(unittest.TestCase):

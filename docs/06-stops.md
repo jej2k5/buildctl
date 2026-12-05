@@ -70,6 +70,12 @@ A declared output failed its rebuild check. The command failed, did not write th
 
 **Clear it:** read the gate result in `artifacts/phase-N/`. Fix the generator or its inputs and regenerate the file. If the declared command needs to change, update `build.yaml`, commit, and pin it with `buildctl trust init`. Then run `buildctl retry`.
 
+#### REVIEW_COVERAGE_GAP {#REVIEW_COVERAGE_GAP signal=danger}
+
+Buildctl stopped before review because some changed files had no covered assignment. The stop detail lists the affected paths.
+
+**Clear it:** check the full list in `REVIEW_ROUTING-<attempt>-<review>.json` in the phase artifacts. Report the routing failure with that artifact.
+
 #### UNREVIEWABLE_DELTA {#UNREVIEWABLE_DELTA signal=danger}
 
 With `claude_review_required` true, buildctl stops here for an undeclared binary file, a new text file over `limits.max_review_file_bytes`, or an edit to a large text file whose diff exceeds that limit. A diff within the limit goes to the reviewer. Declared generated files that match at the gate count as covered at any size. A failed rebuild stops at [GENERATED_FILE_MISMATCH](#GENERATED_FILE_MISMATCH) before review.
@@ -100,6 +106,12 @@ The next agent call would go over today's spending limit, `max_daily_cost_usd`.
 
 **Clear it:** wait until midnight UTC, or raise the limit and pin the new commit. Then `buildctl retry`.
 
+#### PHASE_COST_LIMIT {#PHASE_COST_LIMIT signal=caution}
+
+The next reservation would put the phase above `limits.max_phase_cost_usd`. The detail gives the charge so far and the amount needed for the reservation.
+
+**Clear it:** choose Approve more spending in either console and enter the extra dollars to allow. On the command line, use `buildctl retry --extra-phase-cost-usd <amount> --nonce <n>` with the nonce from `buildctl status`. Each nonce grants the stated extra amount once, to this phase only. The daily cap still applies. Run `buildctl start` to begin a fresh attempt. Charges from earlier attempts still count.
+
 #### ADVANCE_PRECONDITIONS_UNMET {#ADVANCE_PRECONDITIONS_UNMET signal=danger}
 
 The phase passed review, but the spending record or a required approval no longer adds up.
@@ -122,10 +134,12 @@ An agent call failed. The stop detail starts with a detail code, then the reason
 | `<ROLE>_HOST_CLI_UNSUPPORTED` | A Claude implementer or documenter was set to `auth_mode: host_cli`. A Claude login only works with your home folder readable, which a role that writes must not see. | Use `auth_mode: environment` with `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, pin the commit, then retry. See [Swapping the roles](#swap-roles). |
 | `<ROLE>_AUTH_MODE_INVALID` | `roles.<role>.auth_mode` isn't `environment`, `host_cli` or `none`. | Fix `build.yaml`, commit, pin the commit, then retry. |
 | `<ROLE>_PROCESS_FAILED` | The agent CLI exited with an error. Its own message follows the colon. | Read that message: a rate limit, an expired login or a model error. Fix it, then retry. |
+| `<ROLE>_TEMP_FOLDER_FAILED` | buildctl could not set up a writable temporary folder before launch. The message names the location. | Set `TMPDIR` to a writable folder outside the workspace, repository, build state and host home. Then retry. |
 | `<ROLE>_SECRET_OUTPUT` | A credential appeared in the agent's output or result file, so nothing was stored. The detail names where and what kind of credential, never the value. | Rotate that credential. Find out why the agent printed it, then retry. |
 | `<ROLE>_MUTATED_WORKSPACE` | The workspace changed during a read-only call: a review, or either side's [debate](#debates) turn. | For the reviewer, check its command still limits it to `--tools Read,Grep,Glob`. For a Codex turn, the sandbox's read-only workspace failed: run `isolation verify`. Then retry. |
 | `DEBATE_TURN_INVALID` | A debate turn broke the turn format: no argument, a proposal that doesn't settle exactly the debated findings, or accepting a proposal the other side never made. | Retry. If it repeats, look at the turn in What agents did. |
 | `IMPLEMENTER_OUTPUT_SCHEMA_INVALID` | The implementer's `PHASE_RESULT` didn't have the required fields. | Retry. If it repeats, check the phase prompt doesn't ask for another format. |
+| `IMPLEMENT_BRIEF_OUTPUT_INVALID` | A specialist returned a brief that buildctl could not read as non-empty text. | Retry the phase. If it repeats, check the specialist's pinned brief for conflicting format requests. |
 | `DOCUMENTER_OUTPUT_SCHEMA_INVALID` | The docs writer's `DOC_RESULT` broke its format. The detail says how: wrong keys, an `updated` result with no changes, or a `no_change` result with no reason. | Retry. If it repeats, check `prompts/documentation.md` doesn't ask for another format. |
 | `<KIND>_OUTPUT_MISSING` | The agent finished without writing a result. | Retry. If it repeats, check the agent command writes to `{output}` or prints its result. |
 | `<KIND>_OUTPUT_EMPTY` | The result file was empty. | Retry. |
@@ -173,6 +187,8 @@ The implementer gave up on this try. Nothing was reviewed or committed. It retur
 #### UNEXPECTED_FAILURE {#UNEXPECTED_FAILURE signal=danger}
 
 buildctl hit an error it doesn't recognize.
+
+If the detail says `secret-like content in phase path`, the scan found text that looks like a credential. It checks lines the phase added or changed since its starting Git commit, including all lines in a new file. Check the named file and remove any credential the phase added.
 
 **Clear it:** read the detail, fix the cause, then `buildctl retry`.
 

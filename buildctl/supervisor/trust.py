@@ -12,7 +12,7 @@ from typing import Any, Callable
 from .governance import GOVERNANCE_PATHS, is_governance_path
 from .skills import governed_prefixes
 from .kernel import kernel_identity
-from .phases import ConfigurationError, load_config_text
+from .phases import ConfigurationError, SPECIALIST_BRIEF_DIRECTORY, load_config_text
 
 
 
@@ -71,6 +71,17 @@ class TrustStore:
         documents = (*tuple(raw), *governed_prefixes(declared if isinstance(declared, dict) else {}))
         governed = [path for path in files if is_governance_path(path, documents)]
         skill_prefixes = governed_prefixes(declared if isinstance(declared, dict) else {})
+        roster = declared.get("specialists", {}) if isinstance(declared, dict) else {}
+        brief_paths = {
+            entry["brief"] for entry in roster.values()
+            if isinstance(entry, dict) and isinstance(entry.get("brief"), str)
+            and entry["brief"].startswith(SPECIALIST_BRIEF_DIRECTORY)
+        } if isinstance(roster, dict) else set()
+        if brief_paths:
+            for record in self._git("ls-tree", "-r", "-z", sha).stdout.split("\0"):
+                meta, _, path = record.partition("\t")
+                if path in brief_paths and meta.split()[0] not in {"100644", "100755"}:
+                    raise ConfigurationError(f"specialist brief must be a regular file ({path})")
         modes = {}
         if skill_prefixes:
             for line in self._git("ls-tree", "-r", sha).stdout.splitlines():
@@ -87,8 +98,8 @@ class TrustStore:
             manifest: dict[str, str] = {}
 
             for governed_path in governed:
-                if governed_path.startswith(skill_prefixes):
-                    # Skill folders may hold scripts and binaries: read the exact bytes.
+                if governed_path in brief_paths or governed_path.startswith(skill_prefixes):
+                    # Preserve the exact bytes of skill files and specialist briefs.
                     content = self._blob(sha, governed_path)
                 else:
                     content = self._git("show", f"{sha}:{governed_path}").stdout.encode()

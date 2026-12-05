@@ -127,6 +127,7 @@ class BuildState:
     workspace: str | None = None
     deadline_at: str | None = None
     extra_attempt_grant: ExtraAttemptGrant | None = None
+    phase_cost_grants: dict[str, list[float]] = field(default_factory=dict)
     pending_debate: DebateDecision | None = None
     operations: dict[str, Operation] = field(default_factory=dict)
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)

@@ -4,7 +4,7 @@ buildctl builds itself. The supervisor runs from a pinned install of v0.3.0; thi
 
 ## Milestone 0.4.0: specialist sub-agents, chosen by discovery
 
-First, four fixes for problems the 0.3.0 build exposed (phases 11 to 14). Then specialists: the reviewer splits a phase's review across specialists picked for it and combines their findings into one verdict, the implementer gets short briefs from them, and discovery decides which specialists a project needs and which phases use them (phases 15 to 24). Spec: `docs/planning/specialist-agents.md`.
+First, four fixes for problems the 0.3.0 build exposed (phases 11 to 14). Then specialists: the reviewer splits a phase's review across specialists picked for it and combines their findings into one verdict, the implementer gets short briefs from them, and discovery decides which specialists a project needs and which phases use them (phases 15 to 22, 26 and 27), with real cost tracking before the UIs and the benchmark (phases 23 to 25). Spec: `docs/planning/specialist-agents.md`.
 
 11. Guard every terminal UI lookup against startup and shutdown
    No terminal UI lookup can crash the app while it starts or closes, so a UI test can't fail at random and stop a phase.
@@ -30,11 +30,17 @@ First, four fixes for problems the 0.3.0 build exposed (phases 11 to 14). Then s
    The roadmap check refuses picks without reasons, unused specialists and briefs that loosen rules.
 22. Discovery adds specialists to a pinned roadmap
    Discovery can add specialists to an existing project's plan without touching finished phases.
-23. Specialists in both UIs
-   Both UIs show which specialist found what and who read each file.
-24. A seeded-bug benchmark for specialists
-   A benchmark with planted bugs measures whether specialists catch more, and at what cost.
-25. Release 0.4.0
+23. Record what each agent call reports it cost
+   Every call's reported cost and tokens are kept in a usage log and the receipt, and `buildctl costs` shows them.
+24. Charge the reported cost and add a limit per phase
+   The daily cap counts reported cost when it's higher than the estimate, and an optional limit stops a costly phase to ask.
+25. Keep specialist reviews cheap
+   Specialist prompts share one prefix, a failed review reruns only the specialists it needs, and caching becomes a setting.
+26. Specialists in both UIs
+   Both UIs show which specialist found what, who read each file, and what each call cost.
+27. A seeded-bug benchmark for specialists
+   A benchmark with planted bugs measures whether specialists catch more, and what each bug caught really cost.
+28. Release 0.4.0
    Version 0.4.0, the changelog, and a manual that matches.
 
 ## Milestone 0.3.0 (shipped)

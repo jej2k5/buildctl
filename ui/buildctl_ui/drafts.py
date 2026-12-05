@@ -8,13 +8,14 @@ and the terminal cannot disagree. Approve and discard record an event; nothing h
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from .cli import package_file
 
 TYPES = ("release-notes", "positioning", "launch-post", "demo-script", "social")
 TITLES = {"release-notes": "Release notes", "positioning": "Positioning", "launch-post": "Launch post",
@@ -26,8 +27,8 @@ REWRITE_FACTOR = 2        # each draft may be rewritten once, so a run can book 
 OPERATOR_VOICE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "buildctl" / "voice.md"
 
 
-def installed() -> bool:
-    return importlib.util.find_spec("buildctl_drafts") is not None
+def installed(repo: Path) -> bool:
+    return bool(package_file(repo, "buildctl_drafts"))
 
 
 def _lines(path: Path) -> list[dict[str, Any]]:
@@ -86,7 +87,7 @@ def waiting(control_root: Path) -> int:
                and f"{path.parent.name}/{path.stem}" not in decided)
 
 
-def view(control_root: Path, model: dict[str, Any]) -> dict[str, Any]:
+def view(control_root: Path, model: dict[str, Any], repo: Path) -> dict[str, Any]:
     """Every run, newest first, and what a new run needs."""
     root = control_root / "drafts"
     states = {item["draft"]: item for item in _lines(root / "events.jsonl") if "draft" in item}
@@ -105,12 +106,12 @@ def view(control_root: Path, model: dict[str, Any]) -> dict[str, Any]:
         runs.append({"id": directory.name, "label": first["label"], "until": first["until"],
                      "since": first["since"], "drafts": drafts, "cost": round(sum(item["cost"] for item in drafts), 2),
                      "at": datetime.strptime(directory.name[:15], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc).isoformat()})
-    return {"installed": installed(), "runs": runs, "waiting": sum(1 for run in runs for item in run["drafts"]
+    return {"installed": installed(repo), "runs": runs, "waiting": sum(1 for run in runs for item in run["drafts"]
                                                                if item["state"] == "proposed"),
-            "lever": lever(control_root, model, root), "operator_voice": OPERATOR_VOICE.is_file()}
+            "lever": lever(control_root, model, repo, root), "operator_voice": OPERATOR_VOICE.is_file()}
 
 
-def lever(control_root: Path, model: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
+def lever(control_root: Path, model: dict[str, Any], repo: Path, root: Path | None = None) -> dict[str, Any]:
     """The paid 'Write drafts' lever and the conditions buildctl-drafts itself checks before it spends."""
     root = root or control_root / "drafts"
     budget = model.get("budget") or {}
@@ -126,9 +127,10 @@ def lever(control_root: Path, model: dict[str, Any], root: Path | None = None) -
     milestones = (model.get("config") or {}).get("milestones") or {}
     completed = set((model.get("state") or {}).get("completed_phases") or [])
     reached = sorted(name for name, number in milestones.items() if int(number) in completed)
+    available = installed(repo)
     conditions = [
-        {"label": "buildctl-drafts is installed", "held": installed(),
-         "detail": "" if installed() else "pip install -e drafts/ in the console's Python"},
+        {"label": "buildctl-drafts is installed", "held": available,
+         "detail": "" if available else "pip install -e drafts/ in the console's Python"},
         # Drafts read the trusted snapshot without the running-kernel check, as buildctl-drafts does.
         {"label": "The build has a pinned commit", "held": trusted,
          "detail": (trust.get("snapshot_digest") or "")[:12] if trust.get("ok")

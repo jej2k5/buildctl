@@ -33,6 +33,7 @@ On macOS the sandbox is `sandbox-exec`. On Linux it is bubblewrap, and the resul
 ### What the sandbox holds {#sandbox}
 
 - Agents work in a disposable clone with no remote.
+- Each agent call and gate command gets its own writable temporary folder outside the workspace and repository. `TMPDIR`, `TMP` and `TEMP` point to it. buildctl removes it when the command finishes, even when it fails. If buildctl cannot create or write to the folder, it names the location and stops before starting the command.
 - Test commands run with no network. Without network, nothing in the sandbox can reach a Unix socket on the host either, such as the Docker daemon or an SSH agent.
 - A [recorded demo](#demos) runs in loopback mode: it may serve on a loopback port for the recorder and reaches nothing, neither your machine's other local services nor the internet. `isolation verify` probes this mode too.
 - Agent output is checked before a single byte reaches your repository: only allowed paths that aren't pinned files are copied, and the copy must match what the reviewer saw.

@@ -23,6 +23,7 @@ from .evidence import _printable, last_output_at, receipts_state, recording_enab
 from .heartbeat import FILENAME as HEARTBEAT_FILENAME
 from .isolation import IsolationError, production_backend, require_fresh_conformance
 from .kernel import kernel_identity
+from .operations import SPECIALIST_COST_KEYS
 from .phases import ConfigurationError, load_config, merged_metadata
 from .phaseview import documentation_summary, phase_steps
 from .review import NON_BLOCKING_FINDING_STATUSES
@@ -43,6 +44,8 @@ ESCALATIONS: dict[str, tuple[str, str]] = {
                        "Read the findings. Change the phase prompt, or decide yourself, then retry."),
     "GENERATED_FILE_MISMATCH": ("A declared generated file failed its rebuild check.",
                                 "Read the gate result, fix the generator or its inputs, then retry."),
+    "REVIEW_COVERAGE_GAP": ("Some changed files have no review assignment.",
+                            "Check the paths in the stop detail and the review routing artifact."),
     "UNREVIEWABLE_DELTA": ("The change has binary or very large files the reviewer can't read.",
                            "Change the phase so it only writes files a reviewer can read, then retry."),
     "DEBATE_REQUIRES_HUMAN": ("The review sent findings to a debate, and it waits for your ruling.",
@@ -381,7 +384,8 @@ def inspect(repo: Path, control_root: Path, runner: Callable[..., Any] = subproc
         budget["spent_total"] = round(sum(float(item["cost_usd"]) for item in entries), 2)
     except LimitExceeded as exc:
         budget.update(ok=False, error=str(exc))
-    cheapest = min((float(v) for v in (config or {}).get("operation_cost_usd", {}).values()), default=0.0)
+    costs = (config or {}).get("operation_cost_usd", {})
+    cheapest = min((float(value) for key, value in costs.items() if key not in SPECIALIST_COST_KEYS), default=0.0)
     budget_ok = budget["ok"] and budget["spent_today"] + cheapest <= limit
 
     lock = _lock(control_root, state.status)
@@ -412,6 +416,7 @@ def inspect(repo: Path, control_root: Path, runner: Callable[..., Any] = subproc
             track = phase_steps(state, number, operations, config, lock["held"], control_root)
             phases.append({
                 "number": number, "name": item["name"], "aspect": aspect,
+                **({"specialists": item.get("specialists", [])} if config.get("specialists") else {}),
                 "merge_policy": meta["merge_policy"], "checkpoint": number in before,
                 "milestones": stations.get(number, []),
                 "attempts": state.phase_attempts.get(key, 0),

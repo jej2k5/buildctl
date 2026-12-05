@@ -9,6 +9,10 @@ buildctl-ui tui      # the same in the terminal
 
 Flags: `--port <n>` picks the web console's port on 127.0.0.1 (default any free port), `--no-open` prints the link instead of opening a browser, and `--demo [SCENARIO]` opens a synthetic build: `blocked` (the default), `checkpoint`, `ceiling`, `unknown`, `running`, `debate`, `docs`, `drafts` or `fresh`. See [Look around first](#demo). `--session NAME` opens a discovery draft, in the web console only; `tui` refuses it.
 
+Both UIs run CLI actions in isolated Python processes with a working folder outside the governed repository. They use the same `buildctl` package as the UI and look up optional `buildctl-drafts` and `buildctl-discover` packages in the UI's Python installation. They keep `BUILDCTL_STATE_DIR` and pass through settings the commands need, such as configured role credentials.
+
+If the UI itself loads `buildctl` from the governed repository, both surfaces show a warning about pins and approvals using the wrong version. Start the installed UI from another folder and pass `--repo <path>` to work on the same repository.
+
 ### What it shows {#console-views}
 
 | View | What it is for |
@@ -28,6 +32,8 @@ The web console pulses the current step while the supervisor sends a heartbeat. 
 
 The step track shows counts such as "Phase 14 of 20 · step 3 of 5 (Docs)" and clocks for the phase attempt and current step. The clocks use the build's recorded times, so reloading the page keeps the elapsed time. A new row in What agents did slides in once. With reduced motion enabled, the step shows a fixed marker and the clocks keep counting. Open `buildctl-ui --demo running` to see all four heartbeat states in order, 20 seconds each.
 
+You can close the terminal UI while it is refreshing.
+
 In the terminal UI, press 2 for Progress. It shows the same counts, elapsed clocks, and heartbeat messages. The current step has a text spinner that slows when output goes quiet and stops when the heartbeat goes stale. Set `TEXTUAL_ANIMATIONS=none` for a fixed marker while the clocks keep counting. In Phases, new rows in What agents did are highlighted once. Run `buildctl-ui tui --demo running` to see the four heartbeat states.
 
 The recordings in this chapter were made with buildctl-drafts' [recorder](#demos) from the console's demo builds, in `docs/demo/`, sandboxed with loopback only.
@@ -41,6 +47,10 @@ Setup's Skills section picks the build's [skills](#skills) from the ones install
 ![A docs writer out of bounds: the step track stops at Docs, the Docs tab leads with the file outside the docs folders, and each docs change opens to its diff.](media/docs.gif)
 
 The Plan view reads `docs/ROADMAP.md`, `docs/DISCOVERY_DECISIONS.md` and `docs/DISCOVERY_RISKS.md` at the commit `trust init` pinned, so an agent can't rewrite your summary of its own phase. The plain lines are optional: a phase's outcome is the indented line under it in `docs/ROADMAP.md`, and a checkpoint's instruction is a line such as `Before phase 6, the operator: Send a real webhook.` buildctl-discover writes both when the interview gives a phase an outcome and a checkpoint a note.
+
+When a phase picks specialists, Plan lists their names and why they were picked. Open a name in the specialist roster to read its brief. Phase details show assigned reviewers by file, specialist labels on findings and activity, and any reviews carried forward from an earlier round.
+
+For phases with specialists or a spending limit, Agent calls shows the flat reservation alongside what the agent says it used. It shows dollars when the agent reports them, or token counts when available. The phase total includes charges above the flat reservation. When a limit is set, the detail shows how much is left and any extra spending approved. Use the Stop view to approve more at [PHASE_COST_LIMIT](#PHASE_COST_LIMIT).
 
 ### Drafts in the console {#console-drafts}
 

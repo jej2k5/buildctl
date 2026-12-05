@@ -13,23 +13,32 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from buildctl.buildctl import control_root_for
 from buildctl.supervisor.debate import OPERATOR_ANSWERS
-from buildctl.supervisor.evidence import EvidenceError, activity as evidence_activity, record_lines
+from buildctl.supervisor.budget import PHASE_COST_LIMIT
+from buildctl.supervisor.evidence import EvidenceError, _read_cached, activity as evidence_activity, record_lines
 from buildctl.supervisor.inspect import _artifacts, _latest_review, audit_events, inspect
-from buildctl.supervisor.phases import load_config
+from buildctl.supervisor.phases import ConfigurationError, load_config
 from buildctl.supervisor.phaseview import documentation_detail, step_of
 from buildctl.supervisor.state import BuildState, StateStore
-from buildctl.supervisor.trust import TrustStore
+from buildctl.supervisor.trust import TrustError, TrustStore
 
+from . import cli
 from . import drafts as drafts_view
+from . import specialists_view
+
+
+class DraftTrustStore(TrustStore):
+    # Drafts check the snapshot's integrity and can use it after a kernel upgrade.
+    @staticmethod
+    def _verify_kernel(anchor: dict[str, Any]) -> None:
+        pass
 
 
 class Refused(Exception):
@@ -126,6 +135,18 @@ class Build:
             }.get(kind) or ("Review" if kind.startswith("debate") else step_of(kind))
         value["demo"] = self.demo
         value["plan"] = self.plan(self.trusted_sha(value))
+        if any(phase.get("specialists") for phase in value["phases"]) and value["config"]["source"] != "trusted snapshot":
+            try:
+                config = load_config(self.repo / "build.yaml")
+                self._plan_specialists(value["plan"], config, self._working_brief)
+            except ConfigurationError:
+                pass
+        state = self._phase_cost_state(value)
+        specialists_view.add_phase_evidence(value, self.repo, self.control_root, state.phase_cost_grants if state else {})
+        for phase in value["phases"]:
+            if phase.get("specialists") and phase["attempts"] and phase["number"] != value["state"]["current_phase"]:
+                phase["review"] = self.phase_review(phase["number"])
+        specialists_view.add_cost_grant(value, state)
         value["jobs"] = [self._job_view(job) for job in self.jobs[-8:]]
         value["drafts_waiting"] = drafts_view.waiting(self.control_root)
         return value
@@ -156,8 +177,47 @@ class Build:
             result = subprocess.run(["git", "-C", str(self.repo), "show", f"{sha}:{path}"],
                                     capture_output=True, text=True)
             return result.stdout if result.returncode == 0 else ""
-        return read_plan(show("docs/ROADMAP.md"), show("docs/DISCOVERY_DECISIONS.md"),
+        plan = read_plan(show("docs/ROADMAP.md"), show("docs/DISCOVERY_DECISIONS.md"),
                          show("docs/DISCOVERY_RISKS.md"), sha)
+        try:
+            config = json.loads(show("build.yaml"))
+        except ValueError:
+            return plan
+        self._plan_specialists(plan, config, show)
+        return plan
+
+    @staticmethod
+    def _plan_specialists(plan: dict[str, Any], config: Any, read_brief: Callable[[str], str]) -> None:
+        if not isinstance(config, dict) or not isinstance(config.get("specialists"), dict):
+            return
+        roster = []
+        for name, entry in config["specialists"].items():
+            if not isinstance(entry, dict) or not isinstance(entry.get("brief"), str):
+                continue
+            path = Path(entry["brief"])
+            if path.parts[:2] == ("prompts", "specialists") and len(path.parts) > 2 and ".." not in path.parts:
+                roster.append({**entry, "name": name, "brief_text": read_brief(str(path))})
+        if roster:
+            plan["specialists"] = roster
+
+    def _working_brief(self, path: str) -> str:
+        target = (self.repo / path).resolve()
+        if self.repo in target.parents:
+            try:
+                return target.read_text(errors="replace")
+            except OSError:
+                pass
+        return ""
+
+    def _phase_cost_state(self, model: dict[str, Any]) -> BuildState | None:
+        has_limit = "max_phase_cost_usd" in (model["config"]["limits"] or {})
+        if not has_limit and (model.get("escalation") or {}).get("code") != PHASE_COST_LIMIT:
+            return None
+        try:
+            state = StateStore(self.control_root).load()
+        except RuntimeError:
+            return None
+        return state if state.generation == model["state"]["generation"] else None
 
     def audit(self, after: int = 0, limit: int = 500) -> list[dict[str, Any]]:
         return audit_events(self.control_root, after, limit)
@@ -192,7 +252,7 @@ class Build:
 
     def drafts(self) -> dict[str, Any]:
         """Release drafts: every run, newest first, and the paid lever's conditions. Read-only."""
-        return drafts_view.view(self.control_root, inspect(self.repo, self.control_root))
+        return drafts_view.view(self.control_root, inspect(self.repo, self.control_root), self.repo)
 
     def draft_pull(self, action: str, *, draft: str = "", confirm: str = "", digest: str = "") -> Job:
         """Sign or discard a draft (records an event), or write a new run (paid, detached).
@@ -200,9 +260,9 @@ class Build:
         Approving is the operator's read of the draft, so it is signed: the console sends the digest it
         rendered, and the operator types its prefix. A draft rewritten since is refused, not approved."""
         if action in {"approve", "discard"}:
-            if not drafts_view.installed():
+            if not drafts_view.installed(self.repo):
                 raise Refused("buildctl-drafts is not installed in the console's Python")
-            known = {item["id"]: item for run in drafts_view.view(self.control_root, {})["runs"] for item in run["drafts"]}
+            known = {item["id"]: item for run in drafts_view.view(self.control_root, {}, self.repo)["runs"] for item in run["drafts"]}
             if draft not in known:
                 raise Refused("that draft isn't there anymore. Reload and try again.", 404)
             if action == "approve":
@@ -214,7 +274,7 @@ class Build:
             return self._run_drafts([action, draft], detached=False)
         if action != "make":
             raise Refused(f"unknown drafts action {action}", 400)
-        lever = drafts_view.lever(self.control_root, inspect(self.repo, self.control_root))
+        lever = drafts_view.lever(self.control_root, inspect(self.repo, self.control_root), self.repo)
         if not lever["enabled"]:
             raise Refused("not available yet: " + "; ".join(item["label"] for item in lever["conditions"] if not item["held"]))
         milestone = confirm.strip().lower()
@@ -230,7 +290,27 @@ class Build:
 
     def activity(self, phase: int, operation: str | None = None) -> dict[str, Any]:
         """What agents reported doing in a phase, and what buildctl saw. Read-only."""
-        return evidence_activity(self.control_root, phase, operation)
+        feed = evidence_activity(self.control_root, phase, operation)
+        labels = {}
+        for call in feed["operations"]:
+            kind = (call.get("operation") or "").partition(":")[2].partition(":")[0]
+            label = specialists_view.call_label(kind, [], [])
+            if not label:
+                continue
+            path = self.control_root / "records" / f"phase-{phase}" / (call["id"] + ".jsonl")
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                continue
+            header = _read_cached(str(path), stat.st_size, stat.st_mtime_ns)["header"]
+            assignment = header.get("assignment")
+            if assignment:
+                label = specialists_view.reviewer_name(assignment)
+            labels[call["id"]] = call["agent_label"] = label
+        for row in feed["rows"]:
+            if row["record"] in labels:
+                row["agent_label"] = labels[row["record"]]
+        return feed
 
     def activity_flags(self, phase: int) -> list[dict[str, Any]]:
         """Read the saved comparison for a phase that is no longer current."""
@@ -265,6 +345,8 @@ class Build:
     def pull(self, action: str, *, generation: int, confirm: str = "", operation: str | None = None,
              answer: str | None = None, text: str = "") -> Job:
         model = inspect(self.repo, self.control_root)
+        if action == "grant":
+            specialists_view.add_cost_grant(model, self._phase_cost_state(model))
         candidates = [lever for lever in model["levers"] if lever["action"] == action
                       and (operation is None or operation in lever["argv"])]
         if not candidates:
@@ -276,12 +358,17 @@ class Build:
             blocked = [item["label"] for item in lever["conditions"] if item["held"] is False]
             raise Refused("not available yet: " + "; ".join(blocked))
         expected = lever["confirm"]
-        if expected:
+        argv = list(lever["argv"])
+        if expected and expected["kind"] == "phase_cost":
+            amount = specialists_view.grant_amount(confirm)
+            if amount is None:
+                raise Refused("enter a dollar amount greater than zero", 422)
+            argv.append(str(amount))
+        elif expected:
             value = str(expected["value"])
             want = value[:expected["length"]] if expected["length"] else value
             if confirm.strip().lower() != want.lower():
                 raise Refused("what you typed doesn't match", 422)
-        argv = list(lever["argv"])
         if action == "decide":
             # The ruling is the operator's, so it travels with the pull rather than in the lever.
             if answer not in OPERATOR_ANSWERS:
@@ -294,10 +381,25 @@ class Build:
         return self._run(argv, detached=lever["detached"])
 
     def _command(self, argv: list[str], program: str = "buildctl") -> list[str]:
-        return [sys.executable, "-m", program, "--repo", str(self.repo), *argv]
+        return cli.command(self.repo, argv, program)
 
-    def _environment(self) -> dict[str, str]:
-        environment = dict(os.environ)
+    def _environment(self, argv: list[str], program: str) -> dict[str, str]:
+        credentials = set()
+        try:
+            if program == "buildctl" and argv[:1] == ["auth"]:
+                config = load_config(self.repo / "build.yaml")
+            elif program == "buildctl_drafts":
+                config = DraftTrustStore(self.repo, self.control_root).config()
+            else:
+                config = TrustStore(self.repo, self.control_root).config()
+            roles = config["roles"]
+            if program == "buildctl_drafts":
+                roles = {"reviewer": roles["reviewer"]}
+            credentials = {name for role in roles.values() for name in role.get("credential_env", [])}
+        except (ConfigurationError, TrustError, OSError, KeyError, ValueError):
+            # Let the CLI report a missing or invalid configuration.
+            pass
+        environment = cli.environment(credentials)
         environment["BUILDCTL_STATE_DIR"] = str(self.control_root)
         return environment
 
@@ -306,15 +408,16 @@ class Build:
         log_dir = Path(tempfile.gettempdir()) / "buildctl-ui"
         log_dir.mkdir(exist_ok=True, mode=0o700)
         log = log_dir / f"{identity}.log"
+        command = self._command(argv, program)
+        options = {"cwd": cli.working_directory(self.repo), "env": self._environment(argv, program)}
         if detached:
             # A new session: the run outlives the console, and closing the console never signals it.
             with log.open("w") as stream:
-                process = subprocess.Popen(self._command(argv, program), stdout=stream, stderr=subprocess.STDOUT,
-                                           stdin=subprocess.DEVNULL, env=self._environment(), start_new_session=True)
+                process = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT,
+                                           stdin=subprocess.DEVNULL, start_new_session=True, **options)
             job = Job(identity, argv, process.pid, str(log), time.time(), True, program=program)
         else:
-            result = subprocess.run(self._command(argv, program), text=True, capture_output=True, env=self._environment(),
-                                    timeout=600)
+            result = subprocess.run(command, text=True, capture_output=True, timeout=600, **options)
             output = (result.stdout + result.stderr).strip()
             log.write_text(output)
             job = Job(identity, argv, 0, str(log), time.time(), False, result.returncode, output, program=program)

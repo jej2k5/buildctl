@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from . import __version__
+from .amendment import build_view, read_handoffs, require_current
 from .check import check
 from .record import CONFIDENCE, Identity, RecordError, Session
 from .render import digest, read_proposal, render, write_proposal
@@ -79,6 +80,10 @@ class Server:
             Tool("get_session", "The whole record: thesis, decisions, open questions, phases with their numbers, "
                  "milestones, reviews and accepted risks, plus the proposal digest. Call this first to resume.",
                  _schema(), lambda: self._session_view(), mutates=False),
+            Tool("read_trusted_roadmap", "Read the pinned build.yaml for an amendment session.",
+                 _schema(), lambda: self._amendment_data(include_handoffs=False), mutates=False),
+            Tool("read_handoffs", "Read the handoffs for completed phases, including known debt and next actions.",
+                 _schema(), lambda: self._amendment_data(include_handoffs=True), mutates=False),
             Tool("set_thesis", "Who the product is for and what success means, in a sentence a test could check.",
                  _schema({"text": _TEXT}, ("text",)), lambda text: s.set_thesis(text, me)),
             Tool("add_principle", "An invariant every phase must keep. Returns its id (P-n).",
@@ -109,6 +114,19 @@ class Server:
                  lambda name, objective, implements, acceptance, details="", position=None, outcome="": s.propose_phase(
                      name, objective, me, implements=implements, acceptance=acceptance, details=details,
                      position=position, outcome=outcome)),
+            Tool("propose_specialist", "Add a specialist or replace its fields by using the same name. "
+                 "The brief is Markdown. Tie the reason to the repository.",
+                 _schema({"name": _TEXT, "paths": _IDS, "skills": _IDS, "reviewer_only": {"type": "boolean"},
+                          "reason": _TEXT, "brief": _TEXT},
+                         ("name", "paths", "skills", "reviewer_only", "reason", "brief")),
+                 lambda **entry: s.propose_specialist(**entry, by=me)),
+            Tool("remove_specialist", "Remove a specialist from the roster and from every phase that picks it.",
+                 _schema({"name": _TEXT}, ("name",)), lambda name: s.remove_specialist(name, me)),
+            Tool("set_phase_specialists", "Replace a phase's specialist picks. Give each pick a reason tied "
+                 "to the phase. Pass an empty list to clear the picks.",
+                 _schema({"phase_id": _TEXT, "picks": {"type": "array", "items": _schema(
+                     {"name": _TEXT, "reason": _TEXT}, ("name", "reason"))}}, ("phase_id", "picks")),
+                 lambda phase_id, picks: s.set_phase_specialists(phase_id, picks, me)),
             Tool("revise_phase", "Change a phase's name, objective, details, implements or acceptance. Acceptance "
                  "fields you leave out are kept; null clears one.",
                  _schema({"phase_id": _TEXT, "changes": {"type": "object", "properties": {
@@ -142,6 +160,17 @@ class Server:
                  _schema({"target": _TEXT, "reason": _TEXT}, ("target", "reason")),
                  lambda target, reason: s.accept_risk(target, reason, me), operator=True),
         ]
+
+    def _amendment_data(self, *, include_handoffs: bool) -> dict[str, Any]:
+        amendment = self.session.state().amendment
+        if not amendment:
+            raise RecordError("Start an amendment session with buildctl-discover start --amend.")
+        with build_view(self.repo) as current:
+            require_current(amendment, *current)
+            if include_handoffs:
+                return {"phases": read_handoffs(self.repo, amendment)}
+            return {"commit": amendment["commit"], "build.yaml": amendment["roadmap"],
+                    "completed_phases": amendment["completed"]}
 
     def _session_view(self) -> dict[str, Any]:
         state = self.session.state()
@@ -189,6 +218,10 @@ class Server:
             if params.get("name") != "discovery_interview":
                 return self._error(ident, INVALID_PARAMS, f"unknown prompt: {params.get('name')}")
             guide = resources.files("buildctl_discover").joinpath("protocol/interview.md").read_text()
+            templates = resources.files("buildctl_discover").joinpath("protocol", "specialists")
+            guide += "\n## Specialist brief templates\n\n" + "\n".join(
+                templates.joinpath(f"{name}.md").read_text(encoding="utf-8")
+                for name in ("frontend", "data", "security", "tests"))
             return self._result(ident, {"description": "How to run a discovery interview",
                                         "messages": [{"role": "user", "content": {"type": "text", "text": guide}}]})
         return self._error(ident, METHOD_NOT_FOUND, f"unknown method: {method}")

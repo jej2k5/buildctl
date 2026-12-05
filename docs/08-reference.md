@@ -17,7 +17,7 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `resume` | Allow it again. |
 | `approve --nonce <n>` | Approve the pending checkpoint. The nonce comes from `status`. |
 | `debate decide --nonce <n> --answer <answer>` | Settle a debate the agents could not, at [DEBATE_AWAITING_DECISION](#DEBATE_AWAITING_DECISION), or one an interactive arbiter left for you, at [DEBATE_REQUIRES_HUMAN](#DEBATE_REQUIRES_HUMAN). The answer is `finding-stands`, `code-stands` or `own`; `--text` carries your ruling (required for `own`) or a note. The nonce comes from `status`. The next `start` resumes the same attempt. |
-| `retry` | Try again after an ordinary failure. Starts a fresh attempt. `--authorize-extra-attempt --nonce <n>` buys exactly one more pass past an exhausted ceiling. At a checkpoint the repository has moved under, it reissues the checkpoint for the current tree instead; see [CHECKPOINT_REQUIRED](#CHECKPOINT_REQUIRED). |
+| `retry` | Try again after an ordinary failure. Starts a fresh attempt. `--authorize-extra-attempt --nonce <n>` buys exactly one more pass past an exhausted ceiling. Use `--extra-phase-cost-usd <amount> --nonce <n>` at [PHASE_COST_LIMIT](#PHASE_COST_LIMIT). At a checkpoint the repository has moved under, it reissues the checkpoint for the current tree instead; see [CHECKPOINT_REQUIRED](#CHECKPOINT_REQUIRED). |
 | `reconcile --operation <id> --action <action>` | Settle an agent call whose outcome is unknown. The action is `accept-output` (keep what it left) or `authorize-retry` (discard it and pay for a new call). |
 | `reject --phase <n> --confirm <n>` | Discard a committed phase that has not merged, such as one waiting at a `merge_policy: human` checkpoint. Its branch is renamed `build/phase-<n>-rejected-<attempt>`, not deleted, so its receipt stays verifiable. The next run builds a fresh attempt from the integration branch. `--reason` goes in the audit log. Refused once the phase is on the integration branch; use `reopen` then. |
 | `reopen --phase <n> --confirm <n>` | Take a completed phase back so a fresh attempt redoes it, for a phase recorded as done that was not. Nothing is reverted: the next attempt starts from the integration branch. Refused while later phases are complete or the build is not idle. |
@@ -29,10 +29,11 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `skills status` | Each declared skill, and whether its recorded source has changed since it was copied in. |
 | `skills sync <name>` | Copy a skill in again from its recorded source. Commit and `trust init` to use it. |
 | `bootstrap` | Create the build state. Requires fresh isolation conformance. |
-| `validate` | Check `build.yaml`. |
-| `inspect` | The full read model as one JSON document: state, phases, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |
+| `validate` | Check `build.yaml` and list each phase's specialist picks when a roster is configured. |
+| `inspect` | The full read model as one JSON document: state, phases and their specialist picks, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |
 | `audit --after <seq>` | Audit events after a sequence number, as JSON. `--limit` caps how many. `--request <id>` keeps only the events that request caused. |
 | `request show <id>` | What became of a `--request-id` request: `accepted`, or `terminal` with its outcome. Exits 1 with `not_accepted` if it never landed. Read-only; needs no trust. |
+| `costs` | Show call counts, flat reservations, reported dollars and tokens by phase, with totals. |
 | `evidence show <commit>` | Print a commit's receipt: every attempt, each agent call and its actions. Works on any clone with the branch. |
 | `evidence verify <commit>` | Check a commit's receipt on any clone: no sandbox, trust or state needed. Reports `verified`, `verified_with_flags`, `verified_by_tree`, `no_receipt` or `failed`, and what it did not prove. `--records <dir>` also checks full records against their hashes. |
 | `evidence prune --phase <n> --confirm <n>` | Delete a phase's full records. Its receipt stays, but its hashes then show only that a record existed. Nothing prunes automatically. |
@@ -63,8 +64,14 @@ Accepted with no terminal record means the command is still running, or was inte
 | `limits.max_review_file_bytes` | Largest changed text file the reviewer is shown whole. Optional, defaults to 100000, and must be at least 1000. A larger edit can reach review as a diff within the same limit. Declared generated files that match at the gate are exempt. See [UNREVIEWABLE_DELTA](#UNREVIEWABLE_DELTA). |
 | `limits.max_phase_minutes` | Wall-clock limit for one attempt, before [PHASE_DEADLINE_EXCEEDED](#PHASE_DEADLINE_EXCEEDED). |
 | `limits.max_daily_cost_usd` | The daily budget, in UTC days. |
+| `limits.max_phase_cost_usd` | Optional dollar cap per phase across all attempts. Counts reservations and top-ups. Omit it to run without a phase cost cap. |
 | `limits.max_consecutive_failures` | Stops in a row before [MAX_CONSECUTIVE_FAILURES_EXHAUSTED](#MAX_CONSECUTIVE_FAILURES_EXHAUSTED). |
+| `limits.max_specialists_per_phase` | Maximum number of specialist picks per phase. Defaults to 6. Use 0 to disallow picks. |
 | `operation_cost_usd` | Estimated cost of each paid call (`implementation`, `review`, `remediation`, `debate`, `debate_turn` when the arbiter's mode is `debate`, and `documentation` and `documentation_remediation` when documentation is on), reserved before the call runs. |
+| `operation_cost_usd.review_specialist` | Estimate for one specialist review. Required to run a phase that picks specialists. Buildctl reserves every review in the round before starting any of them. |
+| `operation_cost_usd.review_combine` | Estimate for the combining review. Required to run a phase that picks specialists. Buildctl reserves it with the other review costs. |
+| `roles.reviewer.disable_prompt_cache` | Set to `true` to disable Claude Code prompt caching for one-shot reviews. Defaults to `false` and lets the CLI use its usual cache behavior. Validation refuses `true` with other review CLIs. [Claude Code environment variables](https://code.claude.com/docs/en/env-vars) |
+| `operation_cost_usd.implement_brief` | Estimate for one specialist brief. Required when a phase picks a specialist whose `reviewer_only` is false. |
 | `documentation.mode` | `off` (the default, and the same as leaving the section out), `optional` or `required`. See [Documentation](#documentation). |
 | `documentation.paths` | The files the documenter may change: exact paths, prefixes ending in `/`, or globs such as `docs/**`. Required when on. They join every phase's allowed paths. Governed files inside them stay read-only; paths that reach `build.yaml`, `prompts/` or `templates/` are refused. |
 | `documentation.changelog` | Optional. The changelog file, inside the documentation paths. A user-visible change needs a new entry under the unreleased heading. |
@@ -86,6 +93,12 @@ Accepted with no terminal record means the command is still running, or was inte
 | `skills.<name>.path` | A skill folder in the repository, holding a `SKILL.md` whose front matter has `name: <name>` and a description. Default `skills/<name>`. Declared folders are governed: `trust init` pins their exact bytes and agents cannot change them. See [Skills](#skills). |
 | `roles.*.skills` | Skills that role's agent gets on every call, for the implementer, reviewer or documenter. The reviewer gets only skills listed for it. A documenter left out of `roles` takes the implementer's list. Supported for `claude` and `codex` commands. |
 | `phases[].skills` | Extra skills for one phase, by role: `{"implementer": [...], "reviewer": [...], "documenter": [...]}`. |
+| `specialists` | Optional roster keyed by specialist name. `trust init` pins the roster and its brief files. |
+| `specialists.<name>.paths` | The paths the specialist covers. Uses the same exact paths, directory prefixes and globs as `allowed_paths`. |
+| `specialists.<name>.brief` | A file under `prompts/specialists/`. |
+| `specialists.<name>.skills` | List of declared skill names. Defaults to an empty list. |
+| `specialists.<name>.reviewer_only` | Set to `true` for a specialist that only reviews. Defaults to `false`. |
+| `specialists.<name>.reason` | Why the project needs this specialist. |
 | `governance_documents` | Files beyond the fixed governed set that `trust init` pins and agents may not modify. Required; may be `[]`. |
 | `generated` | Optional list of generated files and their commands. See [Generated files](#generated-files). |
 | `git.remote` | The remote phase branches are pushed to when `push` is on. |
@@ -119,6 +132,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `phase_defaults.allowed_paths` | The only paths a phase may change. |
 | `phases` | The ordered list of phases, each with `number`, `name` and `prompt`. |
 | `phases[].acceptance` | Per-phase overrides of any `phase_defaults` key. |
+| `phases[].specialists` | Optional list of picks. Each pick has a roster `name` and a non-empty `reason` for using that specialist in the phase. |
 | `phases[].documentation` | `false` skips the documentation step for that phase, for test-only or tooling changes. Default `true`. |
 
 ### Generated files {#generated-files}

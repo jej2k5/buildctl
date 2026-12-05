@@ -64,6 +64,31 @@ Three optional parts are left out. A phase may set `"documentation": false` to s
 
 The example is a macOS config. On Linux, set each role's `auth_mode` to `environment` and name its API key in `credential_env`: `host_cli` is refused there. See [Running on Linux](#linux).
 
+### Picking specialists during discovery {#discovery-specialists}
+
+The discovery interview reads your repository and proposes specialists for the work it finds. Each phase can pick specialists from that roster and give a reason for each pick. Open the proposal directory from `buildctl-discover status` to review the roster and picks in `build.yaml`, the briefs in `prompts/specialists/`, and the estimates in `docs/ROADMAP.md`.
+
+The estimate adds one review per pick, one combining review, and one implementer brief per pick that also advises the implementer. It counts these calls on top of the ordinary review and excludes retries. Set the rates in the base passed to `buildctl-discover start --base` using `operation_cost_usd.review_specialist`, `operation_cost_usd.review_combine`, and `operation_cost_usd.implement_brief` as needed.
+
+When you finalize, discovery writes the roster, picks, and briefs with the rest of the proposal. Commit and pin the result through the usual workflow.
+
+### Amending a pinned roadmap {#discovery-amendment}
+
+Open an amendment while the build is idle, paused, or waiting at a checkpoint.
+
+```sh
+buildctl-discover --session specialists start --amend
+buildctl-discover --session specialists serve
+```
+
+If the pinned roadmap has no specialist rates, pass `--specialist-costs REVIEW COMBINE BRIEF` to `start`. Enter the three charges in US dollars for one specialist review, one combining review, and one implementer brief.
+
+The interview can call `read_trusted_roadmap` to read the pinned `build.yaml` and `read_handoffs` to see the known debt and next actions from completed phases. Use `get_session` to find the phase IDs. The interview can update the roster and briefs, change picks and other details for phases that have yet to run, and append phases. A phase that has already started is read-only. The amendment keeps the existing phase numbers, milestones, and checkpoints.
+
+Run the roadmap review and `buildctl-discover --session specialists check` as usual. Get the proposal digest from `buildctl-discover --session specialists status`. Run `buildctl-discover --session specialists finalize --confirm <digest-prefix>` with at least eight characters. Finalize writes the proposal and prints a diff against the pin. Review the diff, commit the files, and run `buildctl trust init` with the new commit. If build progress or the pin changes during discovery, start a new amendment session.
+
+`buildctl-discover check` blocks unknown picks, picks without a reason, phases over `limits.max_specialists_per_phase`, and unused roster entries. The roadmap reviewer flags briefs that try to loosen rules as HIGH. It also raises a finding when a phase can touch authentication, the sandbox, secrets, networking or governance code and picks no security specialist. The draft session view shows the check failures and blocking review findings.
+
 ### Swapping the roles {#swap-roles}
 
 Either CLI can build and either can review. Swap them when one has hit its usage limit, or when you want the other program's judgment on the code. What each program needs depends on the program, not the role:

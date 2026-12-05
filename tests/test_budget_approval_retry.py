@@ -47,9 +47,10 @@ class BudgetApprovalRetryTests(unittest.TestCase):
         self.assertNotEqual(requirement.checkpoint,"mvp_completion")
 
     def test_all_paid_operation_costs_use_canonical_keys(self):
-        config={"operation_cost_usd":{"implementation":1,"review":2,"remediation":3,"debate":4,"debate_turn":5,
+        config={"operation_cost_usd":{"implementation":1,"implement_brief":10,"review":2,"review_specialist":8,"review_combine":9,
+                                      "remediation":3,"debate":4,"debate_turn":5,
                                       "documentation":6,"documentation_remediation":7}}
-        self.assertEqual([configured_cost(config,item) for item in PaidOperation],[1,2,3,4,5,6,7])
+        self.assertEqual([configured_cost(config,item) for item in PaidOperation],[1,10,2,8,9,3,4,5,6,7])
 
     def test_missing_or_unknown_cost_fails_closed(self):
         with self.assertRaises(LimitExceeded): configured_cost({},PaidOperation.REVIEW)

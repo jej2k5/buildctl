@@ -156,6 +156,7 @@ p { margin: 0; }
 .rail-foot { margin-top: auto; padding: var(--s3); color: var(--ink-3); font-size: var(--t-xs); line-height: 1.5; overflow-wrap: anywhere; }
 
 /* Main */
+.checkout-warning { border: 1px solid var(--caution); color: var(--caution-ink); padding: var(--s3); }
 main { grid-area: main; padding: var(--s5) var(--s6) var(--s7); min-width: 0; outline: none; }
 .loading { padding: var(--s7) 0; color: var(--ink-3); }
 .view-head { display: flex; align-items: baseline; gap: var(--s4); margin-bottom: var(--s4); flex-wrap: wrap; }

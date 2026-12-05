@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
 from . import generated
-from .isolation import IsolationBackend, IsolationContext, sanitized_environment
+from .isolation import IsolationBackend, IsolationContext, role_temp_dir, sanitized_environment
 from .safety import contains_secret, ensure_safe_relative, redact, suppress_ephemeral_artifacts
 
 
@@ -313,20 +313,22 @@ class MechanicalGates:
         context = IsolationContext("provision", project, self.control_root, self.authoritative_repo,
                                    output_dir=None, home_dir=home, network_allowed=True,
                                    host_home=Path.home())
-        env = sanitized_environment("provision", home=home)
         # Empty config files of our own: the operator's .npmrc (registries, tokens) never applies.
         (home / "npmrc-user").write_text(""); (home / "npmrc-global").write_text("")
-        env.update({"npm_config_userconfig": str(home / "npmrc-user"),
-                    "npm_config_globalconfig": str(home / "npmrc-global"),
-                    "npm_config_cache": str(home / ".npm"), "npm_config_update_notifier": "false",
-                    "npm_config_fund": "false", "npm_config_audit": "false", "CI": "1"})
+        npm_env = {"npm_config_userconfig": str(home / "npmrc-user"),
+                   "npm_config_globalconfig": str(home / "npmrc-global"),
+                   "npm_config_cache": str(home / ".npm"), "npm_config_update_notifier": "false",
+                   "npm_config_fund": "false", "npm_config_audit": "false", "CI": "1"}
         steps = [[tools["{npm}"], "ci", "--no-audit", "--no-fund", "--loglevel=error"]]
         if schema_bytes:
             steps.append([str(project / NODE_MODULES / ".bin" / "prisma"), "generate",
                           "--schema", str(project / "prisma" / "schema.prisma")])
         for argv in steps:
-            completed = self.runner(self.backend.command(argv, context), cwd=project, text=True,
-                                    capture_output=True, env=env, timeout=PROVISION_TIMEOUT)
+            with role_temp_dir(context, phase_workspace=self.workspace) as launch_context:
+                env = sanitized_environment("provision", home=home, temp_dir=launch_context.temp_dir)
+                env.update(npm_env)
+                completed = self.runner(self.backend.command(argv, launch_context), cwd=project, text=True,
+                                        capture_output=True, env=env, timeout=PROVISION_TIMEOUT)
             if completed.returncode:
                 detail = (completed.stderr or "").strip() or (completed.stdout or "").strip()
                 raise ProvisioningError(f"{' '.join(Path(argv[0]).name.split()) } {argv[1]} failed: "
@@ -451,21 +453,23 @@ class MechanicalGates:
         context = IsolationContext("gate", workspace, self.control_root, self.authoritative_repo,
                                    output_dir=runtime, home_dir=home, network_allowed=False,
                                    host_home=Path.home(), source_workspace=source_workspace)
-        command = self.backend.command(resolved, context)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return {**result, "output": "TIMEOUT"}
-        env = suppress_ephemeral_artifacts(sanitized_environment("gate", home=home))
-        if source_workspace is not None:
-            env["PYTHONPATH"] = str(workspace / "src")
-        try:
-            completed = self._capture_command(command, workspace, runtime, max(0.01, remaining), env)
-        except subprocess.TimeoutExpired:
-            return {**result, "output": "TIMEOUT"}
-        except OSError as exc:
-            if source_workspace is None:
-                raise
-            return {**result, "output": redact(str(exc), limit=1600)}
+        with role_temp_dir(context) as launch_context:
+            command = self.backend.command(resolved, launch_context)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {**result, "output": "TIMEOUT"}
+            env = suppress_ephemeral_artifacts(sanitized_environment("gate", home=home,
+                                                                   temp_dir=launch_context.temp_dir))
+            if source_workspace is not None:
+                env["PYTHONPATH"] = str(workspace / "src")
+            try:
+                completed = self._capture_command(command, workspace, runtime, max(0.01, remaining), env)
+            except subprocess.TimeoutExpired:
+                return {**result, "output": "TIMEOUT"}
+            except OSError as exc:
+                if source_workspace is None:
+                    raise
+                return {**result, "output": redact(str(exc), limit=1600)}
         raw = completed.stdout + completed.stderr
         if contains_secret(raw):
             return {**result, "output": "[REDACTED: secret-like output]"}

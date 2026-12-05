@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .safety import matches_secret_pattern, redact
+from .usage import reported_usage
 
 EVIDENCE_BRANCH = "buildctl/evidence"
 EVIDENCE_REF = f"refs/heads/{EVIDENCE_BRANCH}"
@@ -246,7 +247,8 @@ class ClaudeAdapter(StreamAdapter):
         if kind == "result":
             self.final_seen = True
             self.result_text = event.get("result") if isinstance(event.get("result"), str) else None
-            self.usage = dict(event.get("usage") or {})
+            usage = event.get("usage")
+            self.usage = dict(usage) if isinstance(usage, dict) else {}
             if isinstance(event.get("total_cost_usd"), (int, float)):
                 self.usage["reported_cost_usd"] = event["total_cost_usd"]
             if event.get("is_error"):
@@ -339,6 +341,7 @@ class EvidenceStore:
     control_root: Path
     operation: tuple[str, int, int] | None = None
     closed: list[dict[str, Any]] = field(default_factory=list)
+    assignment: str | None = None
 
     @property
     def directory(self) -> Path:
@@ -365,6 +368,7 @@ class EvidenceStore:
                 "cli": adapter_for(command).name, "binary_sha256": binary_sha,
                 "prompt_sha256": digest(prompt.encode()), "command": command,
                 "workspace": str(workspace.resolve()), "started_at": now(),
+                **({"assignment": self.assignment} if self.assignment is not None else {}),
                 # The pinned skills this call was offered, each with a digest of its files.
                 **({"skills": skills} if skills else {})})
             cleaned = redact(prompt, limit=len(prompt))
@@ -444,7 +448,8 @@ def _clean_line(stream: str, line: str, labelled: dict[str, str]) -> tuple[str, 
 
 
 def stream_process(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float, record: AgentRecord,
-                   adapter: StreamAdapter, labelled: dict[str, str], stdin: Any = subprocess.DEVNULL) -> StreamResult:
+                   adapter: StreamAdapter, labelled: dict[str, str], stdin: Any = subprocess.DEVNULL,
+                   on_started: Callable[[], None] | None = None) -> StreamResult:
     """Run an agent, writing each line to its record as it arrives.
 
     Any failure to record kills the agent: paying for work nobody can later see is the outcome
@@ -453,6 +458,8 @@ def stream_process(command: list[str], *, cwd: Path, env: dict[str, str], timeou
     """
     process = subprocess.Popen(command, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, start_new_session=True)
+    if on_started is not None:
+        on_started()
     lines: "queue.Queue[tuple[str, str | None]]" = queue.Queue(maxsize=4096)
     readers = [threading.Thread(target=_reader, args=(stream, name, lines), daemon=True)
                for stream, name in ((process.stdout, "stdout"), (process.stderr, "stderr"))]
@@ -540,6 +547,14 @@ def read_record(path: Path) -> dict[str, Any]:
     return {"path": path, "rows": rows, "header": header, "footer": footer, "problem": problem, "head": previous}
 
 
+def usage_of(record: dict[str, Any]) -> StreamAdapter:
+    adapter = adapter_for(record["header"].get("command") or [""])
+    for row in record["rows"]:
+        if row["stream"] == "stdout":
+            adapter.feed(row["text"])
+    return adapter
+
+
 def actions_of(record: dict[str, Any]) -> list[dict[str, Any]]:
     """The agent-reported rows in a record, each carrying the record line it came from."""
     command = record["header"].get("command") or [""]
@@ -593,7 +608,8 @@ def discrepancies(records: list[dict[str, Any]], changed: tuple[str, ...] | list
     # so counting its account against the change would flag every debate.
     # The documenter writes the same workspace, so its edits count as reported changes too.
     implementers = [record for record in records if record["header"].get("role") in {"implementer", "documenter"}
-                    and not is_debate_turn(record["header"].get("operation"))]
+                    and not is_debate_turn(record["header"].get("operation"))
+                    and ":implement-brief-" not in (record["header"].get("operation") or "")]
     actions = [action for record in implementers for action in actions_of(record)]
     written = {action["target"] for action in actions if action["kind"] == "edit"}
     commands = any(action["kind"] == "ran" for action in actions)
@@ -618,20 +634,30 @@ def discrepancies(records: list[dict[str, Any]], changed: tuple[str, ...] | list
     return flags
 
 
-def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool) -> list[dict[str, Any]]:
+def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool, attempt: int) -> list[dict[str, Any]]:
     entries = []
     for path in sorted((control_root / "artifacts" / f"phase-{phase}").glob("*.json")):
         name = path.name
+        if name.startswith("REVIEW_ROUTING-") and not name.startswith(f"REVIEW_ROUTING-{attempt}-"):
+            continue
+        if any(name.startswith(prefix) and not name.startswith(f"{prefix}{attempt}-")
+               for prefix in ("REVIEW_ASSIGNMENT-", "REVIEW_COMBINE-", "IMPLEMENT_BRIEF-")):
+            continue
         kind = next((label for prefix, label in (("GATE_RESULT", "gate"), ("REVIEW_RESULT", "review"),
+                                                 ("REVIEW_ASSIGNMENT-", "review_assignment"),
+                                                 ("REVIEW_COMBINE-", "review_combine"),
+                                                 ("REVIEW_ROUTING-", "review_routing"),
                                                  ("DEBATE_DECISION", "operator_decision"),
                                                  ("DEBATE_TURN", "debate_turn"), ("DEBATE_", "debate"),
                                                  ("PHASE_RESULT", "implementer_result"),
+                                                 ("IMPLEMENT_BRIEF-", "implement_brief"),
                                                  ("DOC_GATE_RESULT", "doc_gate"), ("DOC_RESULT", "documentation_result"))
                      if name.startswith(prefix)), None)
         if kind is None:
             continue
         entry = {"file": name, "kind": kind, "sha256": digest(path.read_bytes()),
-                 "source": {"gate": "observed", "doc_gate": "observed", "operator_decision": "operator",
+                 "source": {"gate": "observed", "doc_gate": "observed", "review_routing": "observed",
+                            "operator_decision": "operator",
                             "debate": "human_run" if interactive_debate else "agent_reported"}
                  .get(kind, "agent_reported")}
         try:
@@ -649,8 +675,16 @@ def _artifact_entries(control_root: Path, phase: int, interactive_debate: bool) 
                 entry["rebuilt_and_matched"] = matches
         if kind == "documentation_result":
             entry["status"] = value.get("status")
-        if kind == "review":
+        if kind == "implement_brief":
+            entry.update({key: value[key] for key in ("specialist", "truncated") if key in value})
+        if kind in {"review", "review_assignment", "review_combine"}:
             entry["verdict"] = value.get("verdict")
+        if kind == "review" and "merges" in value:
+            entry["merges"] = value["merges"]
+        if kind == "review_routing":
+            entry.update({key: value[key] for key in ("attempt", "review", "delta_id", "routing",
+                                                       "review_estimate_usd", "assignments")
+                          if key in value})
         entries.append(entry)
     return entries
 
@@ -675,6 +709,7 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
             target, redacted = scrub(str(action["target"])[:TARGET_LIMIT], secrets)
             actions.append({"seq": action["seq"], "at": action["at"], "kind": action["kind"], "target": target,
                             "exit_code": action.get("exit_code"), "source": action["source"], "redacted": redacted})
+        adapter = usage_of(record)
         attempts.setdefault(header.get("attempt", 0), []).append({
             "operation": header.get("operation"), "role": header.get("role"), "cli": header.get("cli"),
             "binary_sha256": header.get("binary_sha256"), "prompt_sha256": header.get("prompt_sha256"),
@@ -684,12 +719,14 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
             "record_file": record["path"].name, "record_sha256": digest(record["path"].read_bytes()),
             "record_lines": len(record["rows"]), "unparsed_events": (footer or {}).get("unparsed_events", 0),
             "ledger_usd": charged.get(header.get("operation")), "actions": actions,
+            "reported_usage": reported_usage(adapter.name, adapter.usage),
+            **({"assignment": header["assignment"]} if "assignment" in header else {}),
             **({"skills": header["skills"]} if header.get("skills") else {})})
     interactive = config.get("roles", {}).get("arbiter", {}).get("mode") == "interactive"
     return {"schema_version": MANIFEST_SCHEMA, "phase": phase, "code_commit": code_commit, "tree_hash": tree_hash,
             "base_sha": base_sha, "governance_sha": governance_sha, "previous_manifest_sha256": previous,
             "attempts": [{"attempt": number, "operations": operations} for number, operations in sorted(attempts.items())],
-            "artifacts": _artifact_entries(control_root, phase, interactive), "flags": flags, "signatures": []}
+            "artifacts": _artifact_entries(control_root, phase, interactive, attempt), "flags": flags, "signatures": []}
 
 
 def _trailers(message: str) -> dict[str, str]:
@@ -880,10 +917,7 @@ def activity(control_root: Path, phase: int, operation: str | None = None) -> di
         header, footer = record["header"], record["footer"]
         identity = path.stem
         actions = actions_of(record)
-        adapter = adapter_for(header.get("command") or [""])
-        for row in record["rows"]:
-            if row["stream"] == "stdout":
-                adapter.feed(row["text"])
+        adapter = usage_of(record)
         operations.append({
             "id": identity, "operation": header.get("operation"), "role": header.get("role"), "cli": header.get("cli"),
             "attempt": header.get("attempt"), "started_at": header.get("started_at"),
