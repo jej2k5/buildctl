@@ -410,9 +410,41 @@ class ActivityRecord(ReadOnlyPane):
         super().__init__(ACTIVITY_WORDS["record"], text)
 
 
+def cost_cells(group: dict[str, Any] | None) -> tuple[str, str]:
+    if group is None:
+        return "unavailable", "unavailable"
+    flat = group.get("flat_usd")
+    flat_text = f"${flat:.2f}" if flat is not None else "not reported"
+    if not group["calls"]:
+        flat_text = "$0.00"
+    reported = group.get("reported_usd")
+    if reported is None:
+        return flat_text, "not reported"
+    partial = " (partial)" if group["missing_reported_dollars"] else ""
+    return flat_text, f"${reported:.2f}{partial}"
+
+
+def cost_line(group: dict[str, Any] | None) -> str:
+    flat, reported = cost_cells(group)
+    return f"Flat {flat} · Reported {reported}"
+
+
+def cost_totals(report: dict[str, Any] | None) -> str:
+    if report is None:
+        return "Cost totals unavailable"
+    total = cost_line(report["total"])
+    if report["today"] is not None:
+        total += "\nToday (UTC) · " + cost_line(report["today"])
+    return total
+
+
+def cost_notices(report: dict[str, Any] | None) -> list[str]:
+    return [f"{glyph('caution')} {escape(notice)}" for notice in (report or {}).get("notices", [])]
+
+
 def spending_text(phase: dict[str, Any] | None) -> str:
     spending = (phase or {}).get("spending", {})
-    labels = {"total": "Phase total", "limit": "Limit", "left": "Left", "granted": "Approved extra"}
+    labels = {"total": "Phase budget used", "limit": "Limit", "left": "Left", "granted": "Approved extra"}
     return " · ".join(f"{labels[key]} {value}" for key, value in spending.items())
 
 
@@ -486,6 +518,7 @@ class BuildctlTUI(App[None]):
                 yield VerticalScroll(id="stop-view")
             with TabPane("Phases", id="phases-tab"):
                 with VerticalScroll():
+                    yield Static("", id="phase-cost-totals")
                     yield DataTable(id="phases", cursor_type="row", zebra_stripes=False)
                     yield Static("", id="phase-detail")
                     yield Static(ACTIVITY_WORDS["title"], classes="h2")
@@ -521,7 +554,7 @@ class BuildctlTUI(App[None]):
         if (phases is None or activity is None or files is None
                 or heading is None or docs is None or ledger is None):
             return
-        phases.add_columns("#", " ", "Phase", "Attempts", "Reviews", "Fixes", "Debates", "Cost", "Merge")
+        phases.add_columns("#", " ", "Phase", "Attempts", "Reviews", "Fixes", "Debates", "Flat", "Reported", "Merge")
         for label, width in zip(ACTIVITY_WORDS["columns"], ACTIVITY_WIDTHS):
             activity.add_column(label, width=width)
         activity.display = False
@@ -577,7 +610,7 @@ class BuildctlTUI(App[None]):
         iso = m["isolation"]
         facts.update(
             ("[b]╌DEMO╌[/]  " if m.get("demo") else "") +
-            f"${m['budget']['spent_today']:.2f} of ${m['budget']['limit']:.2f} today   "
+            f"Budget ${m['budget']['spent_today']:.2f} of ${m['budget']['limit']:.2f} today   "
             f"{glyph('clear' if iso['fresh'] else 'caution')} sandbox {ago(iso['verified_at'])}   "
             f"{glyph('clear' if m['trust']['ok'] else 'danger')} pinned {escape((m['trust'].get('governance_sha') or 'none')[:8])}   "
             f"lock {'pid ' + str(m['lock']['pid']) if m['lock']['held'] else 'free'}")
@@ -668,6 +701,13 @@ class BuildctlTUI(App[None]):
             number = m["state"]["current_phase"]
         current = next((p for p in m["phases"] if p["number"] == number), None)
         widgets.append(ProgressTrack(current, m))
+        widgets.append(Static("Spend by phase", classes="h2"))
+        report = m.get("cost_report")
+        widgets.append(Static(cost_totals(report)))
+        widgets.extend(Static(notice, classes="caution") for notice in cost_notices(report))
+        if report:
+            for phase, group in report["phases"].items():
+                widgets.append(Static(f"Phase {phase} · {cost_line(group)}"))
         widgets.append(Static("What you can do  [dim]each action unlocks only when everything under it is true[/dim]", classes="h2"))
         widgets.extend(self.release_check_line(m))
         widgets.extend(self.lever_widgets(m, PRIMARY, always=("start", "recover")))
@@ -686,7 +726,7 @@ class BuildctlTUI(App[None]):
         if not compact and e.get("detail"):
             text += f"\n\n[dim]{escape(e['detail'])}[/dim]"
         if e["code"] == "PHASE_COST_LIMIT" and (spending := spending_text(phase)):
-            text += f"\n{escape(spending)}"
+            text += f"\n{cost_line((phase or {}).get('cost_summary'))}\n{escape(spending)}"
         if compact:
             text += "\n[dim]Press 3 for what happened and what you can do.[/dim]"
         return Static(text, id="stop", classes=aspect)
@@ -761,13 +801,16 @@ class BuildctlTUI(App[None]):
         table = find_widget(self, "#phases", DataTable)
         if table is None:
             return
+        if totals := find_widget(self, "#phase-cost-totals", Static):
+            report = m.get("cost_report")
+            totals.update("\n".join([cost_totals(report), *cost_notices(report)]))
         cursor = table.cursor_row
         table.clear()
         for p in m["phases"]:
             table.add_row(str(p["number"]), Text.from_markup(glyph(p["aspect"])),
                           p["name"] + ("  [checkpoint]" if p["checkpoint"] else ""),
                           str(p["attempts"] or ""), str(p["reviews"] or ""), str(p["remediations"] or ""),
-                          str(p["debates"] or ""), f"${p['cost_usd']:.2f}" if p["cost_usd"] else "", p["merge_policy"],
+                          str(p["debates"] or ""), *cost_cells(p.get("cost_summary")), p["merge_policy"],
                           key=str(p["number"]))
         if cursor is not None and cursor < table.row_count:
             table.move_cursor(row=cursor)
@@ -789,6 +832,7 @@ class BuildctlTUI(App[None]):
         if phase:
             aspect = phase["aspect"]
             lines.append(f"{glyph(aspect)} [b]{phase['number']} · {escape(phase['name'])}[/b]  [dim]{WORDS[aspect]}[/dim]")
+            lines.append(cost_line(phase.get("cost_summary")))
             if track := steps_text(phase):
                 lines.append(track)
             if spending := spending_text(phase):

@@ -23,7 +23,7 @@ from .supervisor.budget import (PHASE_COST_LIMIT, BudgetLedger, LimitExceeded, P
                                 configured_cost, valid_amount)
 from .supervisor.claude import ClaudeAdapter
 from .supervisor.codex import CodexAdapter
-from .supervisor.cost_report import cost_notices, print_costs
+from .supervisor.cost_report import cost_notices, cost_report, print_costs
 from .supervisor.debate import (OPERATOR_ANSWERS, DebateAdapter, DebateRequiresHuman, debate_mode, max_turns, operator_result,
                                 outcome as debate_outcome, side_for_turn, transcript_entry, turn_prompt,
                                 validate_debate_result, validate_turn, write_adr)
@@ -1734,7 +1734,9 @@ def parser() -> argparse.ArgumentParser:
     bootstrap = commands.add_parser("bootstrap")
     commands.add_parser("start")
     run = commands.add_parser("run"); run.add_argument("--until")
-    commands.add_parser("costs", help="show flat reservations and agent-reported usage by phase")
+    costs = commands.add_parser("costs", help="show flat reservations and agent-reported usage by phase")
+    costs.add_argument("--json", action="store_true", help="write one JSON cost report")
+    costs.add_argument("--details", action="store_true", help="include per-call and budget details with --json")
     commands.add_parser("status"); commands.add_parser("pause"); commands.add_parser("resume")
     retry = commands.add_parser("retry"); retry.add_argument("--authorize-extra-attempt", action="store_true")
     retry.add_argument("--nonce")
@@ -1974,7 +1976,10 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
             rates = trust.config().get("operation_cost_usd", {}) if trust.anchor_path.is_file() else {}
         except TrustError:
             rates = {}
-        print_costs(control_root, rates)
+        if args.json:
+            print(json.dumps(cost_report(control_root, rates, details=args.details), default=float))
+        else:
+            print_costs(control_root, rates)
         return 0
     if args.command == "request":
         return request_command(args, control_root)

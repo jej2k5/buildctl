@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,25 @@ def _usage_rows(control_root: Path) -> list[dict[str, Any]]:
             return [json.loads(line) for line in stream if line.endswith("\n")]
     except FileNotFoundError:
         return []
+
+
+def _draft_charges(control_root: Path) -> list[dict[str, Any]] | None:
+    path = control_root / "drafts" / "costs.jsonl"
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    charges = []
+    for line in lines:
+        try:
+            charge = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(charge, dict):
+            charges.append(charge)
+    return charges
 
 
 def cost_notices(control_root: Path, ledger: list[dict], rates: dict[str, Any],
@@ -55,34 +75,46 @@ def _from_records(control_root: Path, phase: int, reserved: dict[str, Any]) -> l
     return rows
 
 
-def _dollars(values: list[int | float | None]) -> str:
+def _sum_dollars(values: list[int | float | None]) -> Decimal | None:
     known = [Decimal(str(value)) for value in values if value is not None]
     if not known:
-        return "not reported"
-    total = sum(known, Decimal(0))
-    return "$" + format(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ".2f")
+        return None
+    return sum(known, Decimal(0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _print_group(label: str, rows: list[dict[str, Any]]) -> None:
+def _group(rows: list[dict[str, Any]]) -> dict[str, Any]:
     by_cli = defaultdict(list)
     for row in rows:
         by_cli[row["cli"]].append(row["reported_usage"])
-    reserved = _dollars([row["reserved_usd"] for row in rows])
-    reported = _dollars([row["reported_usage"].get("reported_cost_usd") for row in rows])
-    print(f"{label} | Calls {len(rows)} | Flat {reserved} | Reported {reported}")
+    reported = [row["reported_usage"].get("reported_cost_usd") for row in rows]
+    tokens = {}
     for cli, usages in sorted(by_cli.items()):
-        counts = []
-        for field, name in TOKEN_FIELDS.items():
+        counts = {}
+        for field in TOKEN_FIELDS:
             known = [usage[field] for usage in usages if field in usage]
-            count = f"{sum(known):,}" if known else "not reported"
-            counts.append(f"{name} {count}")
-        missing = sum(usage["source"] == "not_reported" for usage in usages)
+            counts[field] = sum(known) if known else None
+        counts["calls_without_usage"] = sum(usage["source"] == "not_reported" for usage in usages)
+        tokens[cli] = counts
+    return {"calls": len(rows), "flat_usd": _sum_dollars([row["reserved_usd"] for row in rows]),
+            "reported_usd": _sum_dollars(reported), "missing_reported_dollars": any(v is None for v in reported),
+            "tokens_by_cli": tokens}
+
+
+def _print_group(label: str, group: dict[str, Any]) -> None:
+    def dollars(amount: Decimal | None) -> str:
+        return "not reported" if amount is None else f"${amount:.2f}"
+
+    print(f"{label} | Calls {group['calls']} | Flat {dollars(group['flat_usd'])} | Reported {dollars(group['reported_usd'])}")
+    for cli, usage in group["tokens_by_cli"].items():
+        counts = [f"{name} {usage[field]:,}" if usage[field] is not None else f"{name} not reported"
+                  for field, name in TOKEN_FIELDS.items()]
         print(f"  {cli} tokens | " + " | ".join(counts))
-        if missing:
+        if missing := usage["calls_without_usage"]:
             print(f"  {cli} calls without reported usage {missing}")
 
 
-def print_costs(control_root: Path, rates: dict[str, Any] | None = None) -> None:
+def cost_report(control_root: Path, rates: dict[str, Any] | None = None, *,
+                details: bool = False) -> dict[str, Any]:
     phases = defaultdict(list)
     rows = _usage_rows(control_root)
     for row in rows:
@@ -91,15 +123,36 @@ def print_costs(control_root: Path, rates: dict[str, Any] | None = None) -> None
                      if path.is_dir() and path.name[6:].isdigit()}
     fallback = record_phases - phases.keys()
     ledger = BudgetLedger(control_root, daily_limit=0)
-    entries = ledger._entries() if rows or fallback else []
+    entries = ledger._entries() if rows or fallback or details else []
+    recovery = []
     if fallback:
         reserved = {row["operation_id"]: row["cost_usd"] for row in entries}
         for phase in sorted(fallback):
             phases[phase].extend(_from_records(control_root, phase, reserved))
-        print("Read from agent records for phases " + ", ".join(map(str, sorted(fallback))) + ".")
-        print("Pruned attempts are missing from those phases.")
-    for phase, phase_rows in sorted(phases.items()):
-        _print_group(f"Phase {phase}", phase_rows)
-    _print_group("Total", [row for phase_rows in phases.values() for row in phase_rows])
-    for notice in cost_notices(control_root, entries, rates or {}, rows=rows):
+        recovery = ["Read from agent records for phases " + ", ".join(map(str, sorted(fallback))) + ".",
+                    "Pruned attempts are missing from those phases."]
+    total_rows = [row for phase_rows in phases.values() for row in phase_rows]
+    report = {"phases": {phase: _group(group) for phase, group in sorted(phases.items())},
+              "total": _group(total_rows), "today": None,
+              "notices": recovery + cost_notices(control_root, entries, rates or {}, rows=rows)}
+    if not fallback and all(row.get("at") for row in rows):
+        today = datetime.now(timezone.utc).date().isoformat()
+        report["today"] = _group([row for row in rows if row["at"].startswith(today)])
+    if details:
+        report["details"] = {"reservations": entries, "usage": rows, "ledger_exists": ledger.path.is_file(),
+                             "draft_charges": _draft_charges(control_root)}
+    return report
+
+
+def print_costs(control_root: Path, rates: dict[str, Any] | None = None) -> None:
+    report = cost_report(control_root, rates)
+    notices = report["notices"]
+    if notices and notices[0].startswith("Read from agent records"):
+        print(notices[0])
+        print(notices[1])
+        notices = notices[2:]
+    for phase, group in report["phases"].items():
+        _print_group(f"Phase {phase}", group)
+    _print_group("Total", report["total"])
+    for notice in notices:
         print(notice)

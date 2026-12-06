@@ -18,9 +18,9 @@ If the UI itself loads `buildctl` from the governed repository, both surfaces sh
 | View | What it is for |
 |---|---|
 | Plan | The roadmap in plain words: one sentence on where the build stands, what waits on you, the phase track, each phase with its outcome, each checkpoint with what you do there, and the accepted risks and decisions. A long cleared run folds into one row. |
-| Progress | The phase track, the agent call running now with what it has reported and how long it has been quiet, spending by phase, and what you can do now. |
+| Progress | The phase track, the agent call running now with what it has reported and how long it has been quiet, spending by phase, and what you can do now. From `buildctl costs --json`, Flat sums the charges reserved for calls and Reported sums the dollars agents supplied. The view shows build totals, UTC daily totals when available, and cost notices. |
 | Stop | Why the build stopped in a plain sentence, with the stop code after it. What happened (what agents did, findings, agent calls, tests, the files the agents wrote, and a [debate](#debates) turn by turn), and only the actions buildctl will accept right now. At [DEBATE_AWAITING_DECISION](#DEBATE_AWAITING_DECISION), Decide the debate takes your ruling. |
-| Phases | Every phase with its attempts, reviews, fixes, debates and cost, and its feed of [what agents did](#evidence). Selecting a row opens that part of the full record. |
+| Phases | Every phase with its attempts, reviews, fixes, debates, Flat and Reported costs, and its feed of [what agents did](#evidence). Selecting a row opens that part of the full record. The Flat column shows charges reserved for calls. The Reported column shows dollars agents supplied. Both come from `buildctl costs --json`. Reported says “not reported” when no call supplied dollars and “partial” when only some did. |
 | History | The history log, newest first, filterable by phase and event. Each entry is chained to the one before, so any edit to the log shows. |
 | Setup | Readiness in the order buildctl checks it, pinning a commit and checking the sandbox, and the build's [skills](#skills). |
 
