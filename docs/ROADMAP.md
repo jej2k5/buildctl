@@ -4,10 +4,12 @@ buildctl builds itself. The supervisor runs from a pinned install of the latest 
 
 ## Milestone 0.4.2
 
-Real cost next to the flat charge on screen. Asked for by JJ on 2026-12-05 while watching the Yapkie build in the terminal UI.
+Real cost next to the flat charge on screen, plus two fixes found in the Yapkie build. Cost totals asked for by JJ on 2026-12-05 while watching the Yapkie build in the terminal UI.
 
 33. Real cost totals in both UIs
    Both UIs show the agent-reported cost beside the flat charge, per phase and for the whole build, from a new `buildctl costs --json`.
+34. Keep file modes and stop repeat failures
+   A script the builder makes executable stays executable when committed, and buildctl stops paying for fix rounds that don't change the failure. Found in the Yapkie build on 2026-12-06.
 
 ## Milestone 0.4.1 (shipped)
 
