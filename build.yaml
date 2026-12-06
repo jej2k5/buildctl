@@ -708,6 +708,24 @@
           "docs/handoffs/PHASE_{phase}.md"
         ]
       }
+    },
+    {
+      "number": 34,
+      "name": "Keep file modes and stop repeat failures",
+      "prompt": "prompts/phases/phase-34-keep-file-modes-and-stop-repeat-failures.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
     }
   ],
   "generated": [
