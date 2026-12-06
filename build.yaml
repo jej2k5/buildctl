@@ -690,6 +690,24 @@
           "docs/handoffs/PHASE_{phase}.md"
         ]
       }
+    },
+    {
+      "number": 33,
+      "name": "Real cost totals in both UIs",
+      "prompt": "prompts/phases/phase-33-real-cost-totals-in-uis.md",
+      "acceptance": {
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
     }
   ],
   "generated": [

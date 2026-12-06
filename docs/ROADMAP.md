@@ -1,8 +1,15 @@
 # Roadmap
 
-buildctl builds itself. The supervisor runs from a pinned install of the latest release (v0.4.0 for milestone 0.4.1); this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
+buildctl builds itself. The supervisor runs from a pinned install of the latest release (v0.4.1 for milestone 0.4.2); this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
 
-## Milestone 0.4.1
+## Milestone 0.4.2
+
+Real cost next to the flat charge on screen. Asked for by JJ on 2026-12-05 while watching the Yapkie build in the terminal UI.
+
+33. Real cost totals in both UIs
+   Both UIs show the agent-reported cost beside the flat charge, per phase and for the whole build, from a new `buildctl costs --json`.
+
+## Milestone 0.4.1 (shipped)
 
 Fixes from the 0.4.0 demo rerun, and a check that runs the installed buildctl before sign-off. Three fixes were made by hand on `main` first (PRs #36 and #37): refuse a Python the sandbox can't run, dollars to the cent, and stop when the sandbox can't start a check. Spec: `docs/planning/release-check.md`.
 
