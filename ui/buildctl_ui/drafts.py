@@ -1,8 +1,8 @@
 """Release drafts in the console: read buildctl-drafts' files, and pull its three commands.
 
 Reading needs nothing from the drafts package: every draft is a JSON record under
-`control_root/drafts/<run>/`, its state is the last event in `events.jsonl`, and its cost is in
-`costs.jsonl`. Approving, discarding and making all run the `buildctl-drafts` CLI, so the console
+`control_root/drafts/<run>/`, its state is the last event in `events.jsonl`, and its cost comes from
+`buildctl costs --json --details`. Approving, discarding and making all run the `buildctl-drafts` CLI, so the console
 and the terminal cannot disagree. Approve and discard record an event; nothing here publishes.
 """
 from __future__ import annotations
@@ -43,9 +43,9 @@ def _lines(path: Path) -> list[dict[str, Any]]:
     return result
 
 
-def spent_today(root: Path) -> float:
+def spent_today(charges: list[dict[str, Any]]) -> float:
     today = datetime.now(timezone.utc).date().isoformat()
-    return round(sum(float(item.get("cost_usd", 0)) for item in _lines(root / "costs.jsonl")
+    return round(sum(float(item.get("cost_usd", 0)) for item in charges
                      if str(item.get("at", "")).startswith(today)), 2)
 
 
@@ -87,12 +87,13 @@ def waiting(control_root: Path) -> int:
                and f"{path.parent.name}/{path.stem}" not in decided)
 
 
-def view(control_root: Path, model: dict[str, Any], repo: Path) -> dict[str, Any]:
+def view(control_root: Path, model: dict[str, Any], repo: Path,
+         charges: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Every run, newest first, and what a new run needs."""
     root = control_root / "drafts"
     states = {item["draft"]: item for item in _lines(root / "events.jsonl") if "draft" in item}
     costs: dict[str, float] = {}
-    for item in _lines(root / "costs.jsonl"):
+    for item in charges or []:
         key = str(item.get("draft", ""))
         costs[key] = round(costs.get(key, 0.0) + float(item.get("cost_usd", 0)), 2)
     runs = []
@@ -108,16 +109,15 @@ def view(control_root: Path, model: dict[str, Any], repo: Path) -> dict[str, Any
                      "at": datetime.strptime(directory.name[:15], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc).isoformat()})
     return {"installed": installed(repo), "runs": runs, "waiting": sum(1 for run in runs for item in run["drafts"]
                                                                if item["state"] == "proposed"),
-            "lever": lever(control_root, model, repo, root), "operator_voice": OPERATOR_VOICE.is_file()}
+            "lever": lever(model, repo, charges), "operator_voice": OPERATOR_VOICE.is_file()}
 
 
-def lever(control_root: Path, model: dict[str, Any], repo: Path, root: Path | None = None) -> dict[str, Any]:
+def lever(model: dict[str, Any], repo: Path, charges: list[dict[str, Any]] | None) -> dict[str, Any]:
     """The paid 'Write drafts' lever and the conditions buildctl-drafts itself checks before it spends."""
-    root = root or control_root / "drafts"
     budget = model.get("budget") or {}
     limit = float(budget.get("limit") or 0)
     build = float(budget.get("spent_today") or 0)
-    drafts = spent_today(root)
+    drafts = spent_today(charges or [])
     kinds = [kind for kind in TYPES if kind != "social" or OPERATOR_VOICE.is_file()]
     need = COST_PER_DRAFT * len(kinds) * REWRITE_FACTOR
     left = round(limit - build - drafts, 2)
@@ -140,8 +140,9 @@ def lever(control_root: Path, model: dict[str, Any], repo: Path, root: Path | No
          "detail": isolation.get("error") or (f"{isolation['age_hours']:.0f}h ago" if isolation.get("age_hours") is not None else "")},
         {"label": "A milestone is complete", "held": bool(reached),
          "detail": ", ".join(reached) if reached else "no milestone is finished yet"},
-        {"label": "Fits today's cap", "held": budget.get("ok", False) and need <= left,
-         "detail": f"up to ${need:.2f} needed · ${max(left, 0):.2f} left of ${limit:.2f} "
+        {"label": "Fits today's cap", "held": charges is not None and budget.get("ok", False) and need <= left,
+         "detail": "Draft charges unavailable" if charges is None else
+                   f"up to ${need:.2f} needed · ${max(left, 0):.2f} left of ${limit:.2f} "
                    f"(build ${build:.2f}, drafts ${drafts:.2f})"},
     ]
     return {"enabled": all(item["held"] for item in conditions), "conditions": conditions, "milestones": reached,

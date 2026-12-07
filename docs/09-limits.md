@@ -3,7 +3,7 @@
 ### What buildctl guarantees {#guarantees}
 
 - **Agents never touch your repository, state or budget.** They work in a disposable clone with no remote, and buildctl alone copies their output in.
-- **Only reviewed bytes are committed.** What is committed must match what the reviewer saw, or the phase stops with [DELTA_CHANGED_AFTER_REVIEW](#DELTA_CHANGED_AFTER_REVIEW).
+- **Commits preserve reviewed bytes and executable bits.** A change to an executable bit alone needs review and must be on an allowed path. If the workspace changes after review, the phase stops with [DELTA_CHANGED_AFTER_REVIEW](#DELTA_CHANGED_AFTER_REVIEW).
 - **Pinned files stay pinned.** No phase can change `build.yaml`, prompts, templates or governance documents.
 - **Nothing runs under rules you didn't pin.** buildctl reads pinned files from its pinned copy, so a change in your working tree has no effect until you pin the new commit. A changed buildctl or agent program stops buildctl until you do.
 - **No call spends past the budget.** Each call is reserved against the daily limit before it runs.

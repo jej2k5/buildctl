@@ -145,7 +145,15 @@ class Build:
             except ConfigurationError:
                 pass
         state = self._phase_cost_state(value)
-        specialists_view.add_phase_evidence(value, self.repo, self.control_root, state.phase_cost_grants if state else {})
+        limits = value["config"].get("limits") or {}
+        costs = self.cost_report(details="max_phase_cost_usd" in limits
+                                 or any(phase.get("specialists") for phase in value["phases"]))
+        details = costs.pop("details", None) if costs is not None else None
+        value["cost_report"] = costs
+        for phase in value["phases"]:
+            phase["cost_summary"] = costs["phases"].get(str(phase["number"]), {"calls": 0}) if costs else None
+        specialists_view.add_phase_evidence(value, self.repo, self.control_root,
+                                           state.phase_cost_grants if state else {}, details)
         for phase in value["phases"]:
             if phase.get("specialists") and phase["attempts"] and phase["number"] != value["state"]["current_phase"]:
                 phase["review"] = self.phase_review(phase["number"])
@@ -153,6 +161,21 @@ class Build:
         value["jobs"] = [self._job_view(job) for job in self.jobs[-8:]]
         value["drafts_waiting"] = drafts_view.waiting(self.control_root)
         return value
+
+    def cost_report(self, *, details: bool = False) -> dict[str, Any] | None:
+        env = cli.environment()
+        env["BUILDCTL_STATE_DIR"] = str(self.control_root)
+        args = ["costs", "--json"]
+        if details:
+            args.append("--details")
+        try:
+            result = subprocess.run(self._command(args), text=True,
+                                    capture_output=True, timeout=5, cwd=cli.working_directory(self.repo), env=env)
+            if result.returncode == 0:
+                return json.loads(result.stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        return None
 
     def release_check(self) -> dict[str, str]:
         env = cli.environment()
@@ -271,7 +294,12 @@ class Build:
 
     def drafts(self) -> dict[str, Any]:
         """Release drafts: every run, newest first, and the paid lever's conditions. Read-only."""
-        return drafts_view.view(self.control_root, inspect(self.repo, self.control_root), self.repo)
+        return drafts_view.view(self.control_root, inspect(self.repo, self.control_root), self.repo,
+                                self.draft_charges())
+
+    def draft_charges(self) -> list[dict[str, Any]] | None:
+        report = self.cost_report(details=True)
+        return report["details"]["draft_charges"] if report is not None else None
 
     def draft_pull(self, action: str, *, draft: str = "", confirm: str = "", digest: str = "") -> Job:
         """Sign or discard a draft (records an event), or write a new run (paid, detached).
@@ -293,7 +321,7 @@ class Build:
             return self._run_drafts([action, draft], detached=False)
         if action != "make":
             raise Refused(f"unknown drafts action {action}", 400)
-        lever = drafts_view.lever(self.control_root, inspect(self.repo, self.control_root), self.repo)
+        lever = drafts_view.lever(inspect(self.repo, self.control_root), self.repo, self.draft_charges())
         if not lever["enabled"]:
             raise Refused("not available yet: " + "; ".join(item["label"] for item in lever["conditions"] if not item["held"]))
         milestone = confirm.strip().lower()

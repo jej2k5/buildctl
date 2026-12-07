@@ -17,16 +17,18 @@ from typing import Any, Callable
 
 from . import documentation
 from .governance import governance_documents
-from .levers import WAITING_CODES
+from .levers import REMEDIATION_NO_PROGRESS, WAITING_CODES
 from .safety import ensure_safe_relative
 
 STEP_NAMES = ("Implement", "Tests", "Docs", "Review", "Commit")
 # Stops that belong to one step whatever ran last.
-STOP_STEPS = {"GATE_ENVIRONMENT_FAILURE": "Tests", "DOC_SCOPE_VIOLATION": "Docs", "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "Docs",
+STOP_STEPS = {REMEDIATION_NO_PROGRESS: "Tests",
+              "GATE_ENVIRONMENT_FAILURE": "Tests", "DOC_SCOPE_VIOLATION": "Docs", "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "Docs",
               "REVIEW_BLOCKED": "Review", "UNREVIEWABLE_DELTA": "Review", "REVIEW_COVERAGE_GAP": "Review",
               "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED": "Review", "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED": "Review",
               "DELTA_CHANGED_AFTER_REVIEW": "Commit"}
-STOP_WORDS = {"GENERATED_FILE_MISMATCH": "stopped: generated file failed its rebuild check",
+STOP_WORDS = {REMEDIATION_NO_PROGRESS: "stopped after the same tests failed again",
+              "GENERATED_FILE_MISMATCH": "stopped: generated file failed its rebuild check",
               "GATE_ENVIRONMENT_FAILURE": "stopped: the sandbox couldn't start a check",
               "DOC_SCOPE_VIOLATION": "stopped: changed files outside the docs",
               "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "stopped: send-back limit"}

@@ -348,7 +348,7 @@ pre.record-row { max-height: 280px; border-bottom: 1px solid var(--rule-strong);
 .costs-head { margin-bottom: var(--s2); font-size: var(--t-xs); }
 .bar-track.danger i { background: var(--danger); }
 .costs { list-style: none; margin: 0; padding: 0; }
-.costs li { display: grid; grid-template-columns: 34px 1fr 64px; gap: var(--s2); align-items: center; font-size: var(--t-xs); padding: 2px 0; }
+.costs li { display: grid; grid-template-columns: 2ch minmax(0, 1fr) minmax(16ch, auto); gap: var(--s2); align-items: center; font-size: var(--t-xs); padding: 2px 0; }
 .costs .b { height: 8px; background: var(--ink-2); }
 .costs .b.now { background: var(--occupied); }
 .costs .v { font-family: var(--mono); text-align: right; color: var(--ink-2); }

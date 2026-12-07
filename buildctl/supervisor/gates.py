@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterable
 
 from . import generated
+from .git import split_entry
 from .isolation import IsolationBackend, IsolationError, IsolationContext, role_temp_dir, sanitized_environment
 from .safety import contains_secret, ensure_safe_relative, redact, suppress_ephemeral_artifacts
 
@@ -506,17 +507,18 @@ class MechanicalGates:
             details.append(self._run_command(list(argv), self.workspace, runtime, isolated_home,
                                              deadline, interpreter, node_tools))
 
-        # Acceptance commands run in the phase workspace. Check that the bytes
-        # they leave behind still match what was checked.
+        # Acceptance commands must leave generated files in the state that was checked.
         checked = {item["target"]: item for item in rebuilt}
         for entry in self.generated_entries:
             path = entry["path"]
             record = checked.get(path)
-            expected = record["agent_digest"] if record else self.baseline.get(path)
+            expected = self.baseline.get(path)
+            if record:
+                expected = f"{record['agent_mode']}:{record['agent_digest']}"
             if generated.output_changed(self.workspace, path, expected):
                 if record is None:
                     record = {"gate": "generated_file", "target": path, "command": entry["command"],
-                              "agent_digest": expected, "rebuilt_digest": None}
+                              "agent_digest": split_entry(expected)[1], "rebuilt_digest": None}
                     details.append(record)
                 record.update(passed=False, output="The acceptance commands changed the file after the rebuild check.")
 

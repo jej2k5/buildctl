@@ -153,7 +153,7 @@ function renderBar(m) {
   const lock = m.lock.held ? `pid ${m.lock.pid}` : "free";
   $("#bar-facts").innerHTML = `
     ${m.demo ? `<div><dd><span class="demo-flag" title="Synthetic state written by buildctl-ui --demo">DEMO BUILD</span></dd></div>` : ""}
-    <div><dt>Spend today</dt><dd>${money(spent)} <span class="muted">of ${money(limit)}</span></dd>
+    <div><dt>Budget used today</dt><dd>${money(spent)} <span class="muted">of ${money(limit)}</span></dd>
       <span class="meter ${ratio > 0.95 ? "over" : ratio > 0.75 ? "hot" : ""}" role="img" aria-label="${Math.round(ratio * 100)} percent of the daily limit"><i data-w="${ratio}"></i></span></div>
     <div class="opt"><dt>Sandbox</dt><dd>${sig(isoAspect, iso.fresh ? "checked" : "not checked")} ${iso.verified_at ? esc(ago(iso.verified_at)) : "never checked"}</dd></div>
     <div class="opt"><dt>Pinned</dt><dd>${sig(m.trust.ok ? "clear" : "danger", m.trust.ok ? "pinned" : "not pinned")} ${m.trust.ok ? `<code>${esc(short(m.trust.governance_sha, 8))}</code>` : "not pinned"}</dd></div>
@@ -231,7 +231,7 @@ function renderLine(m) {
       station++;
     }
     parts.push(`<rect class="hit" x="${x0}" y="${trackY - 16}" width="${unitW}" height="32" tabindex="0" role="link" data-phase="${p.number}"
-      aria-label="Phase ${p.number}, ${esc(p.name)}, ${ASPECT_WORDS[p.aspect]}"><title>${p.number} · ${esc(p.name)} · ${ASPECT_WORDS[p.aspect]}${p.cost_usd ? ` · ${money(p.cost_usd)}` : ""}</title></rect>`);
+      aria-label="Phase ${p.number}, ${esc(p.name)}, ${ASPECT_WORDS[p.aspect]}"><title>${p.number} · ${esc(p.name)} · ${ASPECT_WORDS[p.aspect]}${p.cost_summary?.calls ? ` · ${costLine(p.cost_summary)}` : ""}</title></rect>`);
   });
   parts.push(`<line class="joint" x1="${W - right}" y1="${trackY - 6}" x2="${W - right}" y2="${trackY + 6}"/>`);
   if (current) {
@@ -427,7 +427,7 @@ function stopBlock(m, compact) {
       <h2 class="stop-meaning" id="stop-code">${esc(e.meaning)}</h2>
       <p class="stop-remedy"><b>What to do:</b> ${esc(e.remedy)}${["STALE_RUN", "STALE_RUN_UNKNOWN_OPERATION"].includes(e.code) ? " " + esc(HEARTBEAT_WORDS.status_hint) : ""}</p>
       ${!compact && e.detail && e.code !== "CHECKPOINT_REQUIRED" ? `<p class="stop-detail"><span class="muted">Detail</span> ${esc(e.detail)}</p>` : ""}
-      ${!compact && e.code === "PHASE_COST_LIMIT" ? spendingLine(p) : ""}
+      ${!compact && e.code === "PHASE_COST_LIMIT" ? `<p>${costLine(p?.cost_summary)}</p>${spendingLine(p)}` : ""}
       <p class="stop-code-line"><span class="muted">Code</span> <code class="stop-code">${esc(e.code)}</code> · <a href="/docs/#${encodeURIComponent(e.code)}" target="_blank" rel="noopener">what it means</a></p>
       ${compact ? `<p class="stop-remedy"><a href="#/stop">Open the stop: what happened and what you can do</a></p>` : ""}
     </div>
@@ -467,16 +467,39 @@ function opCard(m) {
     </dl>${activityStrip(m, op)}${timeLimit || (deadline && !running && !stopped ? `<p class="muted">Nothing is running. A retry starts a new try with a fresh ${limit}-minute time limit.</p>` : "")}</div>`;
 }
 
+function flatCost(group) {
+  if (!group) return "unavailable";
+  if (!group.calls) return money(0);
+  return group.flat_usd == null ? "not reported" : money(group.flat_usd);
+}
+
+function reportedCost(group) {
+  if (!group) return "unavailable";
+  if (group.reported_usd == null) return "not reported";
+  return money(group.reported_usd) + (group.missing_reported_dollars ? " (partial)" : "");
+}
+
+function costLine(group) {
+  return `Flat ${flatCost(group)} · Reported ${reportedCost(group)}`;
+}
+
+function costTotals(report) {
+  if (!report) return `<p class="note">${sig("caution", "Caution")} Cost totals unavailable</p>`;
+  return `<p class="costs-total">${costLine(report.total)}</p>
+    ${report.today ? `<p class="muted">Today (UTC) · ${costLine(report.today)}</p>` : ""}
+    ${report.notices.map((notice) => `<p class="note">${sig("caution", "Caution")} ${esc(notice)}</p>`).join("")}`;
+}
+
 function costList(m) {
-  const rows = m.phases.filter((p) => p.cost_usd > 0);
-  if (!rows.length) return `<div class="panel"><p class="empty">Nothing spent yet.</p></div>`;
-  const max = Math.max(...rows.map((p) => p.cost_usd));
+  const report = m.cost_report;
+  const rows = Object.entries(report?.phases || {});
+  const max = Math.max(0, ...rows.map(([, group]) => group.flat_usd || 0));
   const recent = rows.slice(-12);
   const live = m.state.status === "running" && m.lock.held && heartbeatStatus(m.heartbeat) !== "stopped_responding";
-  return `<div class="panel panel-pad">${recent.length < rows.length ? `<p class="muted costs-head">Latest ${recent.length} of ${rows.length} phases with spend</p>` : ""}
+  return `<div class="panel panel-pad">${recent.length < rows.length ? `<p class="muted costs-head">Latest ${recent.length} of ${rows.length} phases with costs</p>` : ""}
     <ul class="costs" aria-label="Cost by phase">
-    ${recent.map((p) => `<li><span class="n">${p.number}</span><span class="b ${live && p.number === m.state.current_phase ? "now" : ""}" data-w="${p.cost_usd / max}"></span><span class="v">${money(p.cost_usd)}</span></li>`).join("")}
-  </ul><p class="muted costs-total">${money(m.budget.spent_total)} in total across ${rows.length} phases.</p></div>`;
+    ${recent.map(([phase, group]) => `<li><span class="n">${phase}</span><span class="b ${live && Number(phase) === m.state.current_phase ? "now" : ""}" data-w="${max ? group.flat_usd / max : 0}"></span><span class="v">${costLine(group)}</span></li>`).join("")}
+    </ul>${costTotals(report)}</div>`;
 }
 
 function jobsList(m) {
@@ -756,7 +779,7 @@ function approvalPanel(m) {
 function spendingLine(phase) {
   if (!phase?.spending) return "";
   const { total, limit, left, granted } = phase.spending;
-  return `<p>Phase total <span class="mono">${esc(total)}</span>${limit != null ? ` · Limit <span class="mono">${esc(limit)}</span> · Left <span class="mono">${esc(left)}</span>` : ""}${granted ? ` · Approved extra <span class="mono">${esc(granted)}</span>` : ""}</p>`;
+  return `<p>Phase budget used <span class="mono">${esc(total)}</span>${limit != null ? ` · Limit <span class="mono">${esc(limit)}</span> · Left <span class="mono">${esc(left)}</span>` : ""}${granted ? ` · Approved extra <span class="mono">${esc(granted)}</span>` : ""}</p>`;
 }
 
 function routingPanel(routing) {
@@ -834,14 +857,14 @@ function viewPhases(m) {
       <td class="num mono" data-cell="att-${p.number}">${p.attempts || ""}</td><td class="num mono" data-cell="rev-${p.number}">${p.reviews || ""}</td>
       <td class="num mono" data-cell="rem-${p.number}">${p.remediations || ""}</td><td class="num mono" data-cell="deb-${p.number}">${p.debates || ""}</td>
       ${docs ? `<td class="num mono${p.documentation === "off" ? " muted" : ""}" data-cell="doc-${p.number}">${p.documentation === "off" ? "off" : p.doc_passes || ""}</td>` : ""}
-      <td class="num mono" data-cell="cost-${p.number}">${p.cost_usd ? money(p.cost_usd) : ""}</td><td class="mono">${esc(p.merge_policy)}</td></tr>`).join("");
-  const table = `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th><span class="announce">State</span></th><th>Phase</th><th class="num">Attempts</th><th class="num">Reviews</th><th class="num">Fixes</th><th class="num">Debates</th>${docs ? `<th class="num" title="Docs writer passes">Docs</th>` : ""}<th class="num">Cost</th><th>Merge</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      <td class="num mono" data-cell="cost-${p.number}">${flatCost(p.cost_summary)}</td><td class="num mono" data-cell="reported-${p.number}">${reportedCost(p.cost_summary)}</td><td class="mono">${esc(p.merge_policy)}</td></tr>`).join("");
+  const table = `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th><span class="announce">State</span></th><th>Phase</th><th class="num">Attempts</th><th class="num">Reviews</th><th class="num">Fixes</th><th class="num">Debates</th>${docs ? `<th class="num" title="Docs writer passes">Docs</th>` : ""}<th class="num">Flat</th><th class="num">Reported</th><th>Merge</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   let detail = "";
   if (selected) {
     const isCurrent = selected.number === m.state.current_phase;
     const limits = m.config.limits || {};
     detail = `<section class="section" aria-labelledby="phase-title"><div class="view-head"><h2 id="phase-title" class="stop-code">${sig(selected.aspect, ASPECT_WORDS[selected.aspect], "lg")} ${selected.number} · ${esc(selected.name)}</h2>
-        <p>${esc(ASPECT_WORDS[selected.aspect])}${!selected.spending && selected.cost_usd ? ` · ${money(selected.cost_usd)}` : ""}</p></div>
+        <p>${esc(ASPECT_WORDS[selected.aspect])} · ${costLine(selected.cost_summary)}</p></div>
       ${spendingLine(selected)}
       <dl class="kv panel panel-pad"><dt>Attempts</dt><dd>${selected.attempts} of ${limits.max_phase_attempts ?? "?"}</dd>
         <dt>Reviews</dt><dd>${selected.reviews} of ${limits.max_semantic_review_attempts ?? "?"}</dd>
@@ -857,7 +880,7 @@ function viewPhases(m) {
         ...(isCurrent ? [{ id: "findings", label: PHASE_DETAIL_WORDS.findings, render: () => findingsPanel(m) }, { id: "artifacts", label: PHASE_DETAIL_WORDS.files, count: m.current?.artifacts.length || 0, render: () => artifactsPanel(m, m.current?.artifacts) }] : []),
       ])}</div></section>`;
   }
-  return `<div class="view-head"><h1>Phases</h1><p>${m.phases.length} in build.yaml (${esc(configSource(m.config.source))})</p></div>${detail}<div class="section">${table}</div>`;
+  return `<div class="view-head"><h1>Phases</h1><p>${m.phases.length} in build.yaml (${esc(configSource(m.config.source))})</p></div>${costTotals(m.cost_report)}${detail}<div class="section">${table}</div>`;
 }
 
 // ---------- plan: the roadmap in the operator's words ----------
@@ -930,7 +953,7 @@ function viewPlan(m) {
     if (fold && !S.planOpen && p.number < cleared && !(p.checkpoint && p.number === cleared)) continue;
     if (p.checkpoint) rows.push(checkpointRow(m, p, "before"));
     const outcome = plan.outcomes?.[p.number];
-    const facts = [p.attempts > 1 ? `${p.attempts} attempts` : "", p.cost_usd ? money(p.cost_usd) : ""].filter(Boolean);
+    const facts = [p.attempts > 1 ? `${p.attempts} attempts` : "", p.cost_summary?.calls ? costLine(p.cost_summary) : ""].filter(Boolean);
     rows.push(`<li class="plan-row">
       <span class="plan-sig">${sig(p.aspect)}</span><span class="plan-num mono">${pad(p.number)}</span>
       <div class="plan-body"><h3 class="plan-name">${esc(p.name)}${p.milestones.map((s) => ` <span class="tag">${esc(s)}</span>`).join("")}</h3>

@@ -56,7 +56,7 @@ class ProvisioningStopTests(unittest.TestCase):
                     calls.append(kind)
                     return {"status": "complete"}
 
-                code = GATE_ENVIRONMENT_FAILURE if hidden else "REMEDIATION_ATTEMPTS_EXHAUSTED"
+                code = GATE_ENVIRONMENT_FAILURE if hidden else "REMEDIATION_NO_PROGRESS"
                 with (mock.patch.object(gates.shutil, "which", side_effect=lambda name: str(folder / name)),
                       mock.patch.object(fixture.supervisor, "_agent_operation", side_effect=agent_operation),
                       self.assertRaisesRegex(HumanEscalation, code)):

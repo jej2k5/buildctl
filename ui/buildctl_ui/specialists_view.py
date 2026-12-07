@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from buildctl.supervisor import levers
-from buildctl.supervisor.budget import PHASE_COST_LIMIT, BudgetLedger, LimitExceeded, _dollars, _total, valid_amount
-from buildctl.supervisor.cost_report import _usage_rows
+from buildctl.supervisor.budget import PHASE_COST_LIMIT, _dollars, _total, valid_amount
 from buildctl.supervisor.evidence import EvidenceBranch, EvidenceError, _check_chain, resolve_branch
 from buildctl.supervisor.usage import TOKEN_FIELDS
 
@@ -99,24 +98,16 @@ def _decorate_calls(phase: dict, receipt: dict, usage: dict, flat: dict, names: 
 
 
 def add_phase_evidence(model: dict[str, Any], repo: Path, control_root: Path,
-                       phase_grants: dict[str, list[float]]) -> None:
+                       phase_grants: dict[str, list[float]], details: dict[str, Any] | None) -> None:
     limit = ((model.get("config") or {}).get("limits") or {}).get("max_phase_cost_usd")
     phases = [phase for phase in model["phases"] if phase.get("specialists") or limit is not None]
     if not phases:
         return
     entries = defaultdict(list)
-    ledger_ok = True
-    try:
-        for entry in BudgetLedger(control_root, 0)._entries():
-            entries[entry["phase"]].append(entry)
-        ledger_exists = (control_root / "costs.jsonl").is_file()
-    except (OSError, LimitExceeded):
-        ledger_ok = False
-        ledger_exists = False
-    try:
-        usage = {row["operation_id"]: row for row in _usage_rows(control_root)}
-    except (OSError, ValueError):
-        usage = {}
+    for entry in (details or {}).get("reservations", []):
+        entries[entry["phase"]].append(entry)
+    ledger_exists = (details or {}).get("ledger_exists", False)
+    usage = {row["operation_id"]: row for row in (details or {}).get("usage", [])}
     receipts = {}
     try:
         if head := resolve_branch(repo).head():
@@ -142,7 +133,7 @@ def add_phase_evidence(model: dict[str, Any], repo: Path, control_root: Path,
                 if row["provider"] != "reported_topup"}
         _decorate_calls(phase, receipt, usage, flat, picks, briefs)
         previous_charges = any("cost" in call for call in phase["operations"])
-        spent = _total(entries[number]) if ledger_ok and (ledger_exists or not previous_charges) else None
+        spent = _total(entries[number]) if details is not None and (ledger_exists or not previous_charges) else None
         cost = phase["spending"] = {"total": _dollars(spent) if spent is not None else "Unavailable"}
         if limit is not None:
             granted = sum((Decimal(str(value)) for value in phase_grants.get(str(number), [])), Decimal(0))
