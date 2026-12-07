@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -95,14 +97,34 @@ class GitManager:
         result: dict[str, str] = {}
         for path in sorted(workspace.rglob("*")):
             parts = path.relative_to(workspace).parts
-            if ".git" in parts or ".factory-runtime" in parts or path.is_dir():
+            if ".git" in parts or ".factory-runtime" in parts or (path.is_dir() and not path.is_symlink()):
                 continue
             relative = path.relative_to(workspace).as_posix()
             if path.is_symlink():
                 result[relative] = "SYMLINK:" + os.readlink(path)
             else:
-                result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+                info = path.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    raise GitSafetyError(f"not a regular phase file: {relative}")
+                result[relative] = file_entry(path.read_bytes(), info.st_mode)
         return result
+
+    def base_modes(self, base_sha: str) -> dict[str, str]:
+        entries = self._git("ls-tree", "-rz", base_sha, text=False).stdout
+        modes = {}
+        for entry in entries.split(b"\0"):
+            if entry:
+                metadata, path = entry.split(b"\t", 1)
+                modes[os.fsdecode(path)] = metadata.split()[0].decode()
+        return modes
+
+    def baseline_modes(self, baseline: dict[str, str], base_sha: str) -> dict[str, str]:
+        # Older attempts recorded only bytes. Recover modes from the pinned commit.
+        if all(":" in entry for entry in baseline.values()):
+            return baseline
+        modes = self.base_modes(base_sha)
+        return {path: entry if ":" in entry else f"{modes.get(path, '100644')}:{entry}"
+                for path, entry in baseline.items()}
 
     def attributed_delta(self, workspace: Path, before: dict[str, str], allowed_paths: tuple[str, ...],
                          *, base_sha: str | None = None) -> Delta:
@@ -116,26 +138,36 @@ class GitManager:
         except (UnsafeCleanup, OSError) as exc:
             raise GitSafetyError(f"workspace artifact cleanup failed: {exc}") from exc
         after = self.manifest(workspace)
+        if any(":" not in entry for entry in before.values()):
+            base_sha = base_sha or self.current_sha()
+            before = self.baseline_modes(before, base_sha)
         changed = sorted(path for path, digest in after.items() if before.get(path) != digest)
         deleted = sorted(path for path in before if path not in after)
         all_changes = changed + deleted
+        base_modes = {}
+        if any(path in before for path in all_changes):
+            base_sha = base_sha or self.current_sha()
+            base_modes = self.base_modes(base_sha)
         for path in all_changes:
             if is_governance_path(path, governance_documents(self.config)):
                 raise GitSafetyError(f"agent modified governance path: {path}")
             if not path_allowed(path, allowed_paths):
                 raise GitSafetyError(f"phase changed unattributed path: {path}")
-            target = ensure_safe_relative(workspace, path)
-            if target.is_symlink() or secret_shaped(path):
+            if (after.get(path, "").startswith("SYMLINK:") or before.get(path, "").startswith("SYMLINK:")
+                    or secret_shaped(path)):
                 raise GitSafetyError(f"unsafe phase path: {path}")
+            target = ensure_safe_relative(workspace, path)
+            previous = ""
+            if path in before:
+                raw = self.base_file(base_sha, path)
+                mode, digest = split_entry(before[path])
+                if hashlib.sha256(raw).hexdigest() != digest:
+                    raise GitSafetyError(f"phase base content differs from baseline: {path}")
+                if base_modes.get(path) != mode:
+                    raise GitSafetyError(f"phase base mode differs from baseline: {path}")
+                previous = raw.decode("utf-8", errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
             if path in after:
                 current = target.read_text(encoding="utf-8", errors="ignore")
-                previous = ""
-                if path in before:
-                    base_sha = base_sha or self.current_sha()
-                    raw = self.base_file(base_sha, path)
-                    if hashlib.sha256(raw).hexdigest() != before[path]:
-                        raise GitSafetyError(f"phase base content differs from baseline: {path}")
-                    previous = raw.decode("utf-8", errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
                 if added_text_matches_secret(previous, current):
                     raise GitSafetyError(f"secret-like content in phase path: {path}")
         changes: list[dict[str, Any]] = []
@@ -143,18 +175,19 @@ class GitManager:
         remaining_deleted = set(deleted)
         # A byte-identical delete/add pair is represented as a deterministic rename.
         for old in deleted:
-            candidates = sorted(path for path in remaining_added if after[path] == before[old])
+            candidates = sorted(path for path in remaining_added if path not in before
+                                and split_entry(after[path])[1] == split_entry(before[old])[1])
             if candidates:
                 new = candidates[0]
                 changes.append({"path": new, "change_type": "renamed", "previous_path": old,
-                                "digest": after[new], "previous_digest": before[old]})
+                                **change_entries(after[new], before[old])})
                 remaining_added.remove(new); remaining_deleted.remove(old)
         for path in sorted(remaining_added):
             changes.append({"path": path, "change_type": "added" if path not in before else "modified",
-                            "previous_path": None, "digest": after[path], "previous_digest": before.get(path)})
+                            "previous_path": None, **change_entries(after[path], before.get(path))})
         for path in sorted(remaining_deleted):
             changes.append({"path": path, "change_type": "deleted", "previous_path": path,
-                            "digest": "DELETED", "previous_digest": before[path]})
+                            **change_entries(None, before[path])})
         canonical = json_like(changes).encode()
         digest = hashlib.sha256(canonical).hexdigest()
         return Delta(tuple(changed), tuple(deleted), tuple(changes), digest)
@@ -177,11 +210,16 @@ class GitManager:
         else:
             self._git("switch", "-c", branch, base_sha)
         staged: list[str] = []
+        changes = {item["path"]: item for item in delta.changes if item["mode"] is not None}
         for relative in delta.added_or_modified:
             source = ensure_safe_relative(workspace, relative)
             target = ensure_safe_relative(self.root, relative)
             target.parent.mkdir(parents=True, exist_ok=True)
+            mode = changes[relative]["mode"]
+            if git_file_mode(source.stat().st_mode) != mode:
+                raise GitSafetyError(f"workspace mode differs from attributed phase delta: {relative}")
             shutil.copyfile(source, target, follow_symlinks=False)
+            target.chmod(int(mode, 8) & 0o777)
             staged.append(relative)
         for relative in delta.deleted:
             target = ensure_safe_relative(self.root, relative)
@@ -192,14 +230,25 @@ class GitManager:
             ignored = self._git("check-ignore", "-q", "--", relative, check=False).returncode == 0
             if ignored:
                 raise GitSafetyError(f"refusing to stage ignored path: {relative}")
-            self._git("add", "--", relative)
+            mode_flags = []
+            if relative in changes:
+                mode_flags = ["--chmod=+x" if changes[relative]["mode"] == "100755" else "--chmod=-x"]
+            self._git("add", *mode_flags, "--", f":(literal){relative}")
         # --no-renames: a moved file is staged as a delete plus an add, and git's rename
         # detection would otherwise list only the new path and fail this comparison.
-        actual = sorted(self._git("diff", "--cached", "--name-only", "--no-renames").stdout.splitlines())
+        names = self._git("diff", "--cached", "--name-only", "--no-renames", "-z", text=False).stdout
+        actual = sorted(os.fsdecode(path) for path in names.split(b"\0") if path)
         if actual != sorted(staged):
             raise GitSafetyError("staged paths differ from attributed phase delta")
         if not actual:
             raise GitSafetyError("phase produced no attributable changes")
+        for relative, change in changes.items():
+            indexed = self._git("ls-files", "--stage", "-z", "--", f":(literal){relative}", text=False).stdout
+            if indexed.split(b" ", 1)[0].decode() != change["mode"]:
+                raise GitSafetyError(f"staged mode differs from attributed phase delta: {relative}")
+            raw = self._git("show", f":{relative}", text=False).stdout
+            if hashlib.sha256(raw).hexdigest() != change["digest"]:
+                raise GitSafetyError(f"staged content differs from attributed phase delta: {relative}")
         self._git("commit", "-m", f"Complete phase {phase.number}: {phase.name}",
                   "-m", f"Base-SHA: {base_sha}")
         return branch
@@ -217,10 +266,13 @@ class GitManager:
         for change in delta.changes:
             item = dict(change)
             path = change["path"]
+            if change["previous_mode"] and change["mode"] and change["previous_mode"] != change["mode"]:
+                item["mode_change"] = f"mode {change['previous_mode']} → {change['mode']}"
             if path in declared:
                 match = rebuilt.get(path)
                 if not (gate["passed"] and match and change["change_type"] != "deleted" and
-                        match["agent_digest"] == match["rebuilt_digest"] == change["digest"]):
+                        match["agent_digest"] == match["rebuilt_digest"] == change["digest"] and
+                        match.get("agent_mode", "100644") == match.get("rebuilt_mode", "100644") == change["mode"]):
                     raise GitSafetyError(f"Changed generated file has no matching rebuild: {path}")
                 item.update(reviewable=True, content=None, content_encoding=REBUILT_COVERAGE_DISPOSITION,
                             summary="Rebuilt by the declared command and matched.",
@@ -243,6 +295,8 @@ class GitManager:
                     diff = self._text_diff(base_sha, change, content)
                     if diff is not None and len(diff.encode()) <= max_text_bytes:
                         content, reviewable, encoding = diff, True, "unified_diff"
+                if not reviewable and item.get("mode_change") and change["digest"] == change["previous_digest"]:
+                    content, reviewable, encoding = item["mode_change"], True, "unified_diff"
                 item.update({"reviewable": reviewable,
                              "content": content if reviewable else None,
                              "content_encoding": encoding if reviewable else "binary_or_oversized",
@@ -255,7 +309,7 @@ class GitManager:
                      **({"disposition": REBUILT_COVERAGE_DISPOSITION}
                         if item["content_encoding"] == REBUILT_COVERAGE_DISPOSITION else {})}
                     for item in changed_files]
-        return {"delta_id": delta.digest, "diff": json_like(changed_files),
+        return {"delta_id": delta.digest, "diff": json_like(changed_files, ensure_ascii=False),
                 "changed_files": changed_files, "gates": gate, "tests": "\n\n".join(tests),
                 "digest": delta.digest, "coverage": coverage,
                 "unreviewable": [item["path"] for item in changed_files if not item["reviewable"]]}
@@ -369,6 +423,28 @@ def added_text_matches_secret(previous: str, current: str) -> bool:
     return False
 
 
+def git_file_mode(mode: int) -> str:
+    return "100755" if mode & stat.S_IXUSR else "100644"
+
+
+def file_entry(raw: bytes, mode: int) -> str:
+    return f"{git_file_mode(mode)}:{hashlib.sha256(raw).hexdigest()}"
+
+
+def split_entry(entry: str | None) -> tuple[str | None, str | None]:
+    if entry is None:
+        return None, None
+    mode, separator, digest = entry.partition(":")
+    return (mode, digest) if separator else (None, entry)
+
+
+def change_entries(current: str | None, previous: str | None) -> dict[str, Any]:
+    mode, digest = split_entry(current)
+    previous_mode, previous_digest = split_entry(previous)
+    return {"mode": mode, "digest": digest if current else "DELETED",
+            "previous_mode": previous_mode, "previous_digest": previous_digest}
+
+
 def path_allowed(path: str, allowed_paths: tuple[str, ...]) -> bool:
     """A prefix ending in `/`, an exact path, or a glob (`docs/**`, `*.md`) from documentation paths."""
     for prefix in allowed_paths:
@@ -382,6 +458,5 @@ def path_allowed(path: str, allowed_paths: tuple[str, ...]) -> bool:
     return False
 
 
-def json_like(value: Any) -> str:
-    import json
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+def json_like(value: Any, *, ensure_ascii: bool = True) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=ensure_ascii)

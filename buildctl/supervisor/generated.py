@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Callable
 
-from .git import GitSafetyError, path_allowed
+from .git import GitSafetyError, file_entry, git_file_mode, path_allowed, split_entry
 from .safety import contains_secret, ensure_safe_relative, redact
 
 STOP_CODE = "GENERATED_FILE_MISMATCH"
@@ -24,7 +24,7 @@ def _output_path(root: Path, relative: str) -> Path:
     return target
 
 
-def _file_stamp(path: Path) -> tuple[int, int, int, int] | None:
+def _file_stamp(path: Path) -> tuple[int, int, int, int, int] | None:
     try:
         info = path.lstat()
     except (FileNotFoundError, NotADirectoryError):
@@ -32,13 +32,13 @@ def _file_stamp(path: Path) -> tuple[int, int, int, int] | None:
     return _stamp(info)
 
 
-def _stamp(info: os.stat_result) -> tuple[int, int, int, int]:
+def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int]:
     if not stat.S_ISREG(info.st_mode):
         raise ValueError("Generated path must be a regular file.")
-    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_mode
 
 
-def _read_rebuilt(root: Path, relative: str) -> tuple[bytes, tuple[int, int, int, int]] | None:
+def _read_rebuilt(root: Path, relative: str) -> tuple[bytes, tuple[int, int, int, int, int]] | None:
     # The command can leave a child running. Open relative to directory descriptors
     # so a concurrent replacement cannot redirect this read through a symlink.
     parts = Path(relative).parts
@@ -72,14 +72,19 @@ def _first_difference(agent: bytes, rebuilt: bytes) -> str:
     return "The file bytes differ."
 
 
-def output_digest(workspace: Path, relative: str) -> str | None:
-    target = _output_path(workspace.resolve(), relative)
-    return hashlib.sha256(target.read_bytes()).hexdigest() if _file_stamp(target) else None
+def _matches_entry(actual: str | None, expected: str | None) -> bool:
+    # Older baselines held only bytes.
+    if expected is not None and ":" not in expected:
+        return split_entry(actual)[1] == expected
+    return actual == expected
 
 
 def output_changed(workspace: Path, relative: str, expected: str | None) -> bool:
     try:
-        return output_digest(workspace, relative) != expected
+        target = _output_path(workspace.resolve(), relative)
+        stamp = _file_stamp(target)
+        actual = file_entry(target.read_bytes(), stamp[-1]) if stamp else None
+        return not _matches_entry(actual, expected)
     except (OSError, ValueError):
         return True
 
@@ -103,13 +108,15 @@ def rebuild(workspace: Path, runtime: Path, entries: list[dict[str, Any]],
                   "passed": False, "agent_digest": None, "rebuilt_digest": None}
         try:
             target = _output_path(workspace, relative)
-            agent = target.read_bytes() if _file_stamp(target) else None
-            digest = hashlib.sha256(agent).hexdigest() if agent is not None else None
-            if digest == baseline.get(relative):
+            stamp = _file_stamp(target)
+            agent = target.read_bytes() if stamp else None
+            agent_entry = file_entry(agent, stamp[-1]) if stamp else None
+            mode, digest = split_entry(agent_entry)
+            if _matches_entry(agent_entry, baseline.get(relative)):
                 continue
             if not path_allowed(relative, allowed_paths):
                 raise GitSafetyError(f"phase changed unattributed path: {relative}")
-            result["agent_digest"] = digest
+            result.update(agent_digest=digest, agent_mode=mode)
             if runtime.is_relative_to(workspace):
                 raise ValueError("The rebuild needs a temporary folder outside the phase workspace.")
             with tempfile.TemporaryDirectory(prefix="generated-", dir=runtime) as directory:
@@ -123,10 +130,12 @@ def rebuild(workspace: Path, runtime: Path, entries: list[dict[str, Any]],
                         raw = read_base(path)
                     except GitSafetyError as exc:
                         raise ValueError(f"Cannot read phase base for {path}.") from exc
-                    if hashlib.sha256(raw).hexdigest() != baseline[path]:
+                    base_mode, base_digest = split_entry(baseline[path])
+                    if hashlib.sha256(raw).hexdigest() != base_digest or base_mode not in {None, "100644", "100755"}:
                         raise ValueError(f"Cannot restore phase base for {path}.")
                     restored.parent.mkdir(parents=True, exist_ok=True)
                     restored.write_bytes(raw)
+                    restored.chmod(0o755 if base_mode == "100755" else 0o644)
                 rebuilt = _output_path(scratch, relative)
                 before = _file_stamp(rebuilt)
                 command_result = run(argv, scratch, Path(directory))
@@ -138,11 +147,14 @@ def rebuild(workspace: Path, runtime: Path, entries: list[dict[str, Any]],
                     if output is None or before == output[1]:
                         result["output"] = "The command did not write the declared file."
                     else:
-                        raw, _ = output
-                        result["rebuilt_digest"] = hashlib.sha256(raw).hexdigest()
-                        result["passed"] = result["rebuilt_digest"] == digest
+                        raw, stamp = output
+                        rebuilt_mode = git_file_mode(stamp[-1])
+                        result.update(rebuilt_digest=hashlib.sha256(raw).hexdigest(), rebuilt_mode=rebuilt_mode)
+                        result["passed"] = result["rebuilt_digest"] == digest and rebuilt_mode == mode
                         if result["passed"]:
                             result["output"] = "Rebuilt by the declared command and matched."
+                        elif result["rebuilt_digest"] == digest:
+                            result["output"] = f"File modes differ. Phase mode {mode}. Rebuilt mode {rebuilt_mode}."
                         else:
                             result["output"] = (_first_difference(agent, raw) if agent is not None
                                                 else "The phase removed the declared file.")

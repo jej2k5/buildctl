@@ -5,6 +5,9 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Phase commits preserve executable bits. A change to the executable bit alone appears in review and must be on an allowed path.
+- buildctl stops with `REMEDIATION_NO_PROGRESS` when a fix round leaves the same gate failures. Fix the cause, then authorize an extra try from the console or CLI.
+
 - The web and terminal consoles show flat and agent-reported costs by phase and for the build. Use `buildctl costs --json` to read the same totals and notices as JSON.
 
 ## [0.4.1] - 2026-12-05

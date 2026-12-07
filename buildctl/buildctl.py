@@ -19,6 +19,7 @@ from typing import Any
 from .supervisor.agents import (AgentError, FORMAT_RETRYABLE_SUFFIXES, RoleRunner, load_structured,
                                 operation_output_path)
 from .supervisor.auth import AuthPreflight, AuthenticationRequired, HostAuthUnsupported, validate_codex_auth
+from .supervisor.gate_failures import failure_detail, same_failures
 from .supervisor.budget import (PHASE_COST_LIMIT, BudgetLedger, LimitExceeded, PhaseCostExceeded,
                                 configured_cost, valid_amount)
 from .supervisor.claude import ClaudeAdapter
@@ -227,7 +228,7 @@ class Supervisor:
                     raise RuntimeError("use --extra-phase-cost-usd for this stop")
             if cost_stop or levers.is_ceiling(state):
                 if not cost_stop and not authorize_extra_attempt:
-                    raise RuntimeError("this phase hit a limit; allow one extra try with retry --authorize-extra-attempt")
+                    raise RuntimeError("allow one extra try with retry --authorize-extra-attempt")
                 grant = state.extra_attempt_grant
                 if (not levers.grant_matches(state) or not nonce
                         or not secrets.compare_digest(grant.nonce, nonce)):
@@ -577,7 +578,8 @@ class Supervisor:
             self._release_phase_baseline(phase.number)
             grant = state.extra_attempt_grant
             if (grant and grant.phase == phase.number
-                    and grant.ceiling_code in {"REMEDIATION_ATTEMPTS_EXHAUSTED", "DOCUMENTATION_ATTEMPTS_EXHAUSTED"}
+                    and grant.ceiling_code in {"REMEDIATION_ATTEMPTS_EXHAUSTED", "DOCUMENTATION_ATTEMPTS_EXHAUSTED",
+                                               levers.REMEDIATION_NO_PROGRESS}
                     and grant.authorized and not grant.consumed):
                 grant.consumed = True  # the fresh count is the pass it bought
             self.store.event(state, "phase_started", phase=phase.number, attempt=state.phase_attempts[key])
@@ -611,6 +613,8 @@ class Supervisor:
         if not baseline_path.exists():
             baseline_path.write_text(json.dumps(self.git.manifest(workspace), sort_keys=True))
         baseline = json.loads(baseline_path.read_text())
+        if any(":" not in entry for entry in baseline.values()):
+            baseline = self.git.baseline_modes(baseline, state.base_sha or "")
         context = IsolationContext("implementer", workspace, self.control_root, self.root)
         role_runner = RoleRunner(self.config, self.backend, context, self.runner, self.evidence,
                                  usage=getattr(self, "usage", None))
@@ -644,6 +648,13 @@ class Supervisor:
             self._stop_on_gate_environment_failure(state, gate)
             self._stop_on_generated_failure(state, gate)
             if not gate["passed"]:
+                previous = state.operations.get(f"phase-{phase.number}:gate-{remediation}:{state.phase_attempts[key]}")
+                if previous and previous.status == "completed":
+                    prior_gate = json.loads(Path(previous.output_path).read_text())
+                    if same_failures(prior_gate, gate):
+                        allowed = self._allowed_paths(phase, workspace, paths)
+                        self._ceiling_reached(state, phase, levers.REMEDIATION_NO_PROGRESS,
+                                              failure_detail(gate, workspace, allowed))
                 if remediation >= phase.max_remediation_attempts:
                     self._ceiling_reached(state, phase, "REMEDIATION_ATTEMPTS_EXHAUSTED", "the limit on fix rounds for failing tests")
                 state.remediation_attempts[key] = remediation + 1
@@ -1401,7 +1412,7 @@ class Supervisor:
                 code = "MAX_CONSECUTIVE_FAILURES_EXHAUSTED"
                 detail = "consecutive failure ceiling reached; explicit extra-attempt authorization required"
         state.status, state.escalation_code = "human_escalation", code
-        if (code.endswith("_EXHAUSTED") or code == PHASE_COST_LIMIT) and state.current_phase is not None:
+        if (levers.offers_extra_attempt(code) or code == PHASE_COST_LIMIT) and state.current_phase is not None:
             state.extra_attempt_grant = ExtraAttemptGrant(state.current_phase, code, state.generation,
                                                           secrets.token_hex(16))
         state.escalation_detail = redact(detail, limit=500)
@@ -1474,7 +1485,7 @@ class Supervisor:
             if not (finished and finished.status == "completed" and before_path.is_file()):
                 purge_ephemeral_artifacts(workspace)
                 before_path.write_text(json.dumps(self.git.manifest(workspace), sort_keys=True))
-            before = json.loads(before_path.read_text())
+            before = self.git.baseline_modes(json.loads(before_path.read_text()), state.base_sha or "")
             output = paths["result"].with_name(f"DOC_RESULT-{label}.json")
             feedback = feedback or self._doc_feedback(paths, state.phase_attempts[key], label)
             context: dict[str, Any] = {}

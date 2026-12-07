@@ -22,6 +22,8 @@ LEVER_NUMBERS = {"start": 1, "recover": 1, "pause": 2, "resume": 3, "approve": 4
                  "reconcile-accept": 6, "reconcile-retry": 7, "trust": 8, "isolation": 9, "auth": 10,
                  "bootstrap": 11, "decide": 12, "reject": 13}
 
+REMEDIATION_NO_PROGRESS = "REMEDIATION_NO_PROGRESS"
+
 STOPPED_STATUSES = frozenset({"human_escalation", "failed"})
 # Stops that wait for a human by design. They are not failures: they show at caution, not
 # danger, and never count toward `max_consecutive_failures`.
@@ -50,8 +52,12 @@ def unknown_operations(state: BuildState) -> list[str]:
     return [key for key, value in state.operations.items() if value.status == "unknown"]
 
 
+def offers_extra_attempt(code: str | None) -> bool:
+    return bool(code and (code.endswith("_EXHAUSTED") or code == REMEDIATION_NO_PROGRESS))
+
+
 def is_ceiling(state: BuildState) -> bool:
-    return bool(state.escalation_code and state.escalation_code.endswith("_EXHAUSTED"))
+    return offers_extra_attempt(state.escalation_code)
 
 
 def decision_generation(state: BuildState) -> int:
@@ -116,6 +122,7 @@ STATUS_WORDS = {"idle": "ready", "running": "running", "paused": "paused", "huma
 
 # How a limit reads on screen. The codes themselves never change.
 LIMIT_WORDS = {"PHASE_ATTEMPTS_EXHAUSTED": "try limit", "REMEDIATION_ATTEMPTS_EXHAUSTED": "fix-round limit",
+               REMEDIATION_NO_PROGRESS: "last fix round left the same failures",
                "SEMANTIC_REVIEW_ATTEMPTS_EXHAUSTED": "review limit",
                "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED": "limit on unreadable reviews",
                "DOCUMENTATION_ATTEMPTS_EXHAUSTED": "docs send-back limit"}
@@ -221,18 +228,21 @@ def levers(state: BuildState, facts: dict[str, Any]) -> list[dict[str, Any]]:
     stopped = is_stopped(state) and not requirement
     if is_ceiling(state):
         grant = state.extra_attempt_grant
+        repeated = state.escalation_code == REMEDIATION_NO_PROGRESS
         result.append(_lever(
             "grant", "Allow one extra try",
             ["retry", "--authorize-extra-attempt", "--nonce", grant.nonce if grant else ""], [
                 lock_condition,
-                _condition("stopped", "The phase hit a limit", stopped, limit_words(state.escalation_code)),
+                _condition("stopped", "The phase stopped after a fix round" if repeated else "The phase hit a limit",
+                           stopped, limit_words(state.escalation_code)),
                 _condition("reconciled", "No agent call is left unfinished", not unknown,
                            f"{len(unknown)} unfinished" if unknown else ""),
-                _condition("grant", "The extra try is for this phase and this limit", grant_matches(state),
+                _condition("grant", "The extra try is for this phase and this stop", grant_matches(state),
                            f"phase {grant.phase}, {limit_words(grant.ceiling_code)}" if grant else "no extra try offered"),
             ], confirm={"kind": "phase", "value": str(state.current_phase), "length": None,
                         "prompt": "Type the phase number to pay for one more try"},
-            spends=True, summary="Pay for one more try past the limit. It's used up when that try starts."))
+            spends=True, summary=("Fix the cause, then pay for one more try." if repeated
+                                  else "Pay for one more try past the limit. It's used up when that try starts.")))
     elif requirement and is_stopped(state) and checkpoint_is_stale(state, facts.get("tree_hash")):
         result.append(_lever("retry", "Reissue checkpoint", ["retry"], [
             lock_condition,

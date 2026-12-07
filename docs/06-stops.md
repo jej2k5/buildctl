@@ -240,6 +240,12 @@ Another fix round would go over the phase's `max_remediation_attempts` for this 
 
 **Clear it:** `buildctl retry --authorize-extra-attempt --nonce <n>`, with the nonce from `status`. The retry is a fresh try, and each try counts its own fix rounds, so it gets the full allowance. Or fix the cause first.
 
+#### REMEDIATION_NO_PROGRESS {#REMEDIATION_NO_PROGRESS signal=danger}
+
+The last fix round left the same failing checks and output. buildctl ignores changes such as temporary directory names and run times when it compares the output. The stop detail lists the failing checks and any files it found outside the phase's allowed paths.
+
+**Clear it:** fix the cause, then run `buildctl retry --authorize-extra-attempt --nonce <n>` with the nonce from `buildctl status`. The retry starts a fresh try.
+
 #### DOCUMENTATION_ATTEMPTS_EXHAUSTED {#DOCUMENTATION_ATTEMPTS_EXHAUSTED signal=danger}
 
 The [docs writer](#documentation) was sent back `documentation.max_attempts` times in this try, by failing docs checks or by review findings on the docs, and still didn't clear them. Each send-back is in the history log as `documentation_remediation`, and each check result is in the phase's files as `DOC_GATE_RESULT`.

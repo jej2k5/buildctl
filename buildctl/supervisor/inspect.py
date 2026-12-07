@@ -47,6 +47,9 @@ ESCALATIONS: dict[str, tuple[str, str]] = {
     "GATE_ENVIRONMENT_FAILURE": ("Setup couldn't run a tool or the sandbox couldn't start a check. No fix round ran.",
                                  "Read the stop detail, fix the machine (often a tool installed inside the home "
                                  "folder), run `buildctl isolation verify`, then retry."),
+    lever_rules.REMEDIATION_NO_PROGRESS: (
+        "The last fix round left the same failures.",
+        "Fix the cause, then run `buildctl retry --authorize-extra-attempt --nonce <n>` with the nonce from status."),
     "REVIEW_COVERAGE_GAP": ("Some changed files have no review assignment.",
                             "Check the paths in the stop detail and the review routing artifact."),
     "UNREVIEWABLE_DELTA": ("The change has binary or very large files the reviewer can't read.",
