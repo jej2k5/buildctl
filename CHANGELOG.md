@@ -5,10 +5,18 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
-- Phase commits preserve executable bits. A change to the executable bit alone appears in review and must be on an allowed path.
-- buildctl stops with `REMEDIATION_NO_PROGRESS` when a fix round leaves the same gate failures. Fix the cause, then authorize an extra try from the console or CLI.
+## [0.4.2] - 2026-12-06
+
+buildctl built phases 33 and 34 from a pinned install of v0.4.1. The release itself (version numbers, this changelog section, the rebuilt manual) was made by hand in one commit on the build branch, because milestone 0.4.2 has no release phase. There were no other hand commits on the build branch after the milestone setup merges (PRs #42 and #43).
+
+### Added
 
 - The web and terminal consoles show flat and agent-reported costs by phase and for the build. Use `buildctl costs --json` to read the same totals and notices as JSON.
+
+### Fixed
+
+- Phase commits preserve executable bits. A change to the executable bit alone appears in review and must be on an allowed path.
+- buildctl stops with `REMEDIATION_NO_PROGRESS` when a fix round leaves the same gate failures. Fix the cause, then authorize an extra try from the console or CLI.
 
 ## [0.4.1] - 2026-12-05
 
@@ -122,7 +130,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/jej2k5/buildctl/tree/v0.4.2
 [0.4.1]: https://github.com/jej2k5/buildctl/tree/v0.4.1
 [0.4.0]: https://github.com/jej2k5/buildctl/tree/v0.4.0
 [0.3.0]: https://github.com/jej2k5/buildctl/tree/v0.3.0
