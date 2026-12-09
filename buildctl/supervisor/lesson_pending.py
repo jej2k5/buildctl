@@ -1,0 +1,80 @@
+"""Keep approved additions outside the project until the operator applies them."""
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from .lesson_files import LOCAL_ID, Lesson, LessonError, parse_lesson
+from .lesson_layout import LESSONS_DIR, _json, read_project_lessons
+from .lesson_requests import LessonRequestStore
+from .state import now
+
+
+def next_id(prefix: str, reserved) -> str:
+    numbers = [int(item[len(prefix):]) for item in reserved if item.startswith(prefix)]
+    return f"{prefix}{max(numbers, default=0) + 1}"
+
+
+def publish_lesson(path: Path, raw: bytes) -> None:
+    """Publish a complete file without replacing an existing entry."""
+    path.parent.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent) as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.link(stream.name, path)
+
+
+class PendingLessons:
+    """Writers hold the project lock. Readers see an atomic snapshot."""
+
+    def __init__(self, control_root: Path):
+        self.store = LessonRequestStore(control_root)
+        self.path = self.store.folder / "pending.json"
+
+    def read(self) -> dict:
+        if self.path.parent.is_symlink():
+            raise LessonError(f"{self.path.parent}: expected a regular directory")
+        if not self.path.exists() and not self.path.is_symlink():
+            return {"entries": {}, "changed_at": None}
+        return _json(self.path)
+
+    def project_id(self, root: Path, journal: dict) -> str:
+        current = read_project_lessons(root / LESSONS_DIR, optional=True)
+        return next_id("L-", {*journal["entries"], *(lesson.id for lesson in current)})
+
+    def add(self, journal: dict, lesson: Lesson, *, draft: str | None = None,
+            note: str | None = None) -> None:
+        if not re.fullmatch(LOCAL_ID, lesson.id) or lesson.id in journal["entries"]:
+            raise LessonError(f"Cannot queue lesson {lesson.id}.")
+        journal["entries"][lesson.id] = {"text": lesson.raw.decode("utf-8"), "draft": draft, "note": note}
+        self.store.write_record(self.path.name, journal)
+
+    def apply(self, root: Path) -> list[str]:
+        journal = self.read()
+        folder = root / LESSONS_DIR
+        pending = {key: entry for key, entry in journal["entries"].items() if "text" in entry}
+        if not pending:
+            return []
+        read_project_lessons(folder, optional=True)
+        for lesson_id, entry in pending.items():
+            if not re.fullmatch(LOCAL_ID, lesson_id):
+                raise LessonError(f"{self.path}: invalid project lesson ID {lesson_id}")
+            path = folder / f"{lesson_id}.md"
+            raw = entry["text"].encode()
+            if parse_lesson(path, raw).id != lesson_id:
+                raise LessonError(f"{path}: lesson ID must match the filename")
+            if path.exists() and path.read_bytes() != raw:
+                raise LessonError(f"{path}: a different lesson already uses this ID")
+        # Record the change before touching the worktree so a retry can recover.
+        journal["changed_at"] = now()
+        self.store.write_record(self.path.name, journal)
+        for lesson_id, entry in pending.items():
+            path = folder / f"{lesson_id}.md"
+            if not path.exists():
+                publish_lesson(path, entry["text"].encode())
+            del entry["text"]
+            self.store.write_record(self.path.name, journal)
+        return list(pending)

@@ -33,6 +33,11 @@ class LessonRequestStore:
         return dict(sorted(records.items()))
 
     def _write(self, filename: str, records: dict[str, dict]) -> None:
+        self.write_record(filename, records)
+
+    def write_record(self, filename: str, records: dict) -> None:
+        if self.folder.is_symlink():
+            raise LessonError(f"{self.folder}: expected a regular directory")
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=self.folder, mode="w", encoding="utf-8", delete=False) as stream:
             temporary = Path(stream.name)

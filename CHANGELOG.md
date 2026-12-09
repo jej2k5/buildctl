@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Review and decide lesson drafts in the terminal, write practices, and apply pending lessons to a stopped build without committing.
+
 - Enable lesson drafting in build settings to turn repeat findings into drafts between phases or with `buildctl lessons draft`. Draft calls count toward the daily budget.
 
 - The audit log records why lesson drafts were skipped or rejected. Run `buildctl lessons draft` to retry failed or interrupted calls.

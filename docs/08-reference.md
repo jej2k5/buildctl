@@ -31,6 +31,11 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `lessons list` | List entries in the project's lesson folder. See [Lessons](#lessons). |
 | `lessons show <id>` | Show an entry's scope, reviewer check and decision record. |
 | `lessons draft` | Check project history for repeated paid fix rounds and draft pending lessons while the build is stopped. See [Draft lessons](#draft-lessons). |
+| `lessons drafts` | Show drafts waiting for a decision and the evidence for each one. Get the decision nonce with `--json`. |
+| `lessons decide <draft> <answer> --nonce N` | Use `approve` or `decline`. Approved lessons wait for apply. |
+| `lessons pending` | List entries waiting for apply and report whether apply is allowed. |
+| `lessons apply` | Write pending lessons to the project's working tree while the build is stopped. |
+| `lessons practice` | Use `practice new --title TEXT --body FILE --check TEXT` to write a practice. See [Approve drafts and write practices](#approve-lesson-drafts) for scope and shared checkout options. |
 | `lessons history` | Show the phases recorded by each machine for this project, with machine IDs, labels and newest dates. |
 | `lessons backfill` | Record missing phase history from this machine's saved build state. |
 | `bootstrap` | Create the build state. Requires fresh isolation conformance. |

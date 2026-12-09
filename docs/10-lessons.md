@@ -103,9 +103,36 @@ Draft charges are assigned to the latest phase in the request's evidence.
 `buildctl costs` shows the ledger charge for lesson drafting below that
 phase's usage totals.
 
-Look for draft text in `lessons/requests.json` inside buildctl's control
-folder. Each draft uses a provisional ID and date. The draft stays there
-for operator review. Interrupted calls remain visible in the phase's
+Run `buildctl lessons drafts` to read the drafts and their evidence.
+Each draft uses a provisional lesson ID and date. Interrupted calls remain visible in the phase's
 agent calls. Run `buildctl lessons draft` to try failed or interrupted
 calls again. Each retry reserves a new charge. Requests that returned
 malformed output or no lesson stay discarded.
+
+### Approve drafts and write practices {#approve-lesson-drafts}
+
+Run `buildctl lessons drafts --json` to get a draft's `id` and `nonce`.
+Pass both to `buildctl lessons decide DRAFT approve --nonce N` or use
+`decline` to close the draft. If the draft changed, list it again and
+review it before deciding. If the supervisor holds the build lock, wait
+for it to stop and try again. Add `--note TEXT` to record why you decided.
+To edit a draft, save its Markdown in a file and pass `--edit FILE`
+with `approve`. buildctl checks the edited file and keeps the original
+evidence. It assigns the lesson ID and decision date on approval.
+
+To write a practice, run
+`buildctl lessons practice new --title TEXT --body FILE --check TEXT`.
+The file holds the Markdown body. Optionally pass space-separated values
+to `--paths`, `--languages` and `--roles`. The defaults are all paths,
+all languages, and the implementer and reviewer roles. The practice
+records your Git `user.name`, or your login name if Git has no name.
+Use `--shared --checkout PATH` to write directly to a separate shared
+lesson checkout while it is stopped.
+
+Approved lessons and project practices wait in the control folder.
+Use `buildctl lessons pending` to list them and `buildctl lessons apply`
+to write them to `lessons/` when the build is idle, paused or at a
+checkpoint. The files stay uncommitted. Commit the changes and run
+`buildctl trust init` to pin the new commit.
+Use `--json` on `drafts` or `pending` for the list and apply availability,
+and on `decide` or `apply` for the result or refusal reason.

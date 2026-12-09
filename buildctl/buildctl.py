@@ -1843,13 +1843,16 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--request-id", help="caller request identity for a command that changes state: "
                                              "recorded before it acts, never run twice")
     commands = result.add_subparsers(dest="command", required=True)
-    lessons = commands.add_parser("lessons", help="read lessons and manage project build history")
+    from .supervisor.lesson_approval import add_approval_commands
+
+    lessons = commands.add_parser("lessons", help="manage lessons and project build history")
     lesson_commands = lessons.add_subparsers(dest="lesson_command", required=True)
     lesson_list = lesson_commands.add_parser("list", help="list the lessons in a folder")
     lesson_show = lesson_commands.add_parser("show", help="show a lesson by id")
     lesson_show.add_argument("id")
     for command in (lesson_list, lesson_show):
         command.add_argument("--repo", dest="lessons_folder", help="read this lessons folder directly")
+    add_approval_commands(lesson_commands)
     lesson_commands.add_parser("draft", help="draft lessons from repeated paid fix rounds")
     lesson_commands.add_parser("history", help="show this project's build history by machine")
     lesson_commands.add_parser("backfill", help="record missing build history from this machine's state")
@@ -1988,6 +1991,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "lessons":
+            from .supervisor.lesson_approval import COMMANDS, approval_command
             from .supervisor.lesson_cli import lessons_command
 
             if args.request_id is not None:
@@ -2027,6 +2031,8 @@ def main(argv: list[str] | None = None) -> int:
                     count = backfill(git, control_root, config)
                     print(f"Recorded build history for {count} phase(s)." if count else "No missing build history.")
                 return 0
+            if args.lesson_command in COMMANDS:
+                return approval_command(args, resolve_repository, control_root_for)
             return lessons_command(args, resolve_repository)
         root = resolve_repository(args.repo)
         control_root = control_root_for(root)
