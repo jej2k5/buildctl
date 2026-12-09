@@ -132,6 +132,7 @@ class BuildState:
     operations: dict[str, Operation] = field(default_factory=dict)
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)
     started_at: str | None = None
+    phase_history: dict[str, Any] = field(default_factory=dict)
     updated_at: str = field(default_factory=now)
     history: list[dict[str, Any]] = field(default_factory=list)
     requests: dict[str, dict[str, Any]] = field(default_factory=dict)

@@ -372,15 +372,24 @@ class GitManager:
             raise GitSafetyError(f"{target} did not fast-forward to {phase_branch}")
         return target
 
-    def publish(self, phase: Any) -> str:
+    def pushes_receipts(self) -> bool:
+        return (self.config["git"]["push"] and recording_enabled(self.config)
+                and self._git("show-ref", "--verify", "--quiet", f"refs/heads/{EVIDENCE_BRANCH}",
+                              check=False).returncode == 0)
+
+    def publish(self, phase: Any, *, atomic_receipts: bool = False) -> str:
         git = self.config["git"]
+        phase_branch = f"build/phase-{phase.number}"
         if not git["push"]:
-            return f"integrated:{self.integrate(f'build/phase-{phase.number}')}"
-        # Receipts first, so code never reaches the remote without its evidence.
-        if recording_enabled(self.config) and self._git("show-ref", "--verify", "--quiet",
-                                                        f"refs/heads/{EVIDENCE_BRANCH}", check=False).returncode == 0:
-            self._git("push", git["remote"], f"refs/heads/{EVIDENCE_BRANCH}:refs/heads/{EVIDENCE_BRANCH}")
-        self._git("push", "-u", git["remote"], f"build/phase-{phase.number}")
+            return f"integrated:{self.integrate(phase_branch)}"
+        receipts = f"refs/heads/{EVIDENCE_BRANCH}"
+        push_receipts = self.pushes_receipts()
+        if push_receipts and atomic_receipts:
+            self._git("push", "--atomic", "-u", git["remote"], f"{receipts}:{receipts}", phase_branch)
+        else:
+            if push_receipts:
+                self._git("push", git["remote"], f"{receipts}:{receipts}")
+            self._git("push", "-u", git["remote"], phase_branch)
         if not git["create_pr"]:
             return "pushed"
         result = self.runner(["gh", "pr", "create", "--fill"], cwd=self.root, text=True, capture_output=True)

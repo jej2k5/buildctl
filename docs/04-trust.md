@@ -15,6 +15,10 @@ buildctl refuses to run under rules or code you haven't accepted. You accept the
 `trust init` automatically validates and pins the root `lessons/` folder. The
 `governance_documents` list takes individual files. See [Lessons](#lessons).
 
+buildctl writes receipts and phase history itself, outside the rule that only reviewed bytes are committed. Each machine saves phase history on its own Git reference. It contains redacted findings, debate results, attempt summaries and stop reasons. buildctl removes quoted code blocks and diff lines and keeps prompt artifacts out of the record.
+
+buildctl saves history when a phase attempt ends. Approval, a debate ruling, an unsettled agent call or a publication retry can continue the same attempt. When buildctl publishes a phase with receipts, it also tries to push the machine's history. A history failure is logged as `history_write_failed`. Phase and receipt publication and operator actions can still proceed. Set `BUILDCTL_MACHINE_LABEL` to give the machine a short label. The reference uses a random ID saved in buildctl's state folder.
+
 ### When to pin again {#retrust}
 
 Run `trust init` again after you:

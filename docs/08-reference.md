@@ -138,6 +138,12 @@ Accepted with no terminal record means the command is still running, or was inte
 | `phases[].specialists` | Optional list of picks. Each pick has a roster `name` and a non-empty `reason` for using that specialist in the phase. |
 | `phases[].documentation` | `false` skips the documentation step for that phase, for test-only or tooling changes. Default `true`. |
 
+#### Environment settings
+
+| Variable | What it does |
+|---|---|
+| `BUILDCTL_MACHINE_LABEL` | Optional text label for this machine. Spaces and Unicode are allowed. buildctl removes control characters and applies history redaction, then keeps up to 80 characters in each history entry, including entries pushed to the remote. |
+
 ### Generated files {#generated-files}
 
 Use `generated` to declare which command produces each file. For example, `docs/build.py` produces the manual page. Add this key inside the `build.yaml` object.

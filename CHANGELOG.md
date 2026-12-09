@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- buildctl saves redacted phase history on a Git reference for each machine and pushes it with receipts.
+
 - Read project lessons and pinned shared copies with `buildctl lessons list` and `buildctl lessons show ID`. Trust initialization validates and pins the project's root `lessons/` folder.
 
 ## [0.4.2] - 2026-12-06
