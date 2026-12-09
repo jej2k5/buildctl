@@ -1,8 +1,49 @@
 # Roadmap
 
-buildctl builds itself. The supervisor runs from a pinned install of the latest release (v0.4.1 for milestone 0.4.2); this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
+buildctl builds itself. The supervisor runs from a pinned install of the latest release (v0.4.2 for milestone 0.5.0); this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
 
-## Milestone 0.4.2
+## Milestone 0.5.0: lessons and practices
+
+Each project learns from its own builds, and projects learn from each other through a shared lessons repository. buildctl keeps each build's findings with the project's receipts, so builds on any machine count. An AI drafts a lesson when the same problem costs fix rounds twice, the operator approves it, and a debate ruling becomes a lesson on its own. Operators can also write or import their own practices. Lessons reach the builder, the reviewer, discovery and the specialists, pinned and capped, and each one shows whether it is working. A security reviewer checks every phase that touches trust, prompts or fetching. Planned in discovery on 2026-12-09; decisions in `docs/planning/shared-lessons.md`.
+
+35. Lesson files and where they live
+   Lessons have one checked file format, and you can list and read a project's lessons.
+36. Keep each project's build history with its receipts
+   Every build, on a Mac or a Linux machine, leaves its findings and stops in the project's own repository.
+37. See and backfill build history
+   You can see each project's recorded history and fill in history for builds that ran before this release.
+38. Find problems that keep costing fix rounds
+   buildctl spots problems that have cost you fix rounds twice.
+39. Draft project lessons from repeated fix rounds
+   When a problem costs you fix rounds twice, a written lesson is waiting for your approval.
+40. Approve lessons from the terminal
+   You approve, edit or decline lesson drafts from the terminal, and move approved ones in when the build is idle.
+41. Resume safely after lessons change
+   A build never runs on lessons you haven't pinned, and picks up where it stopped once you do.
+42. Import practices from an existing document
+   You can turn a style guide or instruction file you already have into practices, approving each one.
+43. Lessons view in both screens
+   You approve, edit or decline lesson drafts from the web console or the terminal screen.
+44. Debate rulings become lessons
+   A debate you settle with a note becomes a lesson without a second approval.
+45. Give project lessons to the builder and reviewer
+   The builder follows your project's lessons, and the reviewer checks for them, on every phase.
+46. Pin the shared lessons repository
+   Projects can use lessons from the shared repository, pinned to an exact version.
+47. List the projects that share lessons
+   You keep the list of projects that share lessons.
+48. Move lessons up to the shared repository
+   Lessons that matter everywhere move to the shared repository, by your hand or at buildctl's suggestion.
+49. Give lessons to discovery and specialists
+   Discovery plans around known traps, and each specialist gets the lessons for its area.
+50. Show whether each lesson is working
+   Each lesson shows whether its problem is fading, and stale ones are flagged for you to retire.
+51. Suggestions and lesson trends in both screens
+   You see in either screen which lessons are working, approve suggestions to share, and retire stale ones.
+52. Release 0.5.0
+   Version 0.5.0 is released with a changelog and manual that match.
+
+## Milestone 0.4.2 (shipped)
 
 Real cost next to the flat charge on screen, plus two fixes found in the Yapkie build. Cost totals asked for by JJ on 2026-12-05 while watching the Yapkie build in the terminal UI.
 
@@ -71,6 +112,5 @@ Phases 0 to 10: changelog, generated files, terminal phase detail, live progress
 
 ## Later
 
-- Shared lessons across projects: `docs/planning/shared-lessons.md`.
 - Demos, posts and release notes made by buildctl: `docs/planning/self-hosted-launch.md`, `docs/planning/narrator-carryover.md`.
 - Chunked review for very large changes: `docs/planning/large-changes.md`.

@@ -11,11 +11,14 @@
     "max_review_file_bytes": 250000
   },
   "operation_cost_usd": {
-    "implementation": 2,
-    "review": 2,
-    "remediation": 2,
     "debate": 5,
-    "debate_turn": 2
+    "debate_turn": 2,
+    "implement_brief": 2.0,
+    "implementation": 2,
+    "remediation": 2,
+    "review": 2,
+    "review_combine": 2.0,
+    "review_specialist": 2.0
   },
   "governance_documents": [
     "PRODUCT.md",
@@ -27,14 +30,15 @@
     "docs/planning/live-progress.md",
     "docs/planning/self-hosted-launch.md",
     "docs/planning/specialist-agents.md",
-    "docs/planning/discovery-scope.md"
+    "docs/planning/discovery-scope.md",
+    "docs/planning/shared-lessons.md"
   ],
   "git": {
     "remote": "origin",
     "push": false,
     "create_pr": false,
     "merge": false,
-    "integration_branch": "build/0.4.1"
+    "integration_branch": "build/0.5.0"
   },
   "roles": {
     "implementer": {
@@ -105,7 +109,9 @@
     "discovery-picks": 22,
     "0.4.0": 28,
     "real-cost": 25,
-    "0.4.1": 32
+    "0.4.1": 32,
+    "lessons-approval": 42,
+    "0.5.0": 52
   },
   "checkpoints": {
     "before_phases": [
@@ -119,9 +125,12 @@
       23,
       28,
       29,
-      32
+      32,
+      35,
+      45,
+      52
     ],
-    "mvp_completion": 32
+    "mvp_completion": 52
   },
   "phase_defaults": {
     "required_files": [
@@ -726,6 +735,995 @@
           "docs/handoffs/PHASE_{phase}.md"
         ]
       }
+    },
+    {
+      "number": 35,
+      "name": "Lesson files and where they live",
+      "prompt": "prompts/phases/phase-35-lesson-files-and-where-they-live.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_files.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_files'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['widen', 'outside_subset', 'missing_evidence']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import subprocess, sys; r = subprocess.run([sys.executable, '-m', 'buildctl', 'lessons', 'list', '--repo', 'tests/fixtures/lessons'], capture_output=True, text=True); print(r.stdout, r.stderr); sys.exit(r.returncode != 0 or 'L-' not in r.stdout)"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import os, subprocess, sys; f = 'tests/fixtures/lessons-widening'; assert os.path.isdir(f), 'fixture missing'; r = subprocess.run([sys.executable, '-m', 'buildctl', 'lessons', 'list', '--repo', f], capture_output=True, text=True); out = r.stdout + r.stderr; print(out); sys.exit(not (r.returncode != 0 and 'allowed_paths' in out and '.md' in out and 'Traceback' not in out))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Adds a governed lessons folder to trust init and a parser for files the operator does not write by hand."
+        }
+      ]
+    },
+    {
+      "number": 36,
+      "name": "Keep each project's build history with its receipts",
+      "prompt": "prompts/phases/phase-36-keep-each-project-s-build-history-with-its-receipts.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_project_history.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_project_history'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['credential', 'no_code', 'stopped', 'two_machines']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Writes redacted history to a git reference that gets pushed."
+        }
+      ]
+    },
+    {
+      "number": 37,
+      "name": "See and backfill build history",
+      "prompt": "prompts/phases/phase-37-see-and-backfill-build-history.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_history_backfill.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_history_backfill'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['refuses_while_running', 'second_run', 'never_push', 'other_machine']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Reads local state and writes history entries that get pushed."
+        }
+      ]
+    },
+    {
+      "number": 38,
+      "name": "Find problems that keep costing fix rounds",
+      "prompt": "prompts/phases/phase-38-find-problems-that-keep-costing-fix-rounds.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_repeats.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_repeats'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['fix_round', 'other_machine', 'declined']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Reads history fetched from other machines, which is untrusted input."
+        }
+      ]
+    },
+    {
+      "number": 39,
+      "name": "Draft project lessons from repeated fix rounds",
+      "prompt": "prompts/phases/phase-39-draft-project-lessons-from-repeated-fix-rounds.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_drafting.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_drafting'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['sandbox', 'budget', 'between_phases', 'off_without_config']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Adds a paid AI call on the host that must stay read-only and budgeted."
+        }
+      ]
+    },
+    {
+      "number": 40,
+      "name": "Approve lessons from the terminal",
+      "prompt": "prompts/phases/phase-40-approve-lessons-from-the-terminal.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_approval.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_approval'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['stale_nonce', 'apply_refuses', 'json', 'practice']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Adds an operator-only approval with nonce checks and writes toward a governed folder."
+        }
+      ]
+    },
+    {
+      "number": 41,
+      "name": "Resume safely after lessons change",
+      "prompt": "prompts/phases/phase-41-resume-safely-after-lessons-change.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_resume.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_resume'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['resume_refused', 'resume_after_pin', 'keeps_progress', 'other_governed_change']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Changes trust init and the guard that keeps a build on pinned files."
+        }
+      ]
+    },
+    {
+      "number": 42,
+      "name": "Import practices from an existing document",
+      "prompt": "prompts/phases/phase-42-import-practices-from-an-existing-document.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_practice_import.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_practice_import'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['splits', 'generic', 'approval', 'no_tools', 'refuses_while_running']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 6 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Sends an outside document to an AI call and turns its output into standing instructions."
+        }
+      ]
+    },
+    {
+      "number": 43,
+      "name": "Lessons view in both screens",
+      "prompt": "prompts/phases/phase-43-lessons-view-in-both-screens.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "ui/uitests/test_lessons_view.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('uitests.test_lessons_view'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['stale_nonce', 'calls_cli']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 4 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Adds console and terminal routes for an operator-only approval."
+        }
+      ]
+    },
+    {
+      "number": 44,
+      "name": "Debate rulings become lessons",
+      "prompt": "prompts/phases/phase-44-debate-rulings-become-lessons.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_ruling_lessons.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_ruling_lessons'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['agent_settled', 'write_failure', 'pending', 'position_injection', 'claim_injection']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Writes lessons from debate state toward a governed folder."
+        }
+      ]
+    },
+    {
+      "number": 45,
+      "name": "Give project lessons to the builder and reviewer",
+      "prompt": "prompts/phases/phase-45-give-project-lessons-to-the-builder-and-reviewer.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_delivery.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_delivery'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['governance_order', 'cap', 'history_records']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Changes what text reaches every implementer and reviewer prompt."
+        }
+      ]
+    },
+    {
+      "number": 46,
+      "name": "Pin the shared lessons repository",
+      "prompt": "prompts/phases/phase-46-pin-the-shared-lessons-repository.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_shared_lessons.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_shared_lessons'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['symlink', 'dotdot', 'refuses_while_running', 'transport']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Pulls lessons from another repository into a governed folder."
+        }
+      ]
+    },
+    {
+      "number": 47,
+      "name": "List the projects that share lessons",
+      "prompt": "prompts/phases/phase-47-list-the-projects-that-share-lessons.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_projects.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_projects'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['credential', 'unsafe', 'uncommitted', 'transport', 'duplicate_name']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Writes fetch addresses for other repositories, which must never carry credentials."
+        }
+      ]
+    },
+    {
+      "number": 48,
+      "name": "Move lessons up to the shared repository",
+      "prompt": "prompts/phases/phase-48-move-lessons-up-to-the-shared-repository.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_promotion.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_promotion'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['unsafe_path', 'only_history_ref', 'never_push', 'transport']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Fetches other projects' history and writes into the shared checkout."
+        }
+      ]
+    },
+    {
+      "number": 49,
+      "name": "Give lessons to discovery and specialists",
+      "prompt": "prompts/phases/phase-49-give-lessons-to-discovery-and-specialists.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_roles.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_roles'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['governance_order', 'other_specialist', 'discovery_unchanged']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md",
+          "discover/"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Changes what text reaches specialist and discovery prompts."
+        }
+      ]
+    },
+    {
+      "number": 50,
+      "name": "Show whether each lesson is working",
+      "prompt": "prompts/phases/phase-50-show-whether-each-lesson-is-working.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "tests/test_lesson_measuring.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_measuring'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['clock', 'overruled', 'retire_pending', 'retire_shared']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/",
+          "tests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Adds a retire command that writes toward a governed folder."
+        }
+      ]
+    },
+    {
+      "number": 51,
+      "name": "Suggestions and lesson trends in both screens",
+      "prompt": "prompts/phases/phase-51-suggestions-and-lesson-trends-in-both-screens.md",
+      "acceptance": {
+        "required_files": [
+          "docs/handoffs/PHASE_{phase}.md",
+          "ui/uitests/test_lesson_trends.py"
+        ],
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('uitests.test_lesson_trends'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['shows_recurring_fading_gone', 'retire_calls_cli', 'suggestion_calls_cli']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 4 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "ui/buildctl_ui/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ],
+        "invariants": [
+          "only_reviewed_bytes_committed",
+          "agents_never_touch_state_git_or_budget",
+          "sandbox_fail_closed",
+          "kernel_stays_dependency_free",
+          "ui_mutates_only_through_the_cli",
+          "plain_words_on_screen",
+          "lessons_never_loosen_rules",
+          "lessons_folder_written_only_by_operator_commands",
+          "history_holds_no_code_prompts_or_diffs",
+          "lesson_decisions_are_operator_only"
+        ]
+      },
+      "specialists": [
+        {
+          "name": "security",
+          "reason": "Adds console routes for an operator-only retire action."
+        }
+      ]
+    },
+    {
+      "number": 52,
+      "name": "Release 0.5.0",
+      "prompt": "prompts/phases/phase-52-release-0-5-0.md",
+      "acceptance": {
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, buildctl; sys.exit(buildctl.__version__ != '0.5.0')"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import re, sys; ok = all(re.search(r'^version = \"0\\.5\\.0\"', open(p).read(), re.M) for p in ('ui/pyproject.toml', 'drafts/pyproject.toml', 'discover/pyproject.toml')); sys.exit(not ok)"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import re, sys; t = open('CHANGELOG.md').read(); u = re.search(r'^## \\[Unreleased\\]', t, re.M); v = re.search(r'^## \\[0\\.5\\.0\\] - \\d{4}-\\d{2}-\\d{2}\\n(.*?)(?=^## \\[)', t, re.M | re.S); sys.exit(not (u and v and u.start() < v.start() and v.group(1).strip()))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_files'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['widen', 'outside_subset', 'missing_evidence']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_project_history'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['credential', 'no_code', 'stopped', 'two_machines']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_history_backfill'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['refuses_while_running', 'second_run', 'never_push', 'other_machine']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_repeats'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['fix_round', 'other_machine', 'declined']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_drafting'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['sandbox', 'budget', 'between_phases', 'off_without_config']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_approval'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['stale_nonce', 'apply_refuses', 'json', 'practice']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_resume'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['resume_refused', 'resume_after_pin', 'keeps_progress', 'other_governed_change']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_practice_import'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['splits', 'generic', 'approval', 'no_tools', 'refuses_while_running']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 6 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('uitests.test_lessons_view'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['stale_nonce', 'calls_cli']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 4 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_ruling_lessons'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['agent_settled', 'write_failure', 'pending', 'position_injection', 'claim_injection']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_delivery'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['governance_order', 'cap', 'history_records']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_shared_lessons'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['symlink', 'dotdot', 'refuses_while_running', 'transport']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_projects'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['credential', 'unsafe', 'uncommitted', 'transport', 'duplicate_name']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_promotion'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['unsafe_path', 'only_history_ref', 'never_push', 'transport']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_roles'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['governance_order', 'other_specialist', 'discovery_unchanged']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('tests.test_lesson_measuring'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['clock', 'overruled', 'retire_pending', 'retire_shared']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 5 or bool(missing))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('uitests.test_lesson_trends'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['shows_recurring_fading_gone', 'retire_calls_cli', 'suggestion_calls_cli']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 4 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/__init__.py",
+          "ui/pyproject.toml",
+          "drafts/pyproject.toml",
+          "discover/pyproject.toml",
+          "README.md",
+          "tests/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
     }
   ],
   "generated": [
@@ -743,5 +1741,18 @@
         "docs/build.py"
       ]
     }
-  ]
+  ],
+  "specialists": {
+    "security": {
+      "brief": "prompts/specialists/security.md",
+      "paths": [
+        "buildctl/**",
+        "ui/buildctl_ui/**",
+        "discover/**"
+      ],
+      "reason": "buildctl is a governance tool: its trust, approval, sandbox and budget code under buildctl/, the console routes under ui/buildctl_ui/, and discovery's prompt assembly under discover/ are its security boundary. Milestone 0.5.0 sends AI-written and cross-project text into every agent prompt.",
+      "reviewer_only": true,
+      "skills": []
+    }
+  }
 }

@@ -23,7 +23,7 @@ One operator: a senior engineer who wrote the roadmap (`build.yaml` plus phase p
 
 ## Product Purpose
 
-buildctl is a deterministic, restart-safe supervisor for agent-built software. One agent (Codex) implements each phase, another (Claude) reviews it adversarially, acceptance commands run sandboxed with no network, and only reviewed, allowed bytes are committed. buildctl owns state, git history and budget; agents never touch them.
+buildctl is a deterministic, restart-safe supervisor for agent-built software. One agent (Codex) implements each phase, another (Claude) reviews it adversarially, acceptance commands run sandboxed with no network, and only reviewed, allowed bytes are committed. buildctl owns state, git history and budget; agents never touch them. buildctl's own records, the receipts and the build history it pushes beside them, are written by buildctl itself, not by an agent, so they sit outside the reviewed-bytes rule; they never hold code, prompts or diffs.
 
 The UI exists because today every answer comes back as JSON on stdout and every action needs a nonce copied out of `status`. Success means the operator understands why a build stopped, and acts on it correctly, in under a minute without reading raw JSON, while every safety property of the CLI still holds.
 
