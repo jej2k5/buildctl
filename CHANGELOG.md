@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Read project lessons and pinned shared copies with `buildctl lessons list` and `buildctl lessons show ID`. Trust initialization validates and pins the project's root `lessons/` folder.
+
 ## [0.4.2] - 2026-12-06
 
 buildctl built phases 33 and 34 from a pinned install of v0.4.1. The release itself (version numbers, this changelog section, the rebuilt manual) was made by hand in one commit on the build branch, because milestone 0.4.2 has no release phase. There were no other hand commits on the build branch after the milestone setup merges (PRs #42 and #43).

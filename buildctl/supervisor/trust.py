@@ -9,7 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from .governance import GOVERNANCE_PATHS, is_governance_path
+from .governance import LESSONS_PREFIX, is_governance_path
+from .lesson_layout import LESSONS_DIR, read_project_lessons
 from .skills import governed_prefixes
 from .kernel import kernel_identity
 from .phases import ConfigurationError, SPECIALIST_BRIEF_DIRECTORY, load_config_text
@@ -77,11 +78,14 @@ class TrustStore:
             if isinstance(entry, dict) and isinstance(entry.get("brief"), str)
             and entry["brief"].startswith(SPECIALIST_BRIEF_DIRECTORY)
         } if isinstance(roster, dict) else set()
-        if brief_paths:
+        lesson_files = {path for path in governed if path == LESSONS_DIR or path.startswith(LESSONS_PREFIX)}
+        if brief_paths or lesson_files:
             for record in self._git("ls-tree", "-r", "-z", sha).stdout.split("\0"):
                 meta, _, path = record.partition("\t")
                 if path in brief_paths and meta.split()[0] not in {"100644", "100755"}:
                     raise ConfigurationError(f"specialist brief must be a regular file ({path})")
+                if path in lesson_files and meta.split()[0] not in {"100644", "100755"}:
+                    raise ConfigurationError(f"lesson file must be a regular file ({path})")
         modes = {}
         if skill_prefixes:
             for line in self._git("ls-tree", "-r", sha).stdout.splitlines():
@@ -98,8 +102,8 @@ class TrustStore:
             manifest: dict[str, str] = {}
 
             for governed_path in governed:
-                if governed_path in brief_paths or governed_path.startswith(skill_prefixes):
-                    # Preserve the exact bytes of skill files and specialist briefs.
+                if governed_path in brief_paths or governed_path in lesson_files or governed_path.startswith(skill_prefixes):
+                    # Preserve the exact bytes of skills, specialist briefs and lessons.
                     content = self._blob(sha, governed_path)
                 else:
                     content = self._git("show", f"{sha}:{governed_path}").stdout.encode()
@@ -111,6 +115,7 @@ class TrustStore:
 
             digest = sha256_bytes(json.dumps(manifest, sort_keys=True).encode())
             config = load_config_text((staging / "build.yaml").read_text(), staging)
+            read_project_lessons(staging / LESSONS_DIR, optional=True)
             # The snapshot holds only governed files. Check output directories against the
             # pinned commit, which may differ from the working tree.
             for entry in config["generated"]:

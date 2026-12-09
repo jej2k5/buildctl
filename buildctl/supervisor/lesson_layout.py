@@ -1,0 +1,153 @@
+"""Project and shared repository layouts for lesson files."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from .lesson_files import LOCAL_ID, SHARED_ID, SHORT_NAME, Lesson, LessonError, read_lesson
+
+LESSONS_DIR = "lessons"
+SHARED_DIR = "shared"
+RETIRED_DIR = "retired"
+SOURCE_FILE = "source.json"
+PROJECTS_FILE = "projects.json"
+RETIREMENT_SUFFIX = ".json"
+
+
+def configured_project_name(config: dict) -> str | None:
+    configured = config.get("lessons", {})
+    if not isinstance(configured, dict):
+        raise LessonError("lessons must be an object in build.yaml")
+    if "name" not in configured:
+        return None
+    name = configured["name"]
+    if not isinstance(name, str) or not re.fullmatch(SHORT_NAME, name):
+        raise LessonError("lessons.name must start with a lowercase letter or digit and use only lowercase letters, digits and dashes")
+    return name
+
+
+def project_short_name(config: dict, project_id: str) -> str:
+    name = configured_project_name(config)
+    if name is not None:
+        return name
+    default = project_id.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1].removesuffix(".git").lower()
+    if not re.fullmatch(SHORT_NAME, default):
+        raise LessonError("the project id cannot supply a short name. Set lessons.name in build.yaml")
+    return default
+
+
+def _entries(folder: Path, *, optional: bool = False) -> list[Path]:
+    if folder.is_symlink():
+        raise LessonError(f"{folder}: expected a regular directory")
+    try:
+        return sorted(folder.iterdir())
+    except FileNotFoundError as exc:
+        if optional:
+            return []
+        raise LessonError(f"{folder}: folder does not exist") from exc
+    except OSError as exc:
+        raise LessonError(f"{folder}: cannot read lesson folder: {exc.strerror}") from exc
+
+
+def _file(path: Path) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise LessonError(f"{path}: expected a regular file")
+
+
+def _json(path: Path):
+    _file(path)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+    except (OSError, ValueError) as exc:
+        raise LessonError(f"{path}: cannot read record: {exc}") from exc
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate field {key}")
+        result[key] = value
+    return result
+
+
+def _add(path: Path, pattern: str, lessons: dict[str, Lesson]) -> None:
+    if path.suffix != ".md" or not re.fullmatch(pattern, path.stem):
+        raise LessonError(f"{path}: unexpected entry in lesson folder")
+    _file(path)
+    lesson = read_lesson(path)
+    if lesson.id in lessons:
+        raise LessonError(f"{path}: duplicate lesson id {lesson.id}")
+    if lesson.id != path.stem:
+        raise LessonError(f"{path}: id {lesson.id} must match the filename")
+    lessons[lesson.id] = lesson
+
+
+def _retirements(folder: Path) -> set[str]:
+    retired = set()
+    for path in _entries(folder):
+        if path.suffix != RETIREMENT_SUFFIX or not re.fullmatch(SHARED_ID, path.stem):
+            raise LessonError(f"{path}: unexpected retirement record")
+        record = _json(path)
+        if (not isinstance(record, dict) or record.keys() != {"id", "reason"}
+                or record["id"] != path.stem or not isinstance(record["reason"], str)
+                or not record["reason"].strip()):
+            raise LessonError(f"{path}: retirement record needs a matching id and a reason")
+        retired.add(path.stem)
+    return retired
+
+
+def read_project_lessons(folder: Path, *, optional: bool = False) -> tuple[Lesson, ...]:
+    lessons: dict[str, Lesson] = {}
+    retired = set()
+    for path in _entries(folder, optional=optional):
+        if path.name == SHARED_DIR:
+            for shared in _entries(path):
+                if shared.name == SOURCE_FILE:
+                    record = _json(shared)
+                    if (not isinstance(record, dict) or record.keys() != {"source", "commit"}
+                            or not all(isinstance(value, str) for value in record.values())
+                            or not record["source"].strip() or not re.fullmatch(r"[0-9a-f]{40}", record["commit"])):
+                        raise LessonError(f"{shared}: source record needs a source and full commit")
+                else:
+                    _add(shared, SHARED_ID, lessons)
+        elif path.name == RETIRED_DIR:
+            retired = _retirements(path)
+        else:
+            _add(path, LOCAL_ID, lessons)
+    return tuple(lessons[key] for key in sorted(lessons) if key not in retired)
+
+
+def validate_shared_repository(root: Path) -> tuple[tuple[Lesson, ...], tuple[dict, ...]]:
+    """Read the shared lesson directory and project registry."""
+    # Git's own metadata is outside the lesson repository format.
+    for path in _entries(root):
+        if path.name not in {".git", LESSONS_DIR, PROJECTS_FILE}:
+            raise LessonError(f"{path}: unexpected entry in shared lesson repository")
+    lessons: dict[str, Lesson] = {}
+    for path in _entries(root / LESSONS_DIR, optional=True):
+        _add(path, SHARED_ID, lessons)
+    registry = root / PROJECTS_FILE
+    if not registry.exists() and not registry.is_symlink():
+        return tuple(lessons.values()), ()
+    records = _json(registry)
+    if not isinstance(records, list):
+        raise LessonError(f"{registry}: expected a list of projects")
+    names = set()
+    ids = set()
+    fields = {"id", "name", "fetch", "label"}
+    for record in records:
+        if (not isinstance(record, dict) or record.keys() != fields
+                or not all(isinstance(value, str) and value.strip() for value in record.values())):
+            raise LessonError(f"{registry}: each project needs id, name, fetch and label")
+        name = record["name"]
+        if not re.fullmatch(SHORT_NAME, name):
+            raise LessonError(f"{registry}: invalid project name {name}")
+        if name in names:
+            raise LessonError(f"{registry}: duplicate project name {name}")
+        if record["id"] in ids:
+            raise LessonError(f"{registry}: duplicate project id {record['id']}")
+        names.add(name)
+        ids.add(record["id"])
+    return tuple(lessons.values()), tuple(records)

@@ -12,6 +12,9 @@ buildctl refuses to run under rules or code you haven't accepted. You accept the
 
 `buildctl trust show` prints what is pinned.
 
+`trust init` automatically validates and pins the root `lessons/` folder. The
+`governance_documents` list takes individual files. See [Lessons](#lessons).
+
 ### When to pin again {#retrust}
 
 Run `trust init` again after you:
