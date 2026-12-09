@@ -60,3 +60,14 @@ project short name, as in `S-sample-4`. Set `lessons.name` in `build.yaml`
 to override the last part of the project ID. Start with a lowercase letter
 or digit and use only lowercase letters, digits and dashes. Each short name must be unique in the
 shared project registry.
+
+### What qualifies for a draft request
+
+buildctl fetches project history from all machines before looking for repeat
+problems. Two different phases must record the same kind of finding and a
+paid fix round for it. buildctl compares the finding's claim key and claim
+after stripping details such as file paths and line numbers.
+
+Draft requests and declines are kept in the `lessons/` area of buildctl's
+control folder. A declined group stays closed when buildctl checks history
+again.

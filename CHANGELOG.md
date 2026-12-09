@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Lesson draft requests use history from all machines. A request needs the same problem to lead to a paid fix round in two phases.
+
 - See each machine's project history with `buildctl lessons history`. Use `buildctl lessons backfill` to record missing phases from local state.
 
 - buildctl saves redacted phase history on a Git reference for each machine and pushes it with receipts.
