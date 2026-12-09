@@ -59,6 +59,7 @@ class PendingLessons:
         if not pending:
             return []
         read_project_lessons(folder, optional=True)
+        writes = set()
         for lesson_id, entry in pending.items():
             if not re.fullmatch(LOCAL_ID, lesson_id):
                 raise LessonError(f"{self.path}: invalid project lesson ID {lesson_id}")
@@ -68,13 +69,15 @@ class PendingLessons:
                 raise LessonError(f"{path}: lesson ID must match the filename")
             if path.exists() and path.read_bytes() != raw:
                 raise LessonError(f"{path}: a different lesson already uses this ID")
-        # Record the change before touching the worktree so a retry can recover.
-        journal["changed_at"] = now()
-        self.store.write_record(self.path.name, journal)
-        for lesson_id, entry in pending.items():
-            path = folder / f"{lesson_id}.md"
             if not path.exists():
-                publish_lesson(path, entry["text"].encode())
+                writes.add(lesson_id)
+        # Record the change before touching the worktree so a retry can recover.
+        if writes:
+            journal["changed_at"] = now()
+            self.store.write_record(self.path.name, journal)
+        for lesson_id, entry in pending.items():
+            if lesson_id in writes:
+                publish_lesson(folder / f"{lesson_id}.md", entry["text"].encode())
             del entry["text"]
             self.store.write_record(self.path.name, journal)
         return list(pending)

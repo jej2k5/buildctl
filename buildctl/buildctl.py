@@ -53,6 +53,7 @@ from .supervisor.specialist_review import (ReviewAssignment, accept_reports, ass
                                            carry_review, read_routing, routing_path, write_routing)
 from .supervisor import documentation, lesson_drafting, levers, project_history, requests, skills
 from .supervisor.lesson_layout import draft_settings
+from .supervisor.lesson_pin import require_lesson_pin
 from .supervisor.documentation import DocumenterAdapter
 from .supervisor.operations import PaidOperation
 from .supervisor.safety import digest_file, purge_ephemeral_artifacts, redact
@@ -203,6 +204,7 @@ class Supervisor:
     def resume(self) -> None:
         with self.store.lock():
             state = self.store.load()
+            require_lesson_pin(self.store.directory, getattr(self, "anchor", {}))
             if not levers.can_resume(state):
                 raise RuntimeError(f"can't resume: {levers.status_words(state)}")
             state.status = "idle"
@@ -289,18 +291,7 @@ class Supervisor:
         it yet, so it also takes the current trust anchor; a merge checkpoint keeps the governance
         the phase was built and reviewed under.
         """
-        old = state.pending_approval
-        governance = state.governance_sha or ""
-        if state.phase_step != "committed" and not state.workspace and getattr(self, "anchor", None):
-            state.governance_sha = governance = self.anchor["governance_sha"]
-            state.snapshot_digest = self.anchor["snapshot_digest"]
-        state.pending_approval = ApprovalRequirement(
-            old.checkpoint, old.phase, state.phase_attempts.get(str(old.phase), old.phase_attempt),
-            self.git.tree_hash(), governance, state.generation, secrets.token_hex(16))
-        state.escalation_code, state.status = "CHECKPOINT_REQUIRED", "human_escalation"
-        state.escalation_detail = old.checkpoint
-        self.store.event(state, "checkpoint_reissued", checkpoint=old.checkpoint, phase=old.phase,
-                         previous_tree=old.tree_hash, tree=state.pending_approval.tree_hash)
+        levers.reissue_checkpoint(self.store, state, self.git.tree_hash(), getattr(self, "anchor", None))
 
     def reject(self, number: int, reason: str = "") -> None:
         """Discard a committed phase that has not been integrated, and let a fresh attempt redo it.
@@ -501,6 +492,7 @@ class Supervisor:
             raise RuntimeError("dry-run does not execute phases")
         with self.store.lock():
             state = self.store.load()
+            require_lesson_pin(self.store.directory, getattr(self, "anchor", {}))
             if self.store.recover_stale_run(state):
                 self._record_terminal_history(state)
                 raise HumanEscalation(state.escalation_code or "STALE_RUN")
@@ -2098,15 +2090,21 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
     if args.command == "trust":
         trust = TrustStore(root, control_root)
         if args.trust_command == "init":
-            print(json.dumps(trust.initialize(args.to, args.confirm), indent=2))
-            record_repository(control_root, root)
             store = StateStore(control_root)
-            pending = store.load().pending_approval if store.path.exists() else None
-            if pending:
-                # Seams 1 and 7: a re-trust while a checkpoint waits used to wedge it.
-                print(f"buildctl: warning: {pending.checkpoint} for phase {pending.phase} is waiting for approval. "
-                      "If this commit changed the repository, run `buildctl retry` to reissue it, then approve; "
-                      "for a merge checkpoint whose phase should not land, `buildctl reject`.", file=sys.stderr)
+            with store.lock(record_owner=False):
+                state = store.load()
+                previous = trust.previous_anchor()
+                anchor = trust.initialize(args.to, args.confirm)
+                print(json.dumps(anchor, indent=2))
+                record_repository(control_root, root)
+                pending = state.pending_approval
+                if pending and trust.lesson_checkpoint_pin(previous, anchor, pending.tree_hash):
+                    levers.reissue_checkpoint(store, state, trust.commit_tree(args.to), anchor)
+                    print(f"Approve the updated checkpoint for phase {pending.phase} to continue.", file=sys.stderr)
+                elif pending:
+                    print(f"buildctl: warning: {pending.checkpoint} for phase {pending.phase} is waiting for approval. "
+                          "If this commit changed the repository, run `buildctl retry` to reissue it, then approve; "
+                          "for a merge checkpoint whose phase should not land, `buildctl reject`.", file=sys.stderr)
         else: print(json.dumps(trust.load(), indent=2))
         return 0
     if args.command == "validate":
@@ -2167,6 +2165,8 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
             print(json.dumps({"status": "AUTHENTICATION_REQUIRED", "provider": exc.provider,
                               "remediation": exc.command}, indent=2, sort_keys=True))
             return 2
+    if args.command in {"start", "run", "phase", "resume"}:
+        require_lesson_pin(control_root, TrustStore(root, control_root).previous_anchor())
     supervisor = Supervisor(root, dry_run=args.dry_run)
     if args.command == "isolation":
         print(json.dumps(supervisor.verify_isolation(), indent=2, sort_keys=True)); return 0

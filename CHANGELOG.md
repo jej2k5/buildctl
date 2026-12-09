@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Commit and pin applied lessons before running or resuming a build. A lesson-only pin refreshes a waiting checkpoint and keeps completed phases, attempts and spending.
+
 - Review and decide lesson drafts in the terminal, write practices, and apply pending lessons to a stopped build without committing.
 
 - Enable lesson drafting in build settings to turn repeat findings into drafts between phases or with `buildctl lessons draft`. Draft calls count toward the daily budget.

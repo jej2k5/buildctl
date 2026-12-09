@@ -133,6 +133,12 @@ Approved lessons and project practices wait in the control folder.
 Use `buildctl lessons pending` to list them and `buildctl lessons apply`
 to write them to `lessons/` when the build is idle, paused or at a
 checkpoint. The files stay uncommitted. Commit the changes and run
-`buildctl trust init` to pin the new commit.
+`buildctl trust init --to <sha> --confirm <sha>` to pin the new commit.
+Until then, `buildctl run` and `buildctl resume` refuse to continue.
+When only lessons changed, pinning at a checkpoint keeps completed phases,
+phase attempts and spending. Approve the refreshed checkpoint, then run
+`buildctl isolation verify` and continue with `buildctl run`.
+If another pinned file changed, follow the checkpoint instructions from
+`buildctl trust init`.
 Use `--json` on `drafts` or `pending` for the list and apply availability,
 and on `decide` or `apply` for the result or refusal reason.

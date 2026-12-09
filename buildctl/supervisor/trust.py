@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from .governance import LESSONS_PREFIX, is_governance_path
 from .lesson_layout import LESSONS_DIR, draft_settings, read_project_lessons
+from .lesson_pin import lesson_change_marker
 from .skills import governed_prefixes
 from .kernel import kernel_identity
 from .phases import ConfigurationError, SPECIALIST_BRIEF_DIRECTORY, load_config_text
@@ -46,6 +47,52 @@ class TrustStore:
             raise TrustError(f"cannot read {path} at {sha}")
         data = result.stdout
         return data if isinstance(data, bytes) else data.encode()
+
+    def previous_anchor(self) -> dict[str, Any]:
+        try:
+            anchor = json.loads(self.anchor_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return anchor if isinstance(anchor, dict) else {}
+
+    def commit_tree(self, sha: str) -> str:
+        return self._git("rev-parse", f"{sha}^{{tree}}").stdout.strip()
+
+    def _changed_paths(self, old: str, new: str, *paths: str) -> set[str] | None:
+        result = self._git("diff", "--name-only", "--no-renames", "-z", old, new, "--", *paths, check=False)
+        if result.returncode:
+            return None
+        return set(result.stdout.split("\0")) - {""}
+
+    def _acknowledge_lessons(self, anchor: dict[str, Any]) -> None:
+        marker = lesson_change_marker(self.root)
+        if marker is None:
+            return
+        previous = self.previous_anchor()
+        sha = anchor["governance_sha"]
+        old_sha = previous.get("governance_sha")
+        if sha != self._git("rev-parse", "HEAD").stdout.strip():
+            return
+        if self._git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", LESSONS_DIR).stdout:
+            return
+        if (previous.get("lesson_change_marker") == marker or not old_sha
+                or self._changed_paths(old_sha, sha, LESSONS_DIR)):
+            anchor["lesson_change_marker"] = marker
+
+    def lesson_checkpoint_pin(self, previous: dict[str, Any], anchor: dict[str, Any], tree: str) -> bool:
+        if not anchor.get("lesson_change_marker") or not previous.get("governance_sha"):
+            return False
+        if any(previous.get(key) != anchor[key] for key in ("executables", "kernel")):
+            return False
+        sha = anchor["governance_sha"]
+        pinned_changes = self._changed_paths(previous["governance_sha"], sha)
+        if pinned_changes is None:
+            return False
+        governed = previous["manifest"].keys() | anchor["manifest"].keys()
+        if any(not path.startswith(LESSONS_PREFIX) for path in pinned_changes & governed):
+            return False
+        checkpoint_changes = self._changed_paths(tree, sha)
+        return bool(checkpoint_changes) and all(path.startswith(LESSONS_PREFIX) for path in checkpoint_changes)
 
     def initialize(self, sha: str, confirmation: str) -> dict[str, Any]:
         if not re.fullmatch(r"[0-9a-f]{40}", sha) or confirmation != sha:
@@ -154,6 +201,8 @@ class TrustStore:
                 "executables": executables,
                 "kernel": kernel_identity(),
             }
+
+            self._acknowledge_lessons(anchor)
 
             previous_snapshot = self.root / ".snapshot-previous"
             if previous_snapshot.exists():
