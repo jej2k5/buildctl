@@ -30,6 +30,8 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `skills sync <name>` | Copy a skill in again from its recorded source. Commit and `trust init` to use it. |
 | `lessons list` | List entries in the project's lesson folder. See [Lessons](#lessons). |
 | `lessons show <id>` | Show an entry's scope, reviewer check and decision record. |
+| `lessons history` | Show the phases recorded by each machine for this project, with machine IDs, labels and newest dates. |
+| `lessons backfill` | Record missing phase history from this machine's saved build state. |
 | `bootstrap` | Create the build state. Requires fresh isolation conformance. |
 | `validate` | Check `build.yaml` and list each phase's specialist picks when a roster is configured. |
 | `inspect` | The full read model as one JSON document: state, phases and their specialist picks, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |

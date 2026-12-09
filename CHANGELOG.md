@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- See each machine's project history with `buildctl lessons history`. Use `buildctl lessons backfill` to record missing phases from local state.
+
 - buildctl saves redacted phase history on a Git reference for each machine and pushes it with receipts.
 
 - Read project lessons and pinned shared copies with `buildctl lessons list` and `buildctl lessons show ID`. Trust initialization validates and pins the project's root `lessons/` folder.

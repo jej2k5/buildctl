@@ -14,10 +14,11 @@ from urllib.parse import unquote, urlsplit
 
 from .. import __version__
 from .evidence import CONTROL, EvidenceBranch, canonical, scrub
+from .history_fetch import HISTORY_PREFIX, HISTORY_REMOTE_PREFIX, fetch_history
 from .state import now
 
-HISTORY_PREFIX = "refs/buildctl/history/"
 TEXT_LIMIT = 1500
+ENTRY_PATH = re.compile(r"phase-(0|[1-9][0-9]*)/attempt-([1-9][0-9]*)(?:-[a-f0-9]{64})?\.json")
 FENCE = re.compile(r"^\s*(?:>\s*)*(?:[-*+]\s+)?(`{3,}|~{3,})")
 DIFF = re.compile(r"^\s*(?:diff |index |(?:old|new) mode |(?:new|deleted) file mode |"
                   r"(?:rename|copy) (?:from|to) |(?:dis)?similarity index |Binary files |"
@@ -85,12 +86,19 @@ def normalized_remote(address: str) -> tuple[str, list[str]]:
                               key=lambda item: (-len(item), item))
 
 
-def project_identity(git) -> tuple[str, list[str]]:
+def project_remote(git) -> str | None:
     preferred = git.config.get("git", {}).get("remote", "origin")
     remotes = git._git("remote").stdout.splitlines()
     if remotes:
         remote = preferred if preferred in remotes else remotes[0]
-        address = git._git("remote", "get-url", "--", remote).stdout.strip()
+        return git._git("remote", "get-url", "--", remote).stdout.removesuffix("\n")
+    return None
+
+
+def project_identity(git, *, address: str | None = None) -> tuple[str, list[str]]:
+    if address is None:
+        address = project_remote(git)
+    if address is not None:
         if address.lower().startswith("file://"):
             parsed = urlsplit(address)
             local = Path(unquote(parsed.path))
@@ -136,7 +144,7 @@ def capture_debate(attempt: dict, number: int, **fields: Any) -> None:
 
 
 def make_entry(project: str, machine: str, label: str | None, phase: int, attempt: int,
-               data: dict, stop: dict | None, secret_values=()) -> dict:
+               data: dict, stop: dict | None, secret_values=(), *, ended_at: str | None = None) -> dict:
     def clean(value):
         return history_text(value, secret_values)
 
@@ -158,7 +166,8 @@ def make_entry(project: str, machine: str, label: str | None, phase: int, attemp
         "handoff_summary": clean(data.get("summary")),
         "stop_code": clean(stop["code"]) if stop else None,
         "stop_reason": clean(stop["meaning"]) if stop else None,
-        "started_at": clean(data.get("started_at")), "ended_at": clean(now()), "buildctl_version": clean(__version__),
+        "started_at": clean(data.get("started_at")), "ended_at": clean(ended_at or now()),
+        "buildctl_version": clean(__version__),
     }
 
 
@@ -184,17 +193,46 @@ class HistoryRef(EvidenceBranch):
         super().__init__(root, runner, HISTORY_PREFIX + machine)
 
     def sync(self, remote: str) -> None:
-        advertised = self._git("ls-remote", "--exit-code", "--refs", "--", remote, self.ref, check=False)
-        if advertised.returncode == 2:
+        address = self._git("remote", "get-url", "--", remote).stdout.removesuffix("\n")
+        fetch_history(self.root, address, self.runner)
+        tracking = self.ref.replace(HISTORY_PREFIX, HISTORY_REMOTE_PREFIX, 1)
+        remote_head = EvidenceBranch(self.root, self.runner, tracking).head()
+        if remote_head is None:
             return
-        # Fetch into a private tracking ref without changing the worktree or FETCH_HEAD.
-        tracking = self.ref.replace(HISTORY_PREFIX, "refs/buildctl/history-remote/", 1)
-        self._git("fetch", "--no-tags", "--no-write-fetch-head", "--", remote, f"+{self.ref}:{tracking}")
-        remote_head = self._git("rev-parse", tracking).stdout.strip()
         local_head = self.head()
         if local_head is None or self._git("merge-base", "--is-ancestor", local_head, remote_head,
                                            check=False).returncode == 0:
             self.install(local_head, remote_head)
+        elif self._git("merge-base", "--is-ancestor", remote_head, local_head,
+                       check=False).returncode == 1:
+            self.install(local_head, self._merge_entries(local_head, remote_head))
+
+    def _entry_blobs(self, head: str) -> dict[str, str]:
+        entries = {}
+        tree = self._git("ls-tree", "-r", "-z", head)
+        for row in tree.stdout.rstrip("\0").split("\0") if tree.stdout else ():
+            metadata, path = row.split("\t", 1)
+            mode, kind, blob = metadata.split()
+            if mode == "100644" and kind == "blob" and ENTRY_PATH.fullmatch(path):
+                entries[path] = blob
+        return entries
+
+    def _merge_entries(self, local: str, remote: str) -> str:
+        entries = self._entry_blobs(local)
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"GIT_INDEX_FILE": str(Path(directory) / "index")}
+            self._git("read-tree", local, env=env)
+            for path, blob in self._entry_blobs(remote).items():
+                if path in entries and entries[path] != blob:
+                    phase, attempt = ENTRY_PATH.fullmatch(path).groups()
+                    suffix = hashlib.sha256(blob.encode("ascii")).hexdigest()
+                    path = f"phase-{phase}/attempt-{attempt}-{suffix}.json"
+                if path not in entries:
+                    self._git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
+                    entries[path] = blob
+            tree = self._git("write-tree", env=env).stdout.strip()
+            return self._git("commit-tree", tree, "-p", local, "-p", remote,
+                             "-m", "Combine build history").stdout.strip()
 
     def push(self, remote: str) -> None:
         self._git("push", "--", remote, f"{self.ref}:{self.ref}")
@@ -233,5 +271,7 @@ class HistoryRef(EvidenceBranch):
         if commit != parent:
             self._git("update-ref", self.ref, commit, parent or "0" * len(commit))
 
-    def append(self, entry: dict, scratch: Path) -> None:
-        self.install(*self.prepare(entry, scratch))
+    def append(self, entry: dict, scratch: Path) -> bool:
+        parent, commit = self.prepare(entry, scratch)
+        self.install(parent, commit)
+        return commit != parent

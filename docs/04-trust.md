@@ -19,6 +19,10 @@ buildctl writes receipts and phase history itself, outside the rule that only re
 
 buildctl saves history when a phase attempt ends. Approval, a debate ruling, an unsettled agent call or a publication retry can continue the same attempt. When buildctl publishes a phase with receipts, it also tries to push the machine's history. A history failure is logged as `history_write_failed`. Phase and receipt publication and operator actions can still proceed. Set `BUILDCTL_MACHINE_LABEL` to give the machine a short label. The reference uses a random ID saved in buildctl's state folder.
 
+Run `buildctl lessons history` in a project to see which phases each machine recorded and the date of its newest entry. buildctl fetches this project's history on the host over HTTPS, SSH or a local path. It stores fetched entries in separate tracking references so your unpushed entries stay intact. If the fetch fails, history shows the entries already in this repository and warns that they may be out of date.
+
+Run `buildctl lessons backfill` to record missing history from this machine's build state, including old copies with a suffix after the state folder's hash. It skips unreadable copies and prints their folder names. It saves what the state and recorded artifacts still hold. It skips phases that already have entries and keeps the new entries local. Run it when the build is idle, paused or waiting at a checkpoint. If the fetch fails, restore access to the remote and run backfill again.
+
 ### When to pin again {#retrust}
 
 Run `trust init` again after you:
