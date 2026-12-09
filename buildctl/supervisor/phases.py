@@ -13,7 +13,7 @@ from .evidence import validate_evidence_config
 from .gates import ALLOWED_DIRECT_REFERENCE, ProvisioningError, constraint_bounds
 from .governance import governance_documents, is_governance_path
 from .lesson_files import LessonError
-from .lesson_layout import configured_project_name
+from .lesson_layout import configured_project_name, draft_settings
 from .safety import ensure_safe_relative
 from .operations import (
     DEBATE_OPERATION_IDS, DOCUMENTATION_OPERATION_IDS, PAID_OPERATION_IDS, SPECIALIST_COST_KEYS,
@@ -73,6 +73,7 @@ def host_cli_supported() -> bool:
 def validate_config(config: dict[str, Any], root: Path) -> None:
     try:
         configured_project_name(config)
+        draft_settings(config)
     except LessonError as exc:
         raise ConfigurationError(str(exc)) from exc
     required_limits = {

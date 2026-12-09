@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .governance import LESSONS_PREFIX, is_governance_path
-from .lesson_layout import LESSONS_DIR, read_project_lessons
+from .lesson_layout import LESSONS_DIR, draft_settings, read_project_lessons
 from .skills import governed_prefixes
 from .kernel import kernel_identity
 from .phases import ConfigurationError, SPECIALIST_BRIEF_DIRECTORY, load_config_text
@@ -124,11 +124,13 @@ class TrustStore:
                     raise ConfigurationError(f"generated path must name a file ({path})")
 
             executables: dict[str, dict[str, str]] = {}
-            for role, role_config in config["roles"].items():
-                if role_config.get("mode") in {"interactive", "debate"}:
-                    continue
-
-                requested = role_config["command"][0]
+            commands = {role: settings["command"] for role, settings in config["roles"].items()
+                        if settings.get("mode") not in {"interactive", "debate"}}
+            draft = draft_settings(config)
+            if draft is not None:
+                commands["lesson_draft"] = draft["command"]
+            for role, command in commands.items():
+                requested = command[0]
                 resolved_executable = (
                     shutil.which(requested)
                     if not Path(requested).is_absolute()

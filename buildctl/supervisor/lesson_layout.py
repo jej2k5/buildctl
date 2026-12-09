@@ -15,6 +15,27 @@ PROJECTS_FILE = "projects.json"
 RETIREMENT_SUFFIX = ".json"
 
 
+def draft_settings(config: dict) -> dict | None:
+    from .budget import valid_amount
+
+    lessons = config.get("lessons", {})
+    if not isinstance(lessons, dict) or "draft" not in lessons:
+        return None
+    draft = lessons["draft"]
+    if not isinstance(draft, dict) or set(draft) != {"command", "cost_usd"}:
+        raise LessonError("lessons.draft must contain command and cost_usd.")
+    command = draft["command"]
+    if (not isinstance(command, list) or len(command) not in (1, 3)
+            or not all(isinstance(part, str) and part.strip() and "\0" not in part for part in command)
+            or Path(command[0]).name != "claude" or command[0].startswith("-")
+            or (len(command) == 3 and (command[1] != "--model"
+                                       or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", command[2])))):
+        raise LessonError("lessons.draft.command accepts only the Claude CLI path and optional --model NAME.")
+    if not valid_amount(draft["cost_usd"]):
+        raise LessonError("lessons.draft.cost_usd must be a finite, nonnegative dollar amount.")
+    return draft
+
+
 def configured_project_name(config: dict) -> str | None:
     configured = config.get("lessons", {})
     if not isinstance(configured, dict):

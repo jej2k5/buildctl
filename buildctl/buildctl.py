@@ -51,7 +51,8 @@ from .supervisor.implement_brief import OPERATION_PREFIX, brief_names, brief_res
 from .supervisor.combining_review import combine_reviews
 from .supervisor.specialist_review import (ReviewAssignment, accept_reports, assignment_receipts, assignments,
                                            carry_review, read_routing, routing_path, write_routing)
-from .supervisor import documentation, levers, project_history, requests, skills
+from .supervisor import documentation, lesson_drafting, levers, project_history, requests, skills
+from .supervisor.lesson_layout import draft_settings
 from .supervisor.documentation import DocumenterAdapter
 from .supervisor.operations import PaidOperation
 from .supervisor.safety import digest_file, purge_ephemeral_artifacts, redact
@@ -1038,11 +1039,27 @@ class Supervisor:
         if phase.number not in state.completed_phases:
             state.completed_phases.append(phase.number)
             state.last_failure = None
+        workspace = Path(state.workspace) if state.workspace else None
         state.current_phase, state.workspace, state.active_branch, state.phase_step = None, None, None, "pending"
         state.consecutive_failures = 0
         self.store.event(state, "phase_completed", phase=phase.number, branch=branch, publication=publication)
         if phase.number == self.config["checkpoints"]["mvp_completion"]:
             self._require_approval(state, phase, "mvp_completion")
+            return
+        try:
+            lesson_drafting.draft_pending(self, state, workspace)
+        except Exception as exc:
+            self.store.event(state, "lesson_drafting_failed", phase=phase.number,
+                             code="LESSON_DRAFT_CALL_FAILED", error_type=type(exc).__name__)
+            print("Could not draft lessons. See the build audit log.", file=sys.stderr)
+
+    def draft_lessons(self) -> int:
+        with self.store.lock_when_stopped() as state:
+            if self.dry_run or draft_settings(self.config) is None:
+                return 0
+            require_fresh_conformance(self.control_root, self.backend, self.anchor["snapshot_digest"])
+            workspace = Path(state.workspace) if state.workspace else None
+            return lesson_drafting.draft_pending(self, state, workspace, retry=True)
 
     def _implementer_briefs(self, state: BuildState, phase: Phase, runner: RoleRunner,
                             directory: Path) -> tuple[dict[str, Any], ...]:
@@ -1833,6 +1850,7 @@ def parser() -> argparse.ArgumentParser:
     lesson_show.add_argument("id")
     for command in (lesson_list, lesson_show):
         command.add_argument("--repo", dest="lessons_folder", help="read this lessons folder directly")
+    lesson_commands.add_parser("draft", help="draft lessons from repeated paid fix rounds")
     lesson_commands.add_parser("history", help="show this project's build history by machine")
     lesson_commands.add_parser("backfill", help="record missing build history from this machine's state")
     bootstrap = commands.add_parser("bootstrap")
@@ -1974,6 +1992,25 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.request_id is not None:
                 raise ValueError("--request-id applies only to commands that change build state")
+            if args.lesson_command == "draft":
+                root = resolve_repository(args.repo)
+                control_root = control_root_for(root)
+                trust = TrustStore(root, control_root)
+                if not trust.anchor_path.exists():
+                    config = load_config(root / "build.yaml")
+                    if draft_settings(config) is None:
+                        print("Lesson drafting is off.")
+                        return 0
+                supervisor = Supervisor(root, control_root=control_root, dry_run=args.dry_run)
+                if draft_settings(supervisor.config) is None:
+                    print("Lesson drafting is off.")
+                    return 0
+                if args.dry_run:
+                    print("Dry run. No lesson drafts were requested.")
+                    return 0
+                count = supervisor.draft_lessons()
+                print(f"Saved {count} lesson draft(s) in {control_root / 'lessons'}.")
+                return 0
             if args.lesson_command in {"history", "backfill"}:
                 root = resolve_repository(args.repo)
                 control_root = control_root_for(root)

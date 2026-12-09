@@ -125,8 +125,12 @@ def load_structured(path: Path, kind: str) -> dict[str, Any]:
         raw = path.read_text()
     except OSError as exc:
         raise AgentError(f"{kind}_OUTPUT_MISSING:no result at {path.name} ({exc.strerror})") from exc
+    return parse_structured(raw, kind, f"result file {path.name}")
+
+
+def parse_structured(raw: str, kind: str, source: str) -> dict[str, Any]:
     if not raw.strip():
-        raise AgentError(f"{kind}_OUTPUT_EMPTY:result file {path.name} is empty")
+        raise AgentError(f"{kind}_OUTPUT_EMPTY:{source} is empty")
     try:
         value = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -282,7 +286,7 @@ class RoleRunner:
                             raise RecordIncomplete(f"cannot write usage.jsonl: {exc.strerror}") from exc
 
                 if self.evidence is not None:
-                    return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
+                    return self.run_recorded(role, launched, executable, prompt, command, env, timeout,
                                               agent_output, labelled, secrets, before_digest, offered,
                                               prompt_file=prompt_file, save_usage=save_usage)
                 # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
@@ -321,12 +325,13 @@ class RoleRunner:
             if staged_codex:
                 cleanup_staged_auth(isolated_home)
 
-    def _run_recorded(self, role: str, configured: list[str], executable: str, prompt: str, command: list[str],
+    def run_recorded(self, role: str, configured: list[str], executable: str, prompt: str, command: list[str],
                       env: dict[str, str], timeout: float, agent_output: Path, labelled: dict[str, str],
                       secrets: list[str], before_digest: str | None,
                       offered: list[dict[str, Any]] | None = None,
                       prompt_file: Path | None = None,
-                      save_usage: Callable[[str, Any], None] | None = None) -> dict[str, Any]:
+                      save_usage: Callable[[str, Any], None] | None = None,
+                      *, stdout_only: bool = False) -> dict[str, Any]:
         """The same contract as the blocking launch, with every line recorded as it arrives."""
         adapter = adapter_for(configured)
         record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered)
@@ -371,6 +376,13 @@ class RoleRunner:
             raise AgentError(f"{role.upper()}_PROCESS_FAILED:{redact(detail, secrets, PROCESS_DIAGNOSTIC_LIMIT)}")
         if adapter.has_final_event and not adapter.final_seen:
             raise RecordIncomplete(f"{role} exited cleanly but its stream never reached a final event")
+        if stdout_only:
+            if before_digest is not None and workspace_digest(self.context.workspace) != before_digest:
+                raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
+            raw = adapter.result_text or ""
+            if exposed := classify_secret_exposure(raw, labelled):
+                raise AgentError(f"{role.upper()}_SECRET_OUTPUT:source=result credential_kind={exposed}")
+            return parse_structured(raw, role.upper(), "Claude result")
         if not agent_output.exists() and (adapter.result_text or "").strip():
             agent_output.write_text(adapter.result_text.strip() + "\n")
         if agent_output.exists():

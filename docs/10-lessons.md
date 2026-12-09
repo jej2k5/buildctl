@@ -71,3 +71,41 @@ after stripping details such as file paths and line numbers.
 Draft requests and declines are kept in the `lessons/` area of buildctl's
 control folder. A declined group stays closed when buildctl checks history
 again.
+
+### Draft lessons from paid fix rounds {#draft-lessons}
+
+Add `draft` to the top-level `lessons` section of `build.yaml`. Omit it
+to leave drafting off.
+
+```json
+"lessons": {
+  "draft": {"command": ["claude", "--model", "sonnet"], "cost_usd": 1}
+}
+```
+
+Use the Claude Code CLI path and, if needed, `--model` with a model name.
+buildctl adds the remaining flags. Pin the commit again and verify the
+sandbox after changing the settings.
+
+When a phase finishes, buildctl checks for repeat findings and drafts any
+pending requests before the next phase. At the MVP checkpoint, buildctl
+stops for approval before drafting. Run `buildctl lessons draft` while
+the build is stopped to process pending requests. The call uses the reviewer's
+sign-in and network settings. Claude receives the findings and fix
+summaries for one request. It starts in an empty read-only workspace
+with tools, MCP servers and personal settings disabled.
+
+buildctl records the call and reserves `cost_usd` against the daily cap.
+A higher reported cost adds the difference. If the reservation would go
+over the cap, the request stays pending for a later run. The audit log
+records budget skips, failed calls and malformed results.
+Draft charges are assigned to the latest phase in the request's evidence.
+`buildctl costs` shows the ledger charge for lesson drafting below that
+phase's usage totals.
+
+Look for draft text in `lessons/requests.json` inside buildctl's control
+folder. Each draft uses a provisional ID and date. The draft stays there
+for operator review. Interrupted calls remain visible in the phase's
+agent calls. Run `buildctl lessons draft` to try failed or interrupted
+calls again. Each retry reserves a new charge. Requests that returned
+malformed output or no lesson stay discarded.
