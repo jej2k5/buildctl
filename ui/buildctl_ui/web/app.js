@@ -1429,7 +1429,7 @@ function render() {
   const focused = document.activeElement;
   const focusKey = focused?.dataset?.typed || focused?.dataset?.lever || focused?.dataset?.tabId || focused?.id;
   const caret = focused?.selectionStart;
-  const view = m.draft ? viewDraft : { line: viewLine, stop: viewStop, phases: viewPhases, ledger: viewLedger, setup: viewSetup, plan: viewPlan, drafts: viewDrafts }[S.route.view] || viewPlan;
+  const view = m.draft ? viewDraft : { line: viewLine, stop: viewStop, phases: viewPhases, ledger: viewLedger, setup: viewSetup, plan: viewPlan, drafts: viewDrafts, lessons: viewLessons }[S.route.view] || viewPlan;
   const main = $("#main");
   const warning = m.checkout_warning ? `<p class="checkout-warning" role="alert">${esc(m.checkout_warning)}</p>` : "";
   main.innerHTML = warning + view(m);
@@ -1485,7 +1485,8 @@ async function refresh(force = false) {
     const activityChanged = await loadActivity(body);
     const docsChanged = await loadDocs(body);
     const draftsChanged = await loadDrafts();
-    if (changed || activityChanged || docsChanged || draftsChanged) render();
+    const lessonsChanged = await loadLessons();
+    if (changed || activityChanged || docsChanged || draftsChanged || lessonsChanged) render();
   } catch (error) {
     if (error.status === 401) {
       $("#main").innerHTML = `<div class="panel"><div class="empty"><p>${sig("danger", "refused")} This tab has no console token.</p><p>Open the link <code>buildctl-ui</code> printed in your terminal. The token in it is what lets this page read the build.</p></div></div>`;
@@ -1708,7 +1709,7 @@ document.addEventListener("keydown", (event) => {
     S.tab[next.dataset.tab] = next.dataset.tabId; render(); $(`[data-tab-id="${next.dataset.tabId}"]`)?.focus(); return;
   }
   if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || event.metaKey || event.ctrlKey || event.altKey) return;
-  const routes = { 1: "plan", 2: "line", 3: "stop", 4: "phases", 5: "ledger", 6: "setup", 7: "drafts" };
+  const routes = { 1: "plan", 2: "line", 3: "stop", 4: "phases", 5: "ledger", 6: "setup", 7: "drafts", 8: "lessons" };
   if (routes[event.key]) location.hash = `#/${routes[event.key]}`;
 });
 

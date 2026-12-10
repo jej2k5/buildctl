@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Open Lessons in the web console or terminal UI to review evidence, approve, edit or decline drafts, and apply pending lessons when the build allows it.
+
 - Import house rules from a Markdown or text file with `buildctl lessons practice import FILE`. The approval list shows the source section and flags general engineering advice.
 
 - Commit and pin applied lessons before running or resuming a build. A lesson-only pin refreshes a waiting checkpoint and keeps completed phases, attempts and spending.

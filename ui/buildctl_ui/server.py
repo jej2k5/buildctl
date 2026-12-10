@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import skills_view
+from . import lessons_view, skills_view
 from .actions import Build, Refused, dumps
 from .cli import checkout_warning
 from .words import ACTIVITY_WORDS, HEARTBEAT_WORDS, PHASE_DETAIL_WORDS
@@ -102,6 +102,8 @@ def handler_for(build: Build, token: str, port_ref: list[int]) -> type[BaseHTTPR
                     return self._send(HTTPStatus.OK, dumps(build.trust_diff()))
                 if url.path == "/api/skills":
                     return self._send(HTTPStatus.OK, dumps(skills_view.view(build.repo, build.control_root)))
+                if url.path == "/api/lessons":
+                    return self._send(HTTPStatus.OK, dumps(lessons_view.view(build)))
             except Refused as exc:
                 return self._error(exc.status, str(exc))
             except (OSError, ValueError) as exc:
@@ -119,11 +121,18 @@ def handler_for(build: Build, token: str, port_ref: list[int]) -> type[BaseHTTPR
             if not self.headers.get("Content-Type", "").startswith("application/json"):
                 return self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "send JSON")
             path = urlparse(self.path).path
-            if path not in {"/api/pull", "/api/drafts", "/api/skills"}:
+            if path not in {"/api/pull", "/api/drafts", "/api/skills", "/api/lessons"}:
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             try:
-                length = min(int(self.headers.get("Content-Length", "0")), 10_000)
+                length = int(self.headers.get("Content-Length", "0"))
+                if path == "/api/lessons":
+                    if not 0 <= length <= 2_000_000:
+                        return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "The lesson decision is too large.")
+                else:
+                    length = min(length, 10_000)
                 body = json.loads(self.rfile.read(length) or b"{}")
+                if path == "/api/lessons":
+                    return self._send(HTTPStatus.OK, dumps(lessons_view.act(build, body)))
                 if path == "/api/skills":
                     # Working-tree edits only: the operator commits and pins, as for any build.yaml change.
                     try:

@@ -688,3 +688,5 @@ td .btn.sm { margin-top: 6px; }
   table.skills td { border: 0; padding: 4px var(--s4); }
   table.skills td.num { text-align: left; }
 }
+.lesson-card { margin-bottom: 1rem; }
+.lesson-body { white-space: pre-wrap; overflow-wrap: anywhere; }

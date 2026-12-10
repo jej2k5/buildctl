@@ -111,6 +111,16 @@ malformed output or no lesson stay discarded.
 
 ### Approve drafts and write practices {#approve-lesson-drafts}
 
+Open **Lessons** in the web console or terminal UI. Each draft shows the
+lesson text, its scope and the evidence behind it. Choose **Decide** to
+approve, edit and approve, or decline. Edit the draft Markdown for a
+revised approval. If buildctl says the draft changed, review the refreshed
+draft before deciding again.
+
+The same screen lists lessons waiting to be applied. **Apply pending
+lessons** appears when there are pending entries and buildctl allows apply.
+Use **Refresh lessons** in the terminal to check again.
+
 Run `buildctl lessons drafts --json` to get a draft's `id` and `nonce`.
 Pass both to `buildctl lessons decide DRAFT approve --nonce N` or use
 `decline` to close the draft. If the draft changed, list it again and

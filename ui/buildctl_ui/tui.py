@@ -28,6 +28,7 @@ from buildctl.supervisor.review import NON_BLOCKING_FINDING_STATUSES, SEVERITY
 
 from .actions import Build, Refused
 from .cli import checkout_warning
+from .lessons_tui import LessonsPane
 from .specialists_view import finding_author, grant_amount
 from .words import (ACTIVITY_WORDS, FINDING_STATUS_WORDS, HEARTBEAT_WORDS, OP_STATUS_WORDS, PHASE_DETAIL_WORDS, TREATMENT_WORDS,
                     VERDICT_WORDS,
@@ -487,6 +488,7 @@ class BuildctlTUI(App[None]):
     BINDINGS = [
         Binding("1", "tab('plan')", "Plan"), Binding("2", "tab('line')", "Progress"), Binding("3", "tab('stop')", "Stop"),
         Binding("4", "tab('phases')", "Phases"), Binding("5", "tab('ledger')", "History"), Binding("6", "tab('setup')", "Setup"),
+        Binding("7", "tab('lessons')", "Lessons"),
         Binding("r", "refresh", "Refresh"), Binding("q", "quit", "Quit"),
     ]
 
@@ -540,6 +542,8 @@ class BuildctlTUI(App[None]):
                     yield DataTable(id="ledger", cursor_type="row")
             with TabPane("Setup", id="setup-tab"):
                 yield VerticalScroll(id="setup-view")
+            with TabPane("Lessons", id="lessons-tab"):
+                yield LessonsPane(self.build)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -577,6 +581,11 @@ class BuildctlTUI(App[None]):
         model = await asyncio.to_thread(self.build.model)
         if self.is_running:
             self.call_later(self.apply_refresh, model)
+
+    @on(TabbedContent.TabActivated)
+    def activate_lessons(self, event: TabbedContent.TabActivated) -> None:
+        if event.pane.id == "lessons-tab":
+            event.pane.query_one(LessonsPane).refresh_lessons()
 
     async def apply_refresh(self, model: dict[str, Any]) -> None:
         if not self.is_running:
