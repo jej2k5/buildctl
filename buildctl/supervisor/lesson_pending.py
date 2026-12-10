@@ -46,10 +46,12 @@ class PendingLessons:
         return next_id("L-", {*journal["entries"], *(lesson.id for lesson in current)})
 
     def add(self, journal: dict, lesson: Lesson, *, draft: str | None = None,
-            note: str | None = None, checkout: str | None = None) -> None:
+            note: str | None = None, checkout: str | None = None, source: str | None = None) -> None:
         if not re.fullmatch(SHARED_ID if checkout else LOCAL_ID, lesson.id) or lesson.id in journal["entries"]:
             raise LessonError(f"Cannot queue lesson {lesson.id}.")
         entry = {"text": lesson.raw.decode("utf-8"), "draft": draft, "note": note}
+        if source is not None:
+            entry.update(source=source, decision="approved")
         if checkout:
             entry["checkout"] = checkout
         journal["entries"][lesson.id] = entry

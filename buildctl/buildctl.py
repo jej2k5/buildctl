@@ -52,6 +52,7 @@ from .supervisor.combining_review import combine_reviews
 from .supervisor.specialist_review import (ReviewAssignment, accept_reports, assignment_receipts, assignments,
                                            carry_review, read_routing, routing_path, write_routing)
 from .supervisor import documentation, lesson_drafting, levers, project_history, requests, skills
+from .supervisor import ruling_lessons
 from .supervisor.lesson_layout import draft_settings
 from .supervisor.lesson_pin import require_lesson_pin
 from .supervisor.documentation import DocumenterAdapter
@@ -474,6 +475,14 @@ class Supervisor:
             # The wait was yours, not the phase's: the attempt resumes with its full time.
             state.deadline_at = self._phase_deadline()
             self.store.event(state, "debate_decided", phase=pending.phase, debate=pending.debate, answer=answer)
+            if not pending.interactive:
+                findings = [item for item in state.findings.values() if item.get("id") in pending.finding_ids]
+            try:
+                ruling_lessons.queue(self, state, pending, answer, text, findings)
+            except Exception as exc:
+                print("Could not save the ruling lesson. The debate decision was recorded.", file=sys.stderr)
+                self.store.event(state, "ruling_lesson_failed", phase=pending.phase, debate=pending.debate,
+                                 error_type=type(exc).__name__)
 
     def _gate_commands(self) -> list:
         commands = [argv for phase in self.phases for argv in phase.commands]

@@ -111,6 +111,12 @@ malformed output or no lesson stay discarded.
 
 ### Approve drafts and write practices {#approve-lesson-drafts}
 
+When you decide a debate in buildctl, add a note to queue an approved
+project lesson. The lesson follows the paths in the findings. Its wording
+comes from your answer and note. The findings and the agents' last
+positions appear as evidence. A decision without a note creates a draft
+for you to review. Agent agreements leave the lesson list unchanged.
+
 Open **Lessons** in the web console or terminal UI. Each draft shows the
 lesson text, its scope and the evidence behind it. Choose **Decide** to
 approve, edit and approve, or decline. Edit the draft Markdown for a
@@ -153,7 +159,8 @@ To import into a shared lesson checkout, add `--shared --checkout PATH`.
 Approve and apply shared imports from the project where you imported them.
 Both builds must be stopped when you apply.
 
-Approved lessons and project practices wait in the control folder.
+Approved lessons, including debate rulings with a note, and project
+practices wait in the control folder.
 Use `buildctl lessons pending` to list them and `buildctl lessons apply`
 to write them to `lessons/` when the build is idle, paused or at a
 checkpoint. The files stay uncommitted. Commit the changes and run
