@@ -76,17 +76,7 @@ def _draft_request(supervisor, state, store, key, request, settings, phase_works
     try:
         phase = max(item["phase"] for item in request["evidence"])
         command = settings["command"]
-        binding = supervisor.anchor.get("executables", {}).get(OPERATION)
-        if not binding:
-            raise LessonError("Pin the build settings again to use lesson drafting.")
-        executable = Path(binding["path"])
-        if not executable.is_file() or hashlib.sha256(executable.read_bytes()).hexdigest() != binding["sha256"]:
-            raise LessonError("The pinned Claude executable changed. Pin the build settings again.")
-        reviewer = supervisor.config["roles"]["reviewer"]
-        names = reviewer.get("credential_env", [])
-        credentials = {name: os.environ[name] for name in names if os.environ.get(name)}
-        if reviewer.get("auth_mode", "environment") == "environment" and len(credentials) != len(set(names)):
-            raise LessonError("Set the reviewer's configured credentials to draft lessons.")
+        executable, reviewer, credentials = draft_provider(supervisor)
 
         supervisor.budget.reserve(OPERATION, phase, operation_id, settings["cost_usd"])
         if previous:
@@ -134,17 +124,38 @@ def _draft_request(supervisor, state, store, key, request, settings, phase_works
     return draft is not None
 
 
+def draft_provider(supervisor) -> tuple[str, dict, dict]:
+    binding = supervisor.anchor.get("executables", {}).get(OPERATION)
+    if not binding:
+        raise LessonError("Pin the build settings again to use lesson drafting.")
+    executable = Path(binding["path"])
+    if not executable.is_file() or hashlib.sha256(executable.read_bytes()).hexdigest() != binding["sha256"]:
+        raise LessonError("The pinned Claude executable changed. Pin the build settings again.")
+    reviewer = supervisor.config["roles"]["reviewer"]
+    names = reviewer.get("credential_env", [])
+    credentials = {name: os.environ[name] for name in names if os.environ.get(name)}
+    if reviewer.get("auth_mode", "environment") == "environment" and len(credentials) != len(set(names)):
+        raise LessonError("Set the reviewer's configured credentials to draft lessons.")
+    return str(executable), reviewer, credentials
+
+
 def _launch(supervisor, configured, executable, reviewer, credentials, records, request, phase_workspace) -> dict:
+    history = {"project_id": request["project_id"], "evidence": request["evidence"]}
+    prompt = DRAFT_PROMPT + untrusted("history", json.dumps(history, sort_keys=True))
+    return launch_draft(supervisor, configured, executable, reviewer, credentials, records, prompt, phase_workspace)
+
+
+def launch_draft(supervisor, configured, executable, reviewer, credentials, records, prompt, phase_workspace, *,
+                 extra_workspaces: tuple[Path, ...] = ()) -> dict:
     root = supervisor.root
-    peers = _other_project_paths(supervisor, phase_workspace)
+    peers = tuple(dict.fromkeys((*_other_project_paths(supervisor, phase_workspace), *extra_workspaces)))
     host_session = reviewer.get("auth_mode") == "host_cli"
     base = IsolationContext("reviewer", root, supervisor.control_root, root, read_only_workspace=True,
                             network_allowed=reviewer.get("network", False), host_home=Path.home(),
                             host_session=host_session, peer_workspaces=peers)
     command = [*configured, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-               "--tools", "", "--strict-mcp-config", "--setting-sources", "project,local"]
-    history = {"project_id": request["project_id"], "evidence": request["evidence"]}
-    prompt = DRAFT_PROMPT + untrusted("history", json.dumps(history, sort_keys=True))
+               "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+               "--setting-sources", "project,local"]
     with role_temp_dir(base, phase_workspace=phase_workspace) as scratch:
         workspace, output = scratch.temp_dir / "workspace", scratch.temp_dir / "output"
         workspace.mkdir()

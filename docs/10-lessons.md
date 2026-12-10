@@ -129,6 +129,20 @@ records your Git `user.name`, or your login name if Git has no name.
 Use `--shared --checkout PATH` to write directly to a separate shared
 lesson checkout while it is stopped.
 
+To import house rules, run `buildctl lessons practice import FILE`.
+Use a UTF-8 Markdown or text file with a `.md`, `.markdown` or `.txt`
+extension and a size of at most 200 KB. Choose a file outside `lessons/`.
+The build must be stopped. Import uses the same Claude Code setup and
+daily budget as lesson drafting.
+
+Claude splits the document into practice drafts. The draft list shows the
+source file and section and flags rules Claude considers general engineering
+advice. buildctl reports drafts that fail validation. Review each draft
+before approving it. Approval records your Git `user.name` or login name.
+To import into a shared lesson checkout, add `--shared --checkout PATH`.
+Approve and apply shared imports from the project where you imported them.
+Both builds must be stopped when you apply.
+
 Approved lessons and project practices wait in the control folder.
 Use `buildctl lessons pending` to list them and `buildctl lessons apply`
 to write them to `lessons/` when the build is idle, paused or at a

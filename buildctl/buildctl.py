@@ -1988,6 +1988,10 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.request_id is not None:
                 raise ValueError("--request-id applies only to commands that change build state")
+            if args.lesson_command == "practice" and args.practice_command == "import":
+                from .supervisor.practice_import import import_command
+
+                return import_command(args, resolve_repository, control_root_for, Supervisor)
             if args.lesson_command == "draft":
                 root = resolve_repository(args.repo)
                 control_root = control_root_for(root)

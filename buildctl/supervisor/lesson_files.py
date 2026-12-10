@@ -85,7 +85,7 @@ def _list(value: str, path: Path, line: int, field: str) -> tuple[str, ...]:
     return tuple(result)
 
 
-def parse_lesson(path: Path, raw: bytes) -> Lesson:
+def parse_lesson(path: Path, raw: bytes, *, practice_draft: bool = False) -> Lesson:
     try:
         lines = raw.decode("utf-8").split("\n")
     except UnicodeDecodeError as exc:
@@ -134,10 +134,10 @@ def parse_lesson(path: Path, raw: bytes) -> Lesson:
     body = "\n".join(lines[line:])
     if not body.strip():
         raise _fail(path, line + 1, "missing lesson body")
-    return _validate(path, top, scope, evidence, body, raw)
+    return _validate(path, top, scope, evidence, body, raw, practice_draft)
 
 
-def _validate(path, top, scope, evidence, body, raw) -> Lesson:
+def _validate(path, top, scope, evidence, body, raw, practice_draft) -> Lesson:
     def required(fields, key, fallback=1):
         if key not in fields:
             raise _fail(path, fallback, f"missing required field {key}")
@@ -167,8 +167,14 @@ def _validate(path, top, scope, evidence, body, raw) -> Lesson:
         if not re.fullmatch(SHORT_NAME, language):
             raise _fail(path, scope["languages"][1], f"invalid language {language}")
     values["decided_by"] = top.get("decided_by", (None, 1))[0]
+    if practice_draft:
+        if values["kind"] != "practice":
+            raise _fail(path, top["kind"][1], "expected a practice draft")
+        if "decided_by" in top:
+            raise _fail(path, top["decided_by"][1], "only the operator can decide a practice")
     if values["kind"] == "practice":
-        required(top, "decided_by")
+        if not practice_draft:
+            required(top, "decided_by")
         if "evidence" in top:
             raise _fail(path, top["evidence"][1], "a practice uses decided_by instead of evidence")
     else:

@@ -161,9 +161,10 @@ def print_costs(control_root: Path, rates: dict[str, Any] | None = None) -> None
         notices = notices[2:]
     for phase in sorted(report["phases"].keys() | draft_charges.keys()):
         if phase in report["phases"]:
-            _print_group(f"Phase {phase}", report["phases"][phase])
+            _print_group(f"Phase {phase}" if phase else "Practice imports", report["phases"][phase])
         if phase in draft_charges:
-            print(f"  Lesson drafting about phase {phase} | Charged ${_sum_dollars(draft_charges[phase]):.2f}")
+            label = f"Lesson drafting about phase {phase}" if phase else "Practice import drafting"
+            print(f"  {label} | Charged ${_sum_dollars(draft_charges[phase]):.2f}")
     _print_group("Total", report["total"])
     for notice in notices:
         print(notice)

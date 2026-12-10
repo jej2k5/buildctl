@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,8 +42,9 @@ def add_approval_commands(commands) -> None:
             command.add_argument("--nonce", required=True)
             command.add_argument("--edit", type=Path)
             command.add_argument("--note")
-    practice = commands.add_parser("practice", help="write an operator's practice")
-    new = practice.add_subparsers(dest="practice_command", required=True).add_parser("new")
+    practice = commands.add_parser("practice", help="write or import an operator's practice")
+    actions = practice.add_subparsers(dest="practice_command", required=True)
+    new = actions.add_parser("new")
     new.add_argument("--title", required=True)
     new.add_argument("--body", required=True, type=Path)
     new.add_argument("--check", required=True)
@@ -51,6 +53,10 @@ def add_approval_commands(commands) -> None:
     new.add_argument("--roles", nargs="+", default=DEFAULT_ROLES)
     new.add_argument("--shared", action="store_true")
     new.add_argument("--checkout")
+    imported = actions.add_parser("import", help="draft practices from a Markdown or plain text file")
+    imported.add_argument("file", type=Path, metavar="FILE")
+    imported.add_argument("--shared", action="store_true")
+    imported.add_argument("--checkout", metavar="PATH")
 
 
 def _day() -> str:
@@ -82,7 +88,7 @@ def _drafts(requests: LessonRequestStore, journal: dict) -> dict:
     }
 
 
-def _decide(args, root: Path, pending: PendingLessons) -> dict:
+def _decide(args, root: Path, pending: PendingLessons, resolve_repository) -> dict:
     journal = pending.read()
     draft = _drafts(pending.store, journal).get(args.draft)
     if draft is None or not hmac.compare_digest(args.nonce.encode(), draft["nonce"].encode()):
@@ -93,32 +99,53 @@ def _decide(args, root: Path, pending: PendingLessons) -> dict:
         pending.store.decline(args.draft, args.note or "Declined by the operator.")
         return {"draft": args.draft, "decision": "declined"}
 
-    original = parse_lesson(pending.store.folder / "requests.json", draft["draft"].encode())
-    source = read_lesson(args.edit) if args.edit is not None else original
-    lesson_id = pending.project_id(root, journal)
-    lesson = new_lesson(Path(f"{lesson_id}.md"), id=lesson_id, title=source.title, kind="lesson",
+    imported = draft.get("imported", False)
+    original = parse_lesson(pending.store.folder / "requests.json", draft["draft"].encode(),
+                            practice_draft=imported)
+    source = original
+    if args.edit is not None:
+        source = (parse_lesson(args.edit, args.edit.read_bytes(), practice_draft=True)
+                  if imported else read_lesson(args.edit))
+    checkout = draft.get("checkout") if imported else None
+    if checkout:
+        target = resolve_repository(checkout)
+        if str(target) != checkout or target == root:
+            raise LessonError("The shared checkout moved. Restore it before approving this draft.")
+        lesson_id = _shared_id(root, target, journal["entries"])
+    else:
+        lesson_id = pending.project_id(root, journal)
+    lesson = new_lesson(Path(f"{lesson_id}.md"), id=lesson_id, title=source.title, kind=original.kind,
                         status="active", decided=_day(), check=source.check, languages=source.languages,
-                        paths=source.paths, roles=source.roles, body=source.body, evidence=original.evidence)
-    pending.add(journal, lesson, draft=args.draft, note=args.note)
+                        paths=source.paths, roles=source.roles, body=source.body, evidence=original.evidence,
+                        decided_by=_operator_name(root) if imported else None)
+    pending.add(journal, lesson, draft=args.draft, note=args.note, checkout=checkout)
     return {"draft": args.draft, "decision": "approved", "lesson": lesson_id}
 
 
-def _practice(args, root: Path, checkout: Path | None, pending: PendingLessons) -> str:
+def _operator_name(root: Path) -> str:
     name = subprocess.run(["git", "-C", str(root), "config", "--get", "user.name"],
                           capture_output=True, text=True, check=False).stdout.strip()
+    return name or getpass.getuser()
+
+
+def _shared_id(root: Path, checkout: Path, reserved=()) -> str:
+    config_path = root / "build.yaml"
+    config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+    short_name = project_short_name(config, project_remote(GitManager(root, config)) or root.name)
+    lessons, _ = validate_shared_repository(checkout)
+    return next_id(f"S-{short_name}-", {*reserved, *(lesson.id for lesson in lessons)})
+
+
+def _practice(args, root: Path, checkout: Path | None, pending: PendingLessons) -> str:
     if checkout is None:
         journal = pending.read()
         lesson_id = pending.project_id(root, journal)
     else:
-        config_path = root / "build.yaml"
-        config = json.loads(config_path.read_text()) if config_path.is_file() else {}
-        short_name = project_short_name(config, project_remote(GitManager(root, config)) or root.name)
-        lessons, _ = validate_shared_repository(checkout)
-        lesson_id = next_id(f"S-{short_name}-", (lesson.id for lesson in lessons))
+        lesson_id = _shared_id(root, checkout, pending.read()["entries"])
     lesson = new_lesson(args.body, id=lesson_id, title=args.title, kind="practice",
                         status="active", decided=_day(), check=args.check, languages=args.languages,
                         paths=args.paths, roles=args.roles, body=args.body.read_text(encoding="utf-8"),
-                        decided_by=name or getpass.getuser())
+                        decided_by=_operator_name(root))
     if checkout is None:
         pending.add(journal, lesson)
     else:
@@ -131,6 +158,13 @@ def _print_drafts(drafts: list[dict]) -> None:
         print("No lesson drafts are waiting for a decision.")
     for draft in drafts:
         print(draft["id"])
+        if draft.get("imported"):
+            source = f"{draft['source_file']}, {draft['source_section']}"
+            print("  Imported from " + "".join(char for char in source if char.isprintable()))
+            if draft["general_advice"]:
+                print("  General engineering advice")
+            if draft["checkout"]:
+                print("  Shared checkout " + "".join(char for char in draft["checkout"] if char.isprintable()))
         for item in draft["evidence"]:
             claim = item["finding"].get("claim") or item["finding"]["kind"]
             summary = item.get("handoff_summary") or ""
@@ -191,15 +225,28 @@ def approval_command(args: argparse.Namespace, resolve_repository: Callable[[str
 
 def _mutate(args, root, store, pending, resolve_repository, control_root_for) -> dict:
     if args.lesson_command == "apply":
-        with store.lock_when_stopped():
+        with store.lock_when_stopped(), ExitStack() as locks:
+            targets = sorted({entry["checkout"] for entry in pending.read()["entries"].values()
+                              if "text" in entry and entry.get("checkout")})
+            locked = {store.directory}
+            for target in targets:
+                checkout = resolve_repository(target)
+                if str(checkout) != target or checkout == root:
+                    raise LessonError("The shared checkout moved. Restore it before applying practices.")
+                checkout_control = control_root_for(checkout).resolve()
+                if checkout_control.is_relative_to(checkout) or store.directory.is_relative_to(checkout):
+                    raise LessonError("Choose a buildctl control folder outside the shared checkout.")
+                if checkout_control not in locked:
+                    locks.enter_context(StateStore(checkout_control).lock_when_stopped())
+                    locked.add(checkout_control)
             applied = pending.apply(root)
         if not args.json:
-            print(f"Applied {', '.join(applied)}. Commit the lesson changes and pin the new commit."
+            print(f"Applied {', '.join(applied)}. Commit the changes and pin the new lesson version."
                   if applied else "No lessons are waiting to be applied.")
         return {"applied": applied}
     if args.lesson_command == "decide":
         with store.lock(record_owner=False):
-            result = _decide(args, root, pending)
+            result = _decide(args, root, pending, resolve_repository)
         if not args.json:
             print(f"Queued {result['lesson']} for apply." if args.answer == "approve" else "Draft declined.")
         return result
@@ -212,7 +259,9 @@ def _mutate(args, root, store, pending, resolve_repository, control_root_for) ->
         checkout_store = StateStore(control_root_for(checkout))
         if checkout_store.directory.is_relative_to(checkout):
             raise LessonError("Choose a buildctl control folder outside the shared checkout.")
-        with checkout_store.lock_when_stopped():
+        with checkout_store.lock_when_stopped(), ExitStack() as locks:
+            if store.directory != checkout_store.directory:
+                locks.enter_context(store.lock(record_owner=False))
             lesson_id = _practice(args, root, checkout, pending)
         print(f"Wrote {lesson_id} in the shared checkout.")
     else:
