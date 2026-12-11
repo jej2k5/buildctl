@@ -29,16 +29,18 @@ def phase_languages(allowed_paths: Iterable[str], changed_files: Iterable[str]) 
     return _languages((*allowed_paths, *changed_files))
 
 
-def project_languages(root: Path) -> frozenset[str]:
-    def paths():
-        for folder, directories, files in os.walk(root):
-            if ".git" in directories:
-                directories.remove(".git")
-            for filename in files:
-                if (Path(folder) / filename).is_file() and not (Path(folder) / filename).is_symlink():
-                    yield filename
+def project_paths(root: Path) -> Iterable[str]:
+    for folder, directories, files in os.walk(root):
+        if ".git" in directories:
+            directories.remove(".git")
+        for filename in files:
+            path = Path(folder) / filename
+            if path.is_file() and not path.is_symlink():
+                yield path.relative_to(root).as_posix()
 
-    return _languages(paths())
+
+def project_languages(root: Path) -> frozenset[str]:
+    return _languages(project_paths(root))
 
 
 def matching_lessons(lessons: Iterable[Lesson], role: str, languages: Iterable[str],

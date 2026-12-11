@@ -30,6 +30,8 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `skills sync <name>` | Copy a skill in again from its recorded source. Commit and `trust init` to use it. |
 | `lessons list` | List entries in the project's lesson folder. See [Lessons](#lessons). |
 | `lessons show <id>` | Show an entry's scope, reviewer check and decision record. |
+| `lessons sync` | Copy matching shared lessons at the configured commit while the build is stopped. |
+| `lessons status` | Compare the working copy to its pin and the pin to the source's HEAD. |
 | `lessons draft` | Check project history for repeated paid fix rounds and draft pending lessons while the build is stopped. See [Draft lessons](#draft-lessons). |
 | `lessons drafts` | Show drafts waiting for a decision and the evidence for each one. Get the decision nonce with `--json`. |
 | `lessons decide <draft> <answer> --nonce N` | Use `approve` or `decline`. Approved lessons wait for apply. |
@@ -81,6 +83,8 @@ Accepted with no terminal record means the command is still running, or was inte
 | `limits.max_specialists_per_phase` | Maximum number of specialist picks per phase. Defaults to 6. Use 0 to disallow picks. |
 | `lessons.draft.command` | Claude Code CLI path and optional `--model NAME`. Omit `lessons.draft` to leave drafting off. |
 | `lessons.draft.cost_usd` | Dollars reserved per lesson draft against the daily cap. |
+| `lessons.shared.source` | HTTPS or SSH Git address, or a local path relative to the project. |
+| `lessons.shared.commit` | Full 40-character commit SHA for the shared lesson copy. |
 | `operation_cost_usd` | Estimated cost of each paid call (`implementation`, `review`, `remediation`, `debate`, `debate_turn` when the arbiter's mode is `debate`, and `documentation` and `documentation_remediation` when documentation is on), reserved before the call runs. |
 | `operation_cost_usd.review_specialist` | Estimate for one specialist review. Required to run a phase that picks specialists. Buildctl reserves every review in the round before starting any of them. |
 | `operation_cost_usd.review_combine` | Estimate for the combining review. Required to run a phase that picks specialists. Buildctl reserves it with the other review costs. |

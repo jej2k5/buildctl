@@ -57,6 +57,10 @@ class PendingLessons:
         journal["entries"][lesson.id] = entry
         self.store.write_record(self.path.name, journal)
 
+    def mark_changed(self, journal: dict) -> None:
+        journal["changed_at"] = now()
+        self.store.write_record(self.path.name, journal)
+
     def apply(self, root: Path) -> list[str]:
         journal = self.read()
         pending = {key: entry for key, entry in journal["entries"].items() if "text" in entry}
@@ -79,8 +83,7 @@ class PendingLessons:
                 writes[lesson_id] = path
         # Record the change before touching the worktree so a retry can recover.
         if any(not pending[lesson_id].get("checkout") for lesson_id in writes):
-            journal["changed_at"] = now()
-            self.store.write_record(self.path.name, journal)
+            self.mark_changed(journal)
         for lesson_id, entry in pending.items():
             if lesson_id in writes:
                 publish_lesson(writes[lesson_id], entry["text"].encode())

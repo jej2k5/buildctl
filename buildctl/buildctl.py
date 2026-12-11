@@ -1868,6 +1868,8 @@ def parser() -> argparse.ArgumentParser:
     lesson_commands.add_parser("draft", help="draft lessons from repeated paid fix rounds")
     lesson_commands.add_parser("history", help="show this project's build history by machine")
     lesson_commands.add_parser("backfill", help="record missing build history from this machine's state")
+    lesson_commands.add_parser("sync", help="copy shared lessons at the configured commit")
+    lesson_commands.add_parser("status", help="check the shared lesson copy and source")
     bootstrap = commands.add_parser("bootstrap")
     commands.add_parser("start")
     run = commands.add_parser("run"); run.add_argument("--until")
@@ -2030,6 +2032,15 @@ def main(argv: list[str] | None = None) -> int:
                     return 0
                 count = supervisor.draft_lessons()
                 print(f"Saved {count} lesson draft(s) in {control_root / 'lessons'}.")
+                return 0
+            if args.lesson_command in {"sync", "status"}:
+                from .supervisor.shared_lessons import show_shared_status, sync_shared
+
+                root = resolve_repository(args.repo)
+                if args.lesson_command == "sync":
+                    sync_shared(root, control_root_for(root), dry_run=args.dry_run)
+                else:
+                    show_shared_status(root)
                 return 0
             if args.lesson_command in {"history", "backfill"}:
                 root = resolve_repository(args.repo)

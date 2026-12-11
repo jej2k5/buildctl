@@ -61,6 +61,25 @@ to override the last part of the project ID. Start with a lowercase letter
 or digit and use only lowercase letters, digits and dashes. Each short name must be unique in the
 shared project registry.
 
+### Sync a shared lesson pin
+
+Set `lessons.shared.source` and `lessons.shared.commit` in `build.yaml`.
+The source can be an HTTPS or SSH Git address or a local path. Relative
+paths start at the project root. Use the full 40-character commit SHA.
+
+Run `buildctl lessons sync` while the build is idle, paused or waiting at
+a checkpoint. buildctl fetches on the host and reads the pinned commit
+without a checkout. It validates the shared repository layout and every
+lesson before replacing the files in `lessons/shared/`. The copy includes
+active lessons that match the project's file paths and languages.
+Commit the changes yourself and run `buildctl trust init` on the new
+commit. The build refuses to resume until you do both.
+
+Run `buildctl lessons status` to see whether the working copy is missing,
+matches its pin or is off its pin. The command also compares the configured
+commit with the source's HEAD. A different HEAD is reported as behind.
+To update, review the new commit, change the pin and sync again.
+
 ### Lessons in build and review calls
 
 Each implementer call gets matching lesson titles and instructions from the
@@ -79,6 +98,12 @@ fewer languages come first, then more recent decision dates. A lesson is
 left out if its full entry does not fit.
 
 Each receipt lists the delivered IDs and the IDs left out by the cap.
+When a project lesson and a shared lesson both match the call and have
+the same title or check after lowercasing and removing punctuation, the
+project lesson wins. The receipt's `superseded` field maps the shared ID
+to the project ID. If the pinned copy's source or commit differs from the
+pinned configuration, buildctl leaves out shared lessons and records
+`shared_copy: off_pin` in the receipt.
 Project history also records the IDs delivered to each call. A reviewer
 cites a lesson by starting the finding's rationale with its full ID.
 Use `Lesson L-4.` or `Lesson S-sample-4.` before explaining the finding.

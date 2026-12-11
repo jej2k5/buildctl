@@ -13,6 +13,32 @@ RETIRED_DIR = "retired"
 SOURCE_FILE = "source.json"
 PROJECTS_FILE = "projects.json"
 RETIREMENT_SUFFIX = ".json"
+FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+def shared_settings(config: dict, root: Path) -> dict | None:
+    from .history_fetch import GitSafetyError, fetch_address
+
+    lessons = config.get("lessons", {})
+    if not isinstance(lessons, dict):
+        raise LessonError("lessons must be an object in build.yaml")
+    if lessons.keys() - {"name", "draft", "shared"}:
+        raise LessonError("Unknown field in lessons. Use name, draft or shared.")
+    if "shared" not in lessons:
+        return None
+    shared = lessons["shared"]
+    if not isinstance(shared, dict) or shared.keys() != {"source", "commit"}:
+        raise LessonError("lessons.shared must contain only source and commit.")
+    if not isinstance(shared["commit"], str) or not FULL_COMMIT.fullmatch(shared["commit"]):
+        raise LessonError("lessons.shared.commit must be a full 40-character commit SHA.")
+    if not isinstance(shared["source"], str) or not shared["source"].strip():
+        raise LessonError("lessons.shared.source must be a Git address.")
+    try:
+        fetch_address(root, shared["source"])
+    except GitSafetyError as exc:
+        raise LessonError("Shared lesson addresses must use HTTPS, SSH or a local path. "
+                          "The address cannot start with a dash.") from exc
+    return shared
 
 
 def draft_settings(config: dict) -> dict | None:
@@ -119,19 +145,28 @@ def _retirements(folder: Path) -> set[str]:
     return retired
 
 
+def shared_source(folder: Path) -> dict | None:
+    path = folder / SHARED_DIR / SOURCE_FILE
+    if folder.is_symlink() or path.parent.is_symlink():
+        raise LessonError(f"{path.parent}: symlinks are not allowed in the lesson folder")
+    if not path.exists() and not path.is_symlink():
+        return None
+    record = _json(path)
+    if (not isinstance(record, dict) or record.keys() != {"source", "commit"}
+            or not all(isinstance(value, str) for value in record.values())
+            or not record["source"].strip() or not FULL_COMMIT.fullmatch(record["commit"])):
+        raise LessonError(f"{path}: source record needs a source and full commit")
+    return record
+
+
 def read_project_lessons(folder: Path, *, optional: bool = False) -> tuple[Lesson, ...]:
     lessons: dict[str, Lesson] = {}
     retired = set()
     for path in _entries(folder, optional=optional):
         if path.name == SHARED_DIR:
+            shared_source(folder)
             for shared in _entries(path):
-                if shared.name == SOURCE_FILE:
-                    record = _json(shared)
-                    if (not isinstance(record, dict) or record.keys() != {"source", "commit"}
-                            or not all(isinstance(value, str) for value in record.values())
-                            or not record["source"].strip() or not re.fullmatch(r"[0-9a-f]{40}", record["commit"])):
-                        raise LessonError(f"{shared}: source record needs a source and full commit")
-                else:
+                if shared.name != SOURCE_FILE:
                     _add(shared, SHARED_ID, lessons)
         elif path.name == RETIRED_DIR:
             retired = _retirements(path)
@@ -152,7 +187,10 @@ def validate_shared_repository(root: Path) -> tuple[tuple[Lesson, ...], tuple[di
     registry = root / PROJECTS_FILE
     if not registry.exists() and not registry.is_symlink():
         return tuple(lessons.values()), ()
-    records = _json(registry)
+    return tuple(lessons.values()), validate_registry(registry, _json(registry))
+
+
+def validate_registry(registry: Path, records: object) -> tuple[dict, ...]:
     if not isinstance(records, list):
         raise LessonError(f"{registry}: expected a list of projects")
     names = set()
@@ -171,4 +209,4 @@ def validate_shared_repository(root: Path) -> tuple[tuple[Lesson, ...], tuple[di
             raise LessonError(f"{registry}: duplicate project id {record['id']}")
         names.add(name)
         ids.add(record["id"])
-    return tuple(lessons.values()), tuple(records)
+    return tuple(records)

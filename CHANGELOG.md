@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Pin a shared lesson repository in `build.yaml`. Use `buildctl lessons sync` to copy matching lessons and `buildctl lessons status` to check the copy and source.
+
 - Builders and reviewers receive matching pinned lessons. Receipts list the lessons sent or left out by the cap. Project history records lesson IDs and finding citations.
 
 - Decide a debate with a note to queue an approved project lesson for apply. Decisions without a note create drafts for review.
