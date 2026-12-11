@@ -30,6 +30,10 @@ operator rules against it in a debate. Three or more overrulings flag the
 lesson if they account for more than half its citations. Practices show
 only deliveries, citations, and overrulings.
 
+Open **Lessons** in the web console or terminal UI. Under **Project and
+shared lessons**, each entry shows its trend, counts and any retirement
+flags. Choose **Refresh lessons** to read the latest history and suggestions.
+
 Use `buildctl lessons list --json` for the same counts and flags in the
 `measurement` field. If the history fetch fails, the list still shows the
 lessons. In JSON, `measurement` is null and `measurement_unavailable` gives
@@ -38,6 +42,11 @@ the reason. To use one project's history with a folder of lessons, run
 option, the list reads the lesson files without project history.
 
 ### Retire a lesson
+
+On either Lessons screen, choose **Retire…** beside an active lesson.
+Enter a reason and choose **Queue retirement**. The retirement appears
+under **Waiting to be applied**. Use **Apply pending lessons** when it
+becomes available.
 
 Run `buildctl lessons retire ID --reason TEXT` to queue a retirement.
 Review it with `buildctl lessons pending` and apply it with
@@ -142,6 +151,13 @@ the shared checkout with the matching evidence. Use `decline` to dismiss
 the suggestion. buildctl remembers declines. If the nonce is stale, list
 suggestions again. These commands use the same checkout defaults as the
 project list commands.
+
+On either Lessons screen, **Suggestions to share** shows the proposed
+shared ID and the findings from each project. Choose **Approve sharing**
+to write the lesson to the shared checkout, or **Decline** to dismiss
+the suggestion. The UI uses the same default checkout as the CLI.
+If you use `BUILDCTL_LESSONS_CHECKOUT`, set it before starting the UI.
+After approving, review and commit the lesson in the shared checkout.
 
 ### Sync a shared lesson pin
 

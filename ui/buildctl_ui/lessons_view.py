@@ -9,6 +9,7 @@ from pathlib import Path
 
 from buildctl.buildctl import control_root_for
 from buildctl.supervisor.lesson_files import LessonError, parse_lesson
+from buildctl.supervisor.lesson_measuring import measurement_text
 
 from . import cli
 from .actions import Build, Refused
@@ -26,6 +27,8 @@ def plain(text: str) -> str:
 
 def _run(build: Build, *args: str) -> dict:
     env = cli.environment()
+    if checkout := os.environ.get("BUILDCTL_LESSONS_CHECKOUT"):
+        env["BUILDCTL_LESSONS_CHECKOUT"] = str(Path(checkout).expanduser().absolute())
     if role := os.environ.get("BUILDCTL_SUBPROCESS_ROLE"):
         env["BUILDCTL_SUBPROCESS_ROLE"] = role
     # Keep the CLI's per-project lookup for shared checkouts in a normal UI launch.
@@ -46,8 +49,12 @@ def _run(build: Build, *args: str) -> dict:
         if data.get("ok") is False and isinstance(reason, str) and reason:
             if reason.startswith("This draft changed or was already decided."):
                 reason = "This draft changed or was already decided. Refresh Lessons and review it again."
+            if reason.startswith("This suggestion changed or was already decided."):
+                reason = "This suggestion changed or was already decided. Refresh Lessons and review it again."
             raise Refused(plain(reason))
-        if result.returncode == 0 and data.get("ok") is True:
+        # The lesson list predates the ok field used by the other commands.
+        if result.returncode == 0 and (data.get("ok") is True or (
+                args == ("list",) and isinstance(data.get("lessons"), list))):
             return data
     raise Refused(message)
 
@@ -90,20 +97,89 @@ def _draft(row: dict) -> dict:
 def view(build: Build) -> dict:
     drafts = _run(build, "drafts")
     pending = _run(build, "pending")
+    lessons, lesson_message = _catalog(build, pending["pending"])
+    suggestions, suggestion_message = _suggestions(build)
     return {
         "drafts": [_draft(row) for row in drafts["drafts"]],
-        "pending": [{"id": row["id"], "checkout": row.get("checkout"), **_display(row, "text")}
-                    for row in pending["pending"]],
+        "pending": [_pending_row(row) for row in pending["pending"]],
         "apply_allowed": pending.get("apply_allowed") is True,
         "apply_reason": plain(pending.get("apply_reason") or ""),
         "answers": ANSWERS,
+        "lessons": lessons, "lesson_message": lesson_message,
+        "suggestions": suggestions, "suggestion_message": suggestion_message,
     }
+
+
+def _pending_row(row: dict) -> dict:
+    display = ({"title": "Retirement", "body": plain(row["retirement"]["reason"]), "details": []}
+               if "retirement" in row else _display(row, "text"))
+    return {"id": row["id"], "checkout": row.get("checkout"), **display}
+
+
+def _catalog(build: Build, pending: list[dict]) -> tuple[list[dict], str]:
+    try:
+        data = _run(build, "list")
+    except Refused as exc:
+        return [], str(exc)
+    queued = {row["id"] for row in pending if "retirement" in row}
+    lessons = []
+    for row in data["lessons"]:
+        lesson_id = row["id"]
+        measurement = row.get("measurement")
+        details = [measurement_text(measurement)] if measurement is not None else []
+        if lesson_id in queued:
+            details.append("Retirement waiting to be applied.")
+        elif row["status"] == "retired":
+            details.append("Retired.")
+        lessons.append({
+            "id": lesson_id, "title": plain(row["title"]), "details": details,
+            "can_retire": row["status"] == "active" and lesson_id not in queued,
+        })
+    return lessons, plain(data.get("measurement_unavailable") or "")
+
+
+def _suggestions(build: Build) -> tuple[list[dict], str]:
+    try:
+        data = _run(build, "suggestions")
+    except Refused as exc:
+        return [], str(exc)
+    suggestions = []
+    for row in data["suggestions"]:
+        evidence = []
+        for item in row["evidence"]:
+            finding = item["finding"]
+            claim = finding["claim"] or finding["kind"]
+            evidence.append(plain(f"{item['project']}, phase {item['phase']}, attempt {item['attempt']}: {claim}"))
+        suggestions.append({key: row[key] for key in ("id", "nonce", "lesson_id", "title", "shared_id")}
+                           | {"evidence": evidence})
+    return suggestions, ""
+
+
+def _operator_action(build: Build, action: str, body: dict) -> dict:
+    lesson_id = body.get("id")
+    if not isinstance(lesson_id, str) or not lesson_id or lesson_id.startswith("-") or "\0" in lesson_id:
+        raise Refused("Choose a lesson or suggestion first.", 400)
+    if action == "retire":
+        reason = body.get("reason")
+        if not isinstance(reason, str) or not reason.strip() or "\0" in reason:
+            raise Refused("Enter a reason for retiring this lesson.", 400)
+        result = _run(build, "retire", lesson_id, f"--reason={reason.strip()}")
+        return {"message": f"Queued retirement of {result['lesson']} for apply."}
+    nonce = body.get("nonce")
+    if not isinstance(nonce, str) or not nonce or "\0" in nonce:
+        raise Refused("Refresh Lessons and review the suggestion again.", 400)
+    answer = "approve" if action == "suggestion-approve" else "decline"
+    result = _run(build, "suggestions", "decide", lesson_id, answer, f"--nonce={nonce}")
+    return {"message": (f"Wrote {result['lesson']} in the shared checkout. Review and commit it there."
+                        if answer == "approve" else "Suggestion declined.")}
 
 
 def act(build: Build, body: dict) -> dict:
     if not isinstance(body, dict):
         raise Refused("Choose a lesson action.", 400)
     answer = body.get("action")
+    if answer in ("retire", "suggestion-approve", "suggestion-decline"):
+        return _operator_action(build, answer, body)
     if answer == "apply":
         applied = _run(build, "apply")["applied"]
         message = (f"Applied {', '.join(applied)}. Commit the changes and pin the new lesson version."

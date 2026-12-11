@@ -80,6 +80,41 @@ class LessonDecision(ModalScreen[dict | None]):
         self.dismiss(None)
 
 
+class LessonRetirement(ModalScreen[dict | None]):
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    DEFAULT_CSS = """
+    LessonRetirement { align: center middle; }
+    LessonRetirement VerticalScroll { width: 76; max-width: 100%; max-height: 100%; }
+    LessonRetirement TextArea { height: 4; }
+    """
+
+    def __init__(self, lesson: dict):
+        super().__init__()
+        self.lesson = lesson
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="lesson-card"):
+            yield Static(f"Retire {self.lesson['id']} · {self.lesson['title']}", markup=False)
+            yield Label("Reason for retiring this lesson")
+            yield TextArea(id="retirement-reason")
+            with Horizontal(classes="buttons"):
+                yield Button("Queue retirement", id="retirement-confirm", disabled=True)
+                yield Button("Cancel", id="retirement-cancel")
+
+    @on(TextArea.Changed, "#retirement-reason")
+    def reason_changed(self, event: TextArea.Changed) -> None:
+        self.query_one("#retirement-confirm", Button).disabled = not event.text_area.text.strip()
+
+    @on(Button.Pressed, "#retirement-confirm")
+    def confirm(self) -> None:
+        reason = self.query_one("#retirement-reason", TextArea).text
+        self.dismiss({"action": "retire", "id": self.lesson["id"], "reason": reason})
+
+    @on(Button.Pressed, "#retirement-cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class LessonsPane(VerticalScroll):
     DEFAULT_CSS = """
     LessonsPane #lessons-list { height: auto; }
@@ -145,7 +180,43 @@ class LessonsPane(VerticalScroll):
             widgets.append(Button("Apply pending lessons", id="lessons-apply", variant="primary"))
         elif data["apply_reason"]:
             widgets.append(Static(data["apply_reason"], markup=False))
+        widgets.extend(self.catalog_cards(data))
+        widgets.extend(self.suggestion_cards(data))
         await panel.mount(*widgets)
+
+    def catalog_cards(self, data: dict) -> list:
+        widgets = [Label("Project and shared lessons", classes="h2")]
+        if data["lesson_message"]:
+            widgets.append(Static(data["lesson_message"], markup=False))
+        elif not data["lessons"]:
+            widgets.append(Static("No lessons found."))
+        for index, row in enumerate(data["lessons"]):
+            items = [Static(f"{row['id']} · {row['title']}", markup=False)]
+            items.extend(Static(line, markup=False) for line in row["details"])
+            if row["can_retire"]:
+                items.append(Button("Retire…", id=f"lesson-retire-{index}"))
+            widgets.append(Vertical(*items, classes="lesson-card"))
+        return widgets
+
+    def suggestion_cards(self, data: dict) -> list:
+        widgets = [Label("Suggestions to share", classes="h2")]
+        if data["suggestion_message"]:
+            widgets.append(Static(data["suggestion_message"], markup=False))
+        elif not data["suggestions"]:
+            widgets.append(Static("No lessons are suggested for sharing."))
+        for index, row in enumerate(data["suggestions"]):
+            widgets.append(Vertical(
+                Static(f"{row['lesson_id']} · {row['title']}", markup=False),
+                Static(f"Share as {row['shared_id']}", markup=False),
+                *(Static(line, markup=False) for line in row["evidence"]),
+                Horizontal(
+                    Button("Approve sharing", id=f"suggestion-approve-{index}"),
+                    Button("Decline", id=f"suggestion-decline-{index}"),
+                    classes="buttons",
+                ),
+                classes="lesson-card",
+            ))
+        return widgets
 
     @on(Button.Pressed)
     def pressed(self, event: Button.Pressed) -> None:
@@ -160,6 +231,13 @@ class LessonsPane(VerticalScroll):
         elif key.startswith("lesson-decide-") and self.data:
             index = int(key.removeprefix("lesson-decide-"))
             self.app.push_screen(LessonDecision(self.data["drafts"][index]), self.submit)
+        elif key.startswith("lesson-retire-") and self.data:
+            row = self.data["lessons"][int(key.removeprefix("lesson-retire-"))]
+            self.app.push_screen(LessonRetirement(row), self.submit)
+        elif key.startswith("suggestion-") and self.data:
+            action, index = key.rsplit("-", 1)
+            row = self.data["suggestions"][int(index)]
+            self.submit({"action": action, "id": row["id"], "nonce": row["nonce"]})
 
     @work(group="lessons")
     async def submit(self, answer: dict | None) -> None:
@@ -168,6 +246,7 @@ class LessonsPane(VerticalScroll):
         result = self.query_one("#lessons-result", Static)
         self.busy = True
         try:
+            self.scroll_home(animate=False)
             result.update("Recording your action…")
             response = await asyncio.to_thread(lessons_view.act, self.build, answer)
             result.update(response["message"])

@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Both Lessons screens show trends and retirement flags. Review suggestions to share and queue retirements from either screen.
+
 - See which problems recur after pinning with `buildctl lessons list` or `--json`. Queue a lesson retirement with `buildctl lessons retire ID --reason TEXT`.
 
 - Discovery includes matching lessons in roadmap interviews and lists their IDs in proposal provenance. Specialist reviews and briefs receive lessons for their role and assigned files.

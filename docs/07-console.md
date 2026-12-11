@@ -23,7 +23,7 @@ If the UI itself loads `buildctl` from the governed repository, both surfaces sh
 | Phases | Every phase with its attempts, reviews, fixes, debates, Flat and Reported costs, and its feed of [what agents did](#evidence). Selecting a row opens that part of the full record. The Flat column shows charges reserved for calls. The Reported column shows dollars agents supplied. Both come from `buildctl costs --json`. Reported says “not reported” when no call supplied dollars and “partial” when only some did. |
 | History | The history log, newest first, filterable by phase and event. Each entry is chained to the one before, so any edit to the log shows. |
 | Setup | Readiness in the order buildctl checks it, pinning a commit and checking the sandbox, and the build's [skills](#skills). |
-| Lessons | Review [lesson drafts](#approve-lesson-drafts) with their evidence. Approve, edit or decline drafts, and apply pending lessons when buildctl allows it. |
+| Lessons | See [lesson trends and retirement flags](#lessons), review suggestions to share, decide drafts, and apply pending lessons when buildctl allows it. |
 
 Keys `1` to `6` switch views in both surfaces in sidebar order. In the web console, `7` opens Release drafts and `8` opens Lessons. In the terminal UI, `7` opens Lessons. Both open on the Plan. The web console opens on Setup instead while the build has no state. The sidebar's Manual link opens this manual, and each stop code in the Stop view links to its entry here.
 
