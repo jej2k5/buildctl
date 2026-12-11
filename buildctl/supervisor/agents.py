@@ -7,7 +7,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from .isolation import (IsolationBackend, IsolationContext, RoleTempError, role_temp_dir,
                         sanitized_environment, temp_environment)
@@ -16,7 +16,11 @@ from .auth import cleanup_staged_auth, stage_codex_auth
 from . import skills as skill_set
 from .evidence import (EvidenceStore, RecordIncomplete, adapter_for, digest_path, known_secret, read_record,
                        stream_process)
+from .lesson_calls import record_lesson_call
 from .usage import UsageLog
+
+if TYPE_CHECKING:
+    from .lesson_delivery import LessonDelivery
 
 
 class AgentError(RuntimeError):
@@ -170,11 +174,12 @@ class RoleRunner:
                  evidence: EvidenceStore | None = None, usage: UsageLog | None = None):
         self.config, self.backend, self.context, self.runner = config, backend, context, runner
         self.evidence, self.usage = evidence, usage
+        self.lesson_attempt: int | None = None
 
     def run(self, role: str, prompt: str, output: Path, timeout: float,
             credentials: dict[str, str] | None = None, debate: bool = False,
             phase: int | None = None, extra_skills: tuple[str, ...] = (),
-            disable_helpers: bool = False) -> dict[str, Any]:
+            disable_helpers: bool = False, lessons: LessonDelivery | None = None) -> dict[str, Any]:
         """Launch one agent call. A debate turn runs either role against a read-only workspace."""
         role_config = self.config["roles"][role]
         if credentials is None:
@@ -285,10 +290,18 @@ class RoleRunner:
                         except OSError as exc:
                             raise RecordIncomplete(f"cannot write usage.jsonl: {exc.strerror}") from exc
 
+                if lessons is not None and collect_usage and self.lesson_attempt is not None:
+                    call_phase, operation = usage_log.operations[output]
+                    try:
+                        record_lesson_call(self.context.control_root, call_phase, self.lesson_attempt,
+                                           operation, role, lessons.delivered)
+                    except OSError as exc:
+                        raise RecordIncomplete(f"cannot record lesson IDs for {operation}: {exc.strerror}") from exc
                 if self.evidence is not None:
                     return self.run_recorded(role, launched, executable, prompt, command, env, timeout,
                                               agent_output, labelled, secrets, before_digest, offered,
-                                              prompt_file=prompt_file, save_usage=save_usage)
+                                              prompt_file=prompt_file, save_usage=save_usage,
+                                              lessons=lessons)
                 # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
                 with open_stdin(prompt_file) as stdin:
                     try:
@@ -331,10 +344,11 @@ class RoleRunner:
                       offered: list[dict[str, Any]] | None = None,
                       prompt_file: Path | None = None,
                       save_usage: Callable[[str, Any], None] | None = None,
-                      *, stdout_only: bool = False) -> dict[str, Any]:
+                      *, stdout_only: bool = False, lessons: LessonDelivery | None = None) -> dict[str, Any]:
         """The same contract as the blocking launch, with every line recorded as it arrives."""
         adapter = adapter_for(configured)
-        record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered)
+        record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered,
+                                    lessons=lessons.receipt() if lessons is not None else None)
         started = False
 
         def mark_started() -> None:

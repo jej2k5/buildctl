@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -15,6 +16,8 @@ from urllib.parse import unquote, urlsplit
 from .. import __version__
 from .evidence import CONTROL, EvidenceBranch, canonical, scrub
 from .history_fetch import HISTORY_PREFIX, HISTORY_REMOTE_PREFIX, fetch_history
+from .lesson_delivery import lesson_citation
+from .lesson_files import LESSON_ID
 from .state import now
 
 TEXT_LIMIT = 1500
@@ -144,13 +147,18 @@ def capture_debate(attempt: dict, number: int, **fields: Any) -> None:
 
 
 def make_entry(project: str, machine: str, label: str | None, phase: int, attempt: int,
-               data: dict, stop: dict | None, secret_values=(), *, ended_at: str | None = None) -> dict:
+               data: dict, stop: dict | None, secret_values=(), *, ended_at: str | None = None,
+               calls: Iterable[dict] = ()) -> dict:
     def clean(value):
         return history_text(value, secret_values)
+
+    def clean_id(value):
+        return value if isinstance(value, str) and LESSON_ID.fullmatch(value) and clean(value) == value else None
 
     findings = [
         {**{key: clean(item.get(key)) for key in ("claim_key", "kind", "path", "claim", "rationale", "verdict")},
          "line": item["line"] if type(item.get("line")) is int else None,
+         "lesson_id": clean_id(lesson_citation(item.get("rationale"))),
          "paid_fix_round": item["paid_fix_round"]}
         for item in data.get("findings", [])
     ]
@@ -163,6 +171,11 @@ def make_entry(project: str, machine: str, label: str | None, phase: int, attemp
         "project_id": history_text(project), "machine_id": history_text(machine),
         "machine_label": history_text(label, secret_values, limit=80),
         "phase": phase, "attempt": attempt, "findings": findings, "debates": debates,
+        "lesson_calls": [
+            {"operation": clean(call["operation"]), "role": call["role"],
+             "lesson_ids": [value for value in call["lesson_ids"] if clean_id(value)]}
+            for call in calls
+        ],
         "handoff_summary": clean(data.get("summary")),
         "stop_code": clean(stop["code"]) if stop else None,
         "stop_reason": clean(stop["meaning"]) if stop else None,

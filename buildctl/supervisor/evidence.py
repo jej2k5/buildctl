@@ -357,7 +357,7 @@ class EvidenceStore:
         return directory / f"{safe}.{run}.jsonl"
 
     def open(self, role: str, command: list[str], binary: str, prompt: str, workspace: Path,
-             skills: list[dict[str, Any]] | None = None) -> AgentRecord:
+             skills: list[dict[str, Any]] | None = None, *, lessons: dict | None = None) -> AgentRecord:
         if self.operation is None:
             raise RecordIncomplete("recording is on but no operation was named")
         operation, phase, attempt = self.operation
@@ -369,6 +369,7 @@ class EvidenceStore:
                 "prompt_sha256": digest(prompt.encode()), "command": command,
                 "workspace": str(workspace.resolve()), "started_at": now(),
                 **({"assignment": self.assignment} if self.assignment is not None else {}),
+                **({"lessons": lessons} if lessons is not None else {}),
                 # The pinned skills this call was offered, each with a digest of its files.
                 **({"skills": skills} if skills else {})})
             cleaned = redact(prompt, limit=len(prompt))
@@ -721,6 +722,7 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
             "ledger_usd": charged.get(header.get("operation")), "actions": actions,
             "reported_usage": reported_usage(adapter.name, adapter.usage),
             **({"assignment": header["assignment"]} if "assignment" in header else {}),
+            **({"lessons": header["lessons"]} if "lessons" in header else {}),
             **({"skills": header["skills"]} if header.get("skills") else {})})
     interactive = config.get("roles", {}).get("arbiter", {}).get("mode") == "interactive"
     return {"schema_version": MANIFEST_SCHEMA, "phase": phase, "code_commit": code_commit, "tree_hash": tree_hash,

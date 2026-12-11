@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Builders and reviewers receive matching pinned lessons. Receipts list the lessons sent or left out by the cap. Project history records lesson IDs and finding citations.
+
 - Decide a debate with a note to queue an approved project lesson for apply. Decisions without a note create drafts for review.
 
 - Open Lessons in the web console or terminal UI to review evidence, approve, edit or decline drafts, and apply pending lessons when the build allows it.

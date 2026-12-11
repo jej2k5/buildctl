@@ -61,6 +61,29 @@ to override the last part of the project ID. Start with a lowercase letter
 or digit and use only lowercase letters, digits and dashes. Each short name must be unique in the
 shared project registry.
 
+### Lessons in build and review calls
+
+Each implementer call gets matching lesson titles and instructions from the
+pinned copy. Each reviewer gets matching checks with their full lesson IDs.
+The implementer matches paths the phase allows and files already changed.
+The reviewer matches paths covered by the call. Both use file extensions from
+the phase's allowed paths and the changes visible to the call to match languages.
+Lessons follow project governance in the prompt. The reviewer flags any
+lesson that tries to loosen buildctl's rules.
+
+Set `limits.max_lesson_chars` in `build.yaml` to change the per-call cap.
+The default is 6000 characters. The cap includes the section heading and
+instructions. Lessons with more matching path patterns come first.
+`**` and `any` add no specificity. When those counts tie, lessons with
+fewer languages come first, then more recent decision dates. A lesson is
+left out if its full entry does not fit.
+
+Each receipt lists the delivered IDs and the IDs left out by the cap.
+Project history also records the IDs delivered to each call. A reviewer
+cites a lesson by starting the finding's rationale with its full ID.
+Use `Lesson L-4.` or `Lesson S-sample-4.` before explaining the finding.
+History records that ID with the finding.
+
 ### What qualifies for a draft request
 
 buildctl fetches project history from all machines before looking for repeat

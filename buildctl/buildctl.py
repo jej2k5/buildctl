@@ -36,7 +36,7 @@ from .supervisor.gates import (GateResult, MechanicalGates, hidden_python_proble
                                write_gate_result)
 from .supervisor.generated import STOP_CODE as GENERATED_FILE_MISMATCH
 from .supervisor.heartbeat import Heartbeat
-from .supervisor.git import Delta, GitManager, GitSafetyError
+from .supervisor.git import Delta, GitManager, GitSafetyError, path_allowed
 from .supervisor.isolation import (FakeIsolationBackend, IsolationBackend, IsolationContext,
                                    IsolationError, RoleTempError, conformance_record, production_backend,
                                    require_fresh_conformance, verify_backend)
@@ -53,6 +53,7 @@ from .supervisor.specialist_review import (ReviewAssignment, accept_reports, ass
                                            carry_review, read_routing, routing_path, write_routing)
 from .supervisor import documentation, lesson_drafting, levers, project_history, requests, skills
 from .supervisor import ruling_lessons
+from .supervisor.lesson_calls import lesson_calls
 from .supervisor.lesson_layout import draft_settings
 from .supervisor.lesson_pin import require_lesson_pin
 from .supervisor.documentation import DocumenterAdapter
@@ -632,7 +633,15 @@ class Supervisor:
         context = IsolationContext("implementer", workspace, self.control_root, self.root)
         role_runner = RoleRunner(self.config, self.backend, context, self.runner, self.evidence,
                                  usage=getattr(self, "usage", None))
+        role_runner.lesson_attempt = state.phase_attempts[key]
         codex, claude = CodexAdapter(role_runner, self.snapshot), ClaudeAdapter(role_runner, self.snapshot)
+
+        def changed_paths():
+            current = self.git.manifest(workspace)
+            return (path for path in baseline.keys() | current.keys()
+                    if baseline.get(path) != current.get(path) and path_allowed(path, phase.allowed_paths))
+
+        codex.changed_paths = changed_paths
         debate = DebateAdapter(role_runner, self.snapshot, self.config)
         documenter = DocumenterAdapter(role_runner, self.snapshot)
         paths = self._paths(phase)
@@ -986,7 +995,8 @@ class Supervisor:
         secret_values.extend(self._history_credentials())
         label = os.environ.get("BUILDCTL_MACHINE_LABEL")
         entry = project_history.make_entry(project, machine, label, number, attempt,
-                                           state.phase_history, stop, secret_values)
+                                           state.phase_history, stop, secret_values,
+                                           calls=lesson_calls(self.control_root, number, attempt))
         ref = project_history.HistoryRef(self.root, self.runner, machine)
         return ref, entry, self.control_root / "tmp"
 
@@ -1186,6 +1196,7 @@ class Supervisor:
                                            assignment=call.evidence["review_assignment"])
                 review_runner = RoleRunner(self.config, self.backend, context, self.runner, record,
                                            usage=getattr(self, "usage", None))
+                review_runner.lesson_attempt = attempt
                 adapter = ClaudeAdapter(review_runner, self.snapshot)
                 operation = self._start_agent_operation(state, phase, operation_id, call.kind, call.paid_operation,
                                                         call.output, "reviewer", call.workspace)

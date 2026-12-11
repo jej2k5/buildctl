@@ -12,6 +12,7 @@ from .budget import valid_amount
 from .evidence import validate_evidence_config
 from .gates import ALLOWED_DIRECT_REFERENCE, ProvisioningError, constraint_bounds
 from .governance import governance_documents, is_governance_path
+from .lesson_delivery import DEFAULT_MAX_LESSON_CHARS
 from .lesson_files import LessonError
 from .lesson_layout import configured_project_name, draft_settings
 from .safety import ensure_safe_relative
@@ -133,6 +134,9 @@ def validate_config(config: dict[str, Any], root: Path) -> None:
     if "documenter" in roles and not documenting:
         raise ConfigurationError("roles.documenter is configured but documentation.mode is off")
     debate = roles["arbiter"].get("mode") == "debate"
+    lesson_cap = limits.get("max_lesson_chars", DEFAULT_MAX_LESSON_CHARS)
+    if type(lesson_cap) is not int or lesson_cap < 0:
+        raise ConfigurationError("limits.max_lesson_chars must be a nonnegative whole number")
     if "max_review_file_bytes" in limits and (not isinstance(limits["max_review_file_bytes"], int)
                                               or limits["max_review_file_bytes"] < 1000):
         raise ConfigurationError("limits.max_review_file_bytes must be a whole number of at least 1000")

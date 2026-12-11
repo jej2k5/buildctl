@@ -13,6 +13,7 @@ from pathlib import Path
 from .debate import side_for_turn
 from .history_read import history_date, read_project_history
 from .inspect import explain
+from .lesson_calls import lesson_calls
 from .project_history import HistoryRef, capture_debate, capture_findings, machine_identity, make_entry
 from .state import StateStore, SupervisorLocked
 
@@ -131,7 +132,7 @@ def backfill(git, control_root: Path, config: dict) -> int:
                 if phase not in covered:
                     prior = recovered.get(phase)
                     if prior is None or history_date(ended) > history_date(prior[1]):
-                        recovered[phase] = attempt, ended, data, stop
+                        recovered[phase] = attempt, ended, data, stop, store.directory
         if not recovered:
             return 0
 
@@ -142,7 +143,8 @@ def backfill(git, control_root: Path, config: dict) -> int:
         ref = HistoryRef(git.root, git.runner, machine)
         label = os.environ.get("BUILDCTL_MACHINE_LABEL")
         written = 0
-        for phase, (attempt, ended, data, stop) in sorted(recovered.items()):
-            entry = make_entry(project, machine, label, phase, attempt, data, stop, credentials, ended_at=ended)
+        for phase, (attempt, ended, data, stop, directory) in sorted(recovered.items()):
+            entry = make_entry(project, machine, label, phase, attempt, data, stop, credentials,
+                               ended_at=ended, calls=lesson_calls(directory, phase, attempt))
             written += ref.append(entry, control_root / "tmp")
         return written

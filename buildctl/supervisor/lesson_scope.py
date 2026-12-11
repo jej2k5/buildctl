@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 
 from .documentation import matches
@@ -42,12 +42,13 @@ def project_languages(root: Path) -> frozenset[str]:
 
 
 def matching_lessons(lessons: Iterable[Lesson], role: str, languages: Iterable[str],
-                     paths: Iterable[str]) -> tuple[Lesson, ...]:
+                     paths: Iterable[str], *,
+                     path_matches: Callable[[str, tuple[str, ...]], bool] = matches) -> tuple[Lesson, ...]:
     languages = frozenset(languages)
     paths = tuple(paths)
     return tuple(
         lesson for lesson in lessons
         if lesson.status == "active" and role in lesson.roles
         and ("any" in lesson.languages or not languages.isdisjoint(lesson.languages))
-        and ("any" in lesson.paths or "**" in lesson.paths or any(matches(path, lesson.paths) for path in paths))
+        and ("any" in lesson.paths or "**" in lesson.paths or any(path_matches(path, lesson.paths) for path in paths))
     )

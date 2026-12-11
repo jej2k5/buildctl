@@ -86,9 +86,9 @@ class ProjectHistoryTests(unittest.TestCase):
         entry = self.read()
         self.assertEqual(set(entry), {"project_id", "machine_id", "machine_label", "phase", "attempt", "findings",
                                       "debates", "handoff_summary", "stop_code", "stop_reason", "started_at",
-                                      "ended_at", "buildctl_version"})
+                                      "ended_at", "buildctl_version", "lesson_calls"})
         self.assertEqual(set(entry["findings"][0]), {"claim_key", "kind", "path", "line", "claim", "rationale",
-                                                     "verdict", "paid_fix_round"})
+                                                     "verdict", "paid_fix_round", "lesson_id"})
         self.assertEqual(entry["debates"], [{"number": 1, "implementer": "Keep the call.", "reviewer": "Move the call.",
                                              "result": "Move the call.", "operator_answer": "finding-stands",
                                              "operator_note": "Keep the boundary."}])
