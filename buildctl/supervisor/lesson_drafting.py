@@ -18,7 +18,7 @@ from .isolation import (IsolationContext, role_temp_dir,
                         sanitized_environment, temp_environment)
 from .lesson_files import Evidence, LessonError, new_lesson
 from .lesson_layout import draft_settings
-from .lesson_repeats import collect_requests
+from .lesson_repeats import collect_requests, evidence_ref
 from .lesson_requests import LessonRequestStore
 from .safety import redact, suppress_ephemeral_artifacts
 from .state import Operation, now
@@ -222,7 +222,7 @@ def _lesson(result: dict, request: dict) -> str | None:
         raise LessonError("Expected a lesson title, check and body.")
     project = request["project_id"]
     evidence = tuple(Evidence(project, item["phase"], item["finding"]["kind"],
-                              f"{item['machine_id']}/phase-{item['phase']}-attempt-{item['attempt']}")
+                              evidence_ref(item))
                      for item in request["evidence"])
     lesson = new_lesson(Path("L-0.md"), id="L-0", kind="lesson", status="active",
                         decided=datetime.now(timezone.utc).date().isoformat(), languages=("any",),

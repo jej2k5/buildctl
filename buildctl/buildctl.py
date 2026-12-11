@@ -475,9 +475,10 @@ class Supervisor:
             state.escalation_code = state.escalation_detail = None
             # The wait was yours, not the phase's: the attempt resumes with its full time.
             state.deadline_at = self._phase_deadline()
-            self.store.event(state, "debate_decided", phase=pending.phase, debate=pending.debate, answer=answer)
             if not pending.interactive:
                 findings = [item for item in state.findings.values() if item.get("id") in pending.finding_ids]
+            project_history.capture_dismissals(state.phase_history, operator_result(answer, text, findings), findings)
+            self.store.event(state, "debate_decided", phase=pending.phase, debate=pending.debate, answer=answer)
             try:
                 ruling_lessons.queue(self, state, pending, answer, text, findings)
             except Exception as exc:
@@ -808,7 +809,7 @@ class Supervisor:
                 if formats >= self.config["limits"]["max_review_format_attempts"]:
                     self._ceiling_reached(state, phase, "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED", str(exc))
                 continue
-            project_history.capture_findings(state.phase_history, review)
+            project_history.capture_findings(state.phase_history, review, after_fix_round=False)
             findings = list(state.findings.values())
             budget_available, approvals_valid = self._advance_preconditions(state, phase)
             # A debate cut short (a turn reconciled after a crash) is resumed, not counted as spent.
@@ -870,6 +871,7 @@ class Supervisor:
                                                    lambda timeout, dp=debate_path: debate.run(phase, strategic, evidence, dp, timeout))
                 validate_debate_result(result)
                 project_history.capture_debate(state.phase_history, debate_attempt, result=result.get("decision"))
+                project_history.capture_dismissals(state.phase_history, result, strategic)
                 if result["status"] != "agreement":
                     self._escalate(state, "DEBATE_UNRESOLVED", result["status"])
                 write_adr(paths["adr_proposal"], {"title": f"Phase {phase.number} decision", "debate_id": f"phase-{phase.number}",
@@ -1291,8 +1293,7 @@ class Supervisor:
                               untrusted_output_path=str(operation_output_path(workspace, output)), started_at=now())
         state.operations[operation_id] = operation
         if paid_operation in {PaidOperation.REMEDIATION, PaidOperation.DOCUMENTATION_REMEDIATION}:
-            for finding in state.phase_history.get("findings", []):
-                finding["paid_fix_round"] = True
+            project_history.mark_fix_round(state.phase_history)
         self.store.event(state, "operation_started", operation=operation_id,
                          paid_operation=paid_operation.value, role=role_name,
                          network_allowed=self.config["roles"][role_name]["network"])
@@ -1774,6 +1775,7 @@ class Supervisor:
         result = operator_result(pending.answer, pending.text, strategic_findings(findings) or findings)
         project_history.capture_debate(state.phase_history, pending.debate, result=result["decision"],
                                        operator_answer=pending.answer)
+        project_history.capture_dismissals(state.phase_history, result, findings)
         decision_path = paths["debate"].with_name(f"DEBATE_DECISION-{pending.debate}.json")
         decision_path.write_text(json.dumps({"answer": pending.answer, "text": pending.text, "result": result},
                                             indent=2, sort_keys=True) + "\n")
@@ -1822,6 +1824,7 @@ class Supervisor:
         result = json.loads(result_path.read_text()); validate_debate_result(result)
         if result["status"] != "agreement":
             self._escalate(state, "DEBATE_UNRESOLVED", result["status"])
+        project_history.capture_dismissals(state.phase_history, result, request["findings"])
         paths["adr_proposal"].parent.mkdir(parents=True, exist_ok=True)
         decided_by = "operator" if result["human_decisions"][:1] and result["human_decisions"][0] in OPERATOR_ANSWERS else "agents"
         write_adr(paths["adr_proposal"], {"title": f"Phase {phase.number} decision", "decided_by": decided_by,
@@ -1863,6 +1866,7 @@ def parser() -> argparse.ArgumentParser:
     lessons = commands.add_parser("lessons", help="manage lessons and project build history")
     lesson_commands = lessons.add_subparsers(dest="lesson_command", required=True)
     lesson_list = lesson_commands.add_parser("list", help="list the lessons in a folder")
+    lesson_list.add_argument("--json", action="store_true", help="write lesson measurements as JSON")
     lesson_show = lesson_commands.add_parser("show", help="show a lesson by id")
     lesson_show.add_argument("id")
     for command in (lesson_list, lesson_show):

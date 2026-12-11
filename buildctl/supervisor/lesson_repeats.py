@@ -45,6 +45,19 @@ def finding_signatures(fields: dict, scope: str) -> list[str]:
                    if (words := normalized_words(value))})
 
 
+def evidence_ref(row: dict) -> str:
+    location = f"{row['machine_id']}/phase-{row['phase']}-attempt-{row['attempt']}"
+    signatures = finding_signatures(row["finding"], "lesson-evidence")
+    return location + "#" + ",".join(signatures) if signatures else location
+
+
+def evidence_signatures(ref: str) -> set[str]:
+    location, marker, values = ref.partition("#")
+    if marker and re.fullmatch(r"[a-f0-9]{32}/phase-\d+-attempt-\d+", location):
+        return {value for value in values.split(",") if re.fullmatch(r"[a-f0-9]{64}", value)}
+    return set()
+
+
 def repeat_groups(project: str, entries: Iterable[dict], credentials=()) -> dict[str, dict]:
     """Return groups in key order with deduplicated evidence in phase order."""
     parents: dict[str, str] = {}

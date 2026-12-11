@@ -3,9 +3,50 @@
 Use `buildctl lessons list` and `buildctl lessons show L-4` to read the
 working tree's root `lessons/` folder. To inspect a folder directly, run
 `buildctl lessons list --repo PATH` or `buildctl lessons show L-4 --repo PATH`.
-These commands only read files. Commit any operator edits and run
-`trust init` to pin them. A phase cannot change files in the root
-`lessons/` folder.
+Commit any operator edits and run `trust init` to pin them. A phase cannot
+change files in the root `lessons/` folder.
+
+### See how lessons are working
+
+`buildctl lessons list` fetches the project's history from its remote and
+includes entries from every machine. The first entry that records delivery
+of a lesson marks when it was pinned for these counts. Before that entry,
+findings match the lesson's evidence using the repeat-finding rule. From
+that entry on, findings count when they match the evidence or cite the
+lesson's ID.
+
+The list shows how many findings came before and after pinning. It says
+whether the problem is still recurring, fading, or gone. A problem is
+gone when it appeared before pinning and the count after pinning is zero.
+A lower positive count after pinning means fading. A positive count at
+least as high as the count before pinning means still recurring.
+Each count shows how many problems were
+caught on first review or after a fix round. Older findings may have
+unknown review timing.
+
+A lesson is flagged after 60 days without a delivery or citation. A
+citation is overruled when its finding is dismissed, including when the
+operator rules against it in a debate. Three or more overrulings flag the
+lesson if they account for more than half its citations. Practices show
+only deliveries, citations, and overrulings.
+
+Use `buildctl lessons list --json` for the same counts and flags in the
+`measurement` field. If the history fetch fails, the list still shows the
+lessons. In JSON, `measurement` is null and `measurement_unavailable` gives
+the reason. To use one project's history with a folder of lessons, run
+`buildctl --repo PROJECT lessons list --repo FOLDER`. With only the folder
+option, the list reads the lesson files without project history.
+
+### Retire a lesson
+
+Run `buildctl lessons retire ID --reason TEXT` to queue a retirement.
+Review it with `buildctl lessons pending` and apply it with
+`buildctl lessons apply` when the build is stopped. Apply marks a project
+lesson retired. For shared lessons, it writes a project record under
+`lessons/retired/` that preserves the shared copy and its pin.
+Commit the changes and pin the new project commit.
+
+### Lesson file format
 
 Each lesson records what went wrong, what to do instead, and what a reviewer
 can check. Save one entry per Markdown file, with its full ID as the filename.

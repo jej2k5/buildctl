@@ -131,15 +131,42 @@ def machine_identity(state_home: Path) -> str:
     return identity
 
 
-def capture_findings(attempt: dict, report: dict) -> None:
+def capture_findings(attempt: dict, report: dict, *, after_fix_round: bool | None = None) -> None:
     findings = attempt.setdefault("findings", [])
+    if after_fix_round is not None:
+        attempt.setdefault("after_fix_round", after_fix_round)
     for item in report.get("findings", []):
         finding = {key: item.get(key) for key in ("claim_key", "kind", "path", "line", "claim", "rationale")}
-        finding["verdict"] = "resolved" if item["status"] == "resolved" else report["verdict"]
+        finding["verdict"] = (item["status"] if item["status"] in {"resolved", "dismissed"}
+                              else report["verdict"])
         prior = next((row for row in reversed(findings)
                       if (row["claim_key"], row["path"]) == (finding["claim_key"], finding["path"])), None)
         if prior is None or any(prior[key] != value for key, value in finding.items()):
-            findings.append({**finding, "paid_fix_round": False})
+            record = {**finding, "paid_fix_round": False}
+            if "after_fix_round" in attempt:
+                record["after_fix_round"] = attempt["after_fix_round"]
+            findings.append(record)
+
+
+def mark_fix_round(attempt: dict) -> None:
+    # Gate failures can send work back before the first review.
+    if "after_fix_round" in attempt:
+        attempt["after_fix_round"] = True
+    for finding in attempt.get("findings", []):
+        finding["paid_fix_round"] = True
+
+
+def capture_dismissals(attempt: dict, result: dict, findings) -> None:
+    if result.get("status") != "agreement":
+        return
+    dropped = {item["finding_id"] for item in result["finding_dispositions"]
+               if isinstance(item, dict) and isinstance(item.get("finding_id"), str)
+               and item.get("disposition") == "dropped"}
+    identities = {(item.get("claim_key"), item.get("path")) for item in findings
+                  if item.get("id") in dropped}
+    for finding in attempt.get("findings", []):
+        if (finding.get("claim_key"), finding.get("path")) in identities:
+            finding["overruled"] = True
 
 
 def capture_debate(attempt: dict, number: int, **fields: Any) -> None:
@@ -159,7 +186,8 @@ def make_entry(project: str, machine: str, label: str | None, phase: int, attemp
         {**{key: clean(item.get(key)) for key in ("claim_key", "kind", "path", "claim", "rationale", "verdict")},
          "line": item["line"] if type(item.get("line")) is int else None,
          "lesson_id": clean_id(lesson_citation(item.get("rationale"))),
-         "paid_fix_round": item["paid_fix_round"]}
+         "paid_fix_round": item["paid_fix_round"],
+         **{key: item[key] for key in ("after_fix_round", "overruled") if key in item}}
         for item in data.get("findings", [])
     ]
     debates = [

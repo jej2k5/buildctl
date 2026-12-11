@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- See which problems recur after pinning with `buildctl lessons list` or `--json`. Queue a lesson retirement with `buildctl lessons retire ID --reason TEXT`.
+
 - Discovery includes matching lessons in roadmap interviews and lists their IDs in proposal provenance. Specialist reviews and briefs receive lessons for their role and assigned files.
 
 - Promote project lessons with `buildctl lessons promote`. Use `buildctl lessons suggestions` to review matches from listed projects and approve or decline sharing.

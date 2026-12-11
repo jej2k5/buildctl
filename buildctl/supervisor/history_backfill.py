@@ -14,7 +14,8 @@ from .debate import side_for_turn
 from .history_read import history_date, read_project_history
 from .inspect import explain
 from .lesson_calls import lesson_calls
-from .project_history import HistoryRef, capture_debate, capture_findings, machine_identity, make_entry
+from .project_history import (HistoryRef, capture_debate, capture_findings,
+                              machine_identity, make_entry, mark_fix_round)
 from .state import StateStore, SupervisorLocked
 
 
@@ -56,16 +57,16 @@ def recover_data(store: StateStore, state, phase: int, attempt: int, started_at:
         if operation.phase != phase or len(parts) != 3 or parts[2] != str(attempt):
             continue
         kind = parts[1]
-        if kind.startswith(("remediate-", "doc-remediate-")):
-            for finding in data.get("findings", []):
-                finding["paid_fix_round"] = True
+        doc_pass = re.fullmatch(r"document-\d+-(\d+)", kind)
+        if kind.startswith(("remediate-", "adr-")) or (doc_pass and int(doc_pass[1]) > 0):
+            mark_fix_round(data)
         output = recorded_output(store, phase, operation)
         if kind.startswith(("implement", "remediate-", "adr-")) and "summary" in output:
             data["summary"] = output["summary"]
         if kind.startswith("review-") and "verdict" in output and isinstance(output.get("findings"), list):
             report = {**output, "findings": [item for item in output["findings"]
                                              if isinstance(item, dict) and "status" in item]}
-            capture_findings(data, report)
+            capture_findings(data, report, after_fix_round=False)
         turn = re.fullmatch(r"debate-(\d+)-turn-(\d+)", kind)
         if turn and "argument" in output:
             number, index = map(int, turn.groups())

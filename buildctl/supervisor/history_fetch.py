@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import subprocess
@@ -58,4 +59,18 @@ def safe_fetch(root: Path, address: str, refspec: str, *, runner=subprocess.run)
 
 
 def fetch_history(root: Path, address: str, runner=subprocess.run) -> None:
-    safe_fetch(root, address, f"+{HISTORY_PREFIX}*:{HISTORY_REMOTE_PREFIX}*", runner=runner)
+    address = fetch_address(root, address)
+    try:
+        env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
+        common_dir = runner(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=root, env=env, capture_output=True, text=True,
+        )
+        if common_dir.returncode or not common_dir.stdout.strip():
+            raise GitSafetyError("Could not locate the Git directory for project history.")
+        lock_path = Path(common_dir.stdout.removesuffix("\n")) / "buildctl-history-fetch.lock"
+        with lock_path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            safe_fetch(root, address, f"+{HISTORY_PREFIX}*:{HISTORY_REMOTE_PREFIX}*", runner=runner)
+    except OSError as exc:
+        raise GitSafetyError("Could not fetch project history.") from exc

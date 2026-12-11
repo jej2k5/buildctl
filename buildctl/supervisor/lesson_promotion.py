@@ -17,7 +17,7 @@ from .lesson_history import checked_projects, listed_history, local_history
 from .lesson_layout import LESSONS_DIR, project_short_name, read_project_lessons, read_project_registry, validate_shared_repository
 from .lesson_pending import publish_lesson
 from .lesson_projects import checkout_lock, shared_checkout_path, validate_checkout
-from .lesson_repeats import finding_signatures, normalized_words
+from .lesson_repeats import evidence_ref, finding_signatures, normalized_words
 from .lesson_requests import LessonRequestStore
 from .phases import load_config
 from .project_history import history_text, project_identity
@@ -84,7 +84,7 @@ def _cites(lesson: Lesson, row: dict) -> bool:
     if row["lesson_id"] == lesson.id:
         return True
     finding = row["finding"]
-    refs = {_history_ref(row), finding["claim_key"], finding["claim"]}
+    refs = {_history_ref(row), evidence_ref(row), finding["claim_key"], finding["claim"]}
     for item in lesson.evidence:
         if (item.project, item.phase) != (row["project"], row["phase"]):
             continue
@@ -203,7 +203,7 @@ def _result(args, resolve_repository, control_root_for) -> dict:
             LessonRequestStore(store.directory).record_decline("suggestion", args.id, [], "Declined by the operator.")
             return {"decision": "declined"}
         extra = tuple(Evidence(row["project"], row["phase"], " ".join(row["finding"]["kind"].split()),
-                               _history_ref(row)) for row in suggestion["evidence"])
+                               evidence_ref(row)) for row in suggestion["evidence"])
         return {"lesson": _publish(checkout, lessons[suggestion["lesson_id"]], suggestion["shared_id"], extra)}
 
 

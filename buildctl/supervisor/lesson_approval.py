@@ -19,11 +19,12 @@ from .lesson_files import LessonError, new_lesson, parse_lesson, read_lesson
 from .lesson_layout import LESSONS_DIR, project_short_name, validate_shared_repository
 from .lesson_pending import PendingLessons, next_id, publish_lesson
 from .lesson_requests import LessonRequestStore
+from .lesson_retirement import queue_retirement
 from .project_history import project_remote
 from .safety import redact
 from .state import StateStore, SupervisorLocked
 
-COMMANDS = {"drafts", "decide", "pending", "apply", "practice"}
+COMMANDS = {"drafts", "decide", "pending", "apply", "practice", "retire"}
 DEFAULT_ROLES = ("implementer", "reviewer")
 
 
@@ -42,6 +43,10 @@ def add_approval_commands(commands) -> None:
             command.add_argument("--nonce", required=True)
             command.add_argument("--edit", type=Path)
             command.add_argument("--note")
+    retire = commands.add_parser("retire", help="queue a lesson retirement")
+    retire.add_argument("id")
+    retire.add_argument("--reason", required=True)
+    retire.add_argument("--json", action="store_true")
     practice = commands.add_parser("practice", help="write or import an operator's practice")
     actions = practice.add_subparsers(dest="practice_command", required=True)
     new = actions.add_parser("new")
@@ -182,10 +187,18 @@ def _list(command: str, store: StateStore, pending: PendingLessons, as_json: boo
         if not as_json:
             _print_drafts(rows)
     else:
-        rows = [{"id": key, **entry} for key, entry in journal["entries"].items() if "text" in entry]
+        rows = []
+        for key, entry in journal["entries"].items():
+            if "text" in entry:
+                rows.append({"id": key, **entry})
+            elif (retirement := entry.get("retirement")) and not retirement.get("applied"):
+                reason_text = retirement["reason"]
+                rows.append({"id": key, "text": f"Retire {key}. {reason_text}",
+                             "retirement": {"reason": reason_text}})
         if not as_json:
             for row in rows:
-                print(row["id"])
+                action = " (retire)" if "retirement" in row else ""
+                print(row["id"] + action)
             if not rows:
                 print("No lessons are waiting to be applied.")
             if reason:
@@ -250,6 +263,12 @@ def _mutate(args, root, store, pending, resolve_repository, control_root_for) ->
         if not args.json:
             print(f"Queued {result['lesson']} for apply." if args.answer == "approve" else "Draft declined.")
         return result
+    if args.lesson_command == "retire":
+        with store.lock(record_owner=False):
+            queue_retirement(root, pending, args.id, args.reason)
+        if not args.json:
+            print(f"Queued retirement of {args.id} for apply.")
+        return {"lesson": args.id, "decision": "retire"}
     if args.shared != (args.checkout is not None):
         raise LessonError("Use --shared and --checkout PATH together.")
     if args.shared:

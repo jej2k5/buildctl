@@ -28,7 +28,7 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `skills add <folder>` | Copy an installed skill folder, such as `~/.claude/skills/impeccable`, into `skills/<name>/` and record where it came from. `--exclude <glob>` leaves out files too large or machine-specific to commit (repeatable); `--name` renames it. Touches only the working tree. See [Skills](#skills). |
 | `skills status` | Each declared skill, and whether its recorded source has changed since it was copied in. |
 | `skills sync <name>` | Copy a skill in again from its recorded source. Commit and `trust init` to use it. |
-| `lessons list` | List entries in the project's lesson folder. See [Lessons](#lessons). |
+| `lessons list` | List project lessons with history counts and trends. Use `--json` for the counts and flags. See [Lessons](#lessons). |
 | `lessons show <id>` | Show an entry's scope, reviewer check and decision record. |
 | `lessons sync` | Copy matching shared lessons at the configured commit while the build is stopped. |
 | `lessons projects` | Manage the projects that share lessons. |
@@ -43,7 +43,8 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `lessons drafts` | Show drafts waiting for a decision and the evidence for each one. Get the decision nonce with `--json`. |
 | `lessons decide <draft> <answer> --nonce N` | Use `approve` or `decline`. Approved lessons wait for apply. |
 | `lessons pending` | List entries waiting for apply and report whether apply is allowed. |
-| `lessons apply` | Write pending lessons to the project's working tree while the build is stopped. |
+| `lessons apply` | Write pending lessons and retirements to the project's working tree while the build is stopped. |
+| `lessons retire <id> --reason TEXT` | Queue a lesson retirement for apply. |
 | `lessons practice` | Use `practice new --title TEXT --body FILE --check TEXT` to write a practice or `practice import FILE` to draft practices from a document. See [Approve drafts and write practices](#approve-lesson-drafts) for scope and shared checkout options. |
 | `lessons history` | Show the phases recorded by each machine for this project, with machine IDs, labels and newest dates. |
 | `lessons backfill` | Record missing phase history from this machine's saved build state. |

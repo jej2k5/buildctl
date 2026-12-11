@@ -9,6 +9,7 @@ from pathlib import Path
 from .lesson_files import LOCAL_ID, SHARED_ID, Lesson, LessonError, parse_lesson
 from .lesson_layout import LESSONS_DIR, _json, read_project_lessons, validate_shared_repository
 from .lesson_requests import LessonRequestStore
+from .lesson_retirement import retirement_write
 from .state import now
 
 
@@ -17,14 +18,22 @@ def next_id(prefix: str, reserved) -> str:
     return f"{prefix}{max(numbers, default=0) + 1}"
 
 
-def publish_lesson(path: Path, raw: bytes) -> None:
-    """Publish a complete file without replacing an existing entry."""
+def publish_lesson(path: Path, raw: bytes, *, replace: bool = False) -> None:
+    """Publish a complete file atomically."""
     path.parent.mkdir(exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent) as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-        os.link(stream.name, path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        try:
+            stream.write(raw)
+            stream.flush()
+            if replace:
+                os.fchmod(stream.fileno(), path.stat().st_mode & 0o777)
+            os.fsync(stream.fileno())
+            if replace:
+                os.replace(stream.name, path)
+            else:
+                os.link(stream.name, path)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
 
 
 class PendingLessons:
@@ -64,7 +73,9 @@ class PendingLessons:
     def apply(self, root: Path) -> list[str]:
         journal = self.read()
         pending = {key: entry for key, entry in journal["entries"].items() if "text" in entry}
-        if any(not entry.get("checkout") for entry in pending.values()):
+        retirements = {key: entry["retirement"] for key, entry in journal["entries"].items()
+                       if "retirement" in entry and not entry["retirement"].get("applied")}
+        if retirements or any(not entry.get("checkout") for entry in pending.values()):
             read_project_lessons(root / LESSONS_DIR, optional=True)
         for checkout in sorted({entry["checkout"] for entry in pending.values() if entry.get("checkout")}):
             validate_shared_repository(Path(checkout))
@@ -81,12 +92,20 @@ class PendingLessons:
                 raise LessonError(f"{path}: a different lesson already uses this ID")
             if not path.exists():
                 writes[lesson_id] = path
+        retirement_writes = {key: retirement_write(root, key, record)
+                             for key, record in retirements.items()}
         # Record the change before touching the worktree so a retry can recover.
-        if any(not pending[lesson_id].get("checkout") for lesson_id in writes):
+        if any(retirement_writes.values()) or any(not pending[lesson_id].get("checkout") for lesson_id in writes):
             self.mark_changed(journal)
         for lesson_id, entry in pending.items():
             if lesson_id in writes:
                 publish_lesson(writes[lesson_id], entry["text"].encode())
             del entry["text"]
             self.store.write_record(self.path.name, journal)
-        return list(pending)
+        for lesson_id, record in retirements.items():
+            if write := retirement_writes[lesson_id]:
+                path, raw, replace = write
+                publish_lesson(path, raw, replace=replace)
+            record["applied"] = True
+            self.store.write_record(self.path.name, journal)
+        return list(dict.fromkeys((*pending, *retirements)))

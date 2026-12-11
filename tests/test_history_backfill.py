@@ -176,7 +176,8 @@ class HistoryBackfillTests(unittest.TestCase):
                 runner.assert_not_called()
 
     def test_fetch_disables_other_protocols_and_hooks(self):
-        runner = Mock(return_value=subprocess.CompletedProcess([], 0))
+        runner = Mock(side_effect=[subprocess.CompletedProcess([], 0, str(self.repo / ".git") + "\n"),
+                                   subprocess.CompletedProcess([], 0)])
         fetch_history(self.repo, str(self.remote), runner)
         args, kwargs = runner.call_args
         argv = args[0]
@@ -192,6 +193,8 @@ class HistoryBackfillTests(unittest.TestCase):
                           f'echo {field}=fixture; }}; f"\n')
 
         def runner(argv, **kwargs):
+            if "rev-parse" in argv:
+                return subprocess.run(argv, **kwargs)
             # Exercise Git's credential lookup with the fetch environment without a network request.
             credential = subprocess.run(
                 [argv[0], "credential", "fill"],
