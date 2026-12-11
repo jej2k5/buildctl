@@ -5,6 +5,14 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+buildctl built this release in phases 35 to 52 from a pinned install of
+v0.4.2. There were no hand commits on the build branch after the milestone
+setup merge (PR #45).
+
+### Added
+
 - Both Lessons screens show trends and retirement flags. Review suggestions to share and queue retirements from either screen.
 
 - See which problems recur after pinning with `buildctl lessons list` or `--json`. Queue a lesson retirement with `buildctl lessons retire ID --reason TEXT`.
@@ -166,7 +174,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jej2k5/buildctl/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/jej2k5/buildctl/tree/v0.4.2
 [0.4.1]: https://github.com/jej2k5/buildctl/tree/v0.4.1
 [0.4.0]: https://github.com/jej2k5/buildctl/tree/v0.4.0
