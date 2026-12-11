@@ -23,6 +23,8 @@ from buildctl.supervisor.operations import PaidOperation
 from buildctl.supervisor.phases import DEFAULT_MAX_SPECIALISTS
 from buildctl.supervisor.state import now
 
+from .lessons import discovery_lessons
+
 ROLES = ("owner", "operator")
 CONFIDENCE = ("high", "medium", "low")
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
@@ -120,6 +122,7 @@ class State:
     finalized: list[dict[str, Any]] = field(default_factory=list)
     counters: dict[str, int] = field(default_factory=dict)
     sequence: int = 0
+    lessons: dict[str, Any] = field(default_factory=dict)
 
     def current_decisions(self) -> list[dict[str, Any]]:
         return [item for item in self.decisions.values() if not item.get("superseded_by")]
@@ -162,6 +165,7 @@ class State:
                                    "read_only_phases": self.amendment["locked"]}} if self.amendment else {}),
                 "withdrawn_phases": list(self.withdrawn.values()), "milestones": self.milestones,
                 "reviews": self.reviews, "accepted_risks": list(self.accepted_risks.values()),
+                **({"lessons": self.lessons["receipt"]} if self.lessons else {}),
                 "finalized": self.finalized, "sequence": self.sequence}
 
 
@@ -253,6 +257,7 @@ def apply(state: State, event_type: str, payload: dict[str, Any], timestamp: str
     by = payload.get("by")
     if event_type == "session_started":
         state.repo, state.base, state.started_at = payload["repo"], payload["base"], timestamp
+        state.lessons = payload.get("lessons", {})
         if amendment := payload.get("amendment"):
             state.amendment = amendment
             for index, entry in enumerate(state.base["phases"], 1):
@@ -427,7 +432,10 @@ class Session:
         with self.lock():
             if self.exists:
                 raise RecordError(f"a session already exists at {self.directory}")
+            lessons = amendment.pop("lessons", {}) if amendment else discovery_lessons(repo, repo, base)
             payload = {"repo": str(repo.resolve()), "base": base, "by": by.as_dict()}
+            if lessons:
+                payload["lessons"] = lessons
             if amendment:
                 payload["amendment"] = amendment
             self._append("session_started", payload)

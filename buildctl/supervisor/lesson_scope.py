@@ -45,12 +45,13 @@ def project_languages(root: Path) -> frozenset[str]:
 
 def matching_lessons(lessons: Iterable[Lesson], role: str, languages: Iterable[str],
                      paths: Iterable[str], *,
-                     path_matches: Callable[[str, tuple[str, ...]], bool] = matches) -> tuple[Lesson, ...]:
+                     path_matches: Callable[[str, tuple[str, ...]], bool] = matches,
+                     extra_role: str | None = None) -> tuple[Lesson, ...]:
     languages = frozenset(languages)
     paths = tuple(paths)
     return tuple(
         lesson for lesson in lessons
-        if lesson.status == "active" and role in lesson.roles
+        if lesson.status == "active" and (role in lesson.roles or extra_role in lesson.roles)
         and ("any" in lesson.languages or not languages.isdisjoint(lesson.languages))
         and ("any" in lesson.paths or "**" in lesson.paths or any(path_matches(path, lesson.paths) for path in paths))
     )

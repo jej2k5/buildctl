@@ -121,13 +121,23 @@ matches its pin or is off its pin. The command also compares the configured
 commit with the source's HEAD. A different HEAD is reported as behind.
 To update, review the new commit, change the pin and sync again.
 
-### Lessons in build and review calls
+### Lessons in discovery, build and review calls {#lessons-in-build-and-review-calls}
+
+When you start discovery, the interview includes matching `discover`
+lessons after its rules. New drafts read project lessons and the configured
+shared copy from the checkout. Amendments read lessons from the trusted
+snapshot. Discovery matches against the project's files and their extensions.
+The proposal's `docs/DISCOVERY_PROVENANCE*.json` records the lesson receipt.
 
 Each implementer call gets matching lesson titles and instructions from the
 pinned copy. Each reviewer gets matching checks with their full lesson IDs.
 The implementer matches paths the phase allows and files already changed.
 The reviewer matches paths covered by the call. Both use file extensions from
 the phase's allowed paths and the changes visible to the call to match languages.
+Specialist reviewers get checks for their named role and for the reviewer
+role. They match languages and paths using only their routed files.
+Specialist briefs get instructions for their named role and reviewer checks
+for files in both the phase and specialist scopes.
 Lessons follow project governance in the prompt. The reviewer flags any
 lesson that tries to loosen buildctl's rules.
 

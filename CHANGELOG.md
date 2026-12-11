@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Discovery includes matching lessons in roadmap interviews and lists their IDs in proposal provenance. Specialist reviews and briefs receive lessons for their role and assigned files.
+
 - Promote project lessons with `buildctl lessons promote`. Use `buildctl lessons suggestions` to review matches from listed projects and approve or decline sharing.
 
 - Use `buildctl lessons projects add`, `remove` and `list` to manage the projects that share lessons. Review and commit changes in the shared checkout when ready.

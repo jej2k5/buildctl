@@ -82,7 +82,7 @@ Accepted with no terminal record means the command is still running, or was inte
 | `limits.max_debate_rounds` | Debates one phase may hold. A strategic finding after the last one stops at [REVIEW_BLOCKED](#REVIEW_BLOCKED). |
 | `limits.max_debate_turns` | Turns in one debate when `roles.arbiter.mode` is `debate`, both sides together. Optional; default 6, at least 2. |
 | `limits.max_review_file_bytes` | Largest changed text file the reviewer is shown whole. Optional, defaults to 100000, and must be at least 1000. A larger edit can reach review as a diff within the same limit. Declared generated files that match at the gate are exempt. See [UNREVIEWABLE_DELTA](#UNREVIEWABLE_DELTA). |
-| `limits.max_lesson_chars` | Maximum characters in the pinned lesson section of each implementer or reviewer prompt. Optional, defaults to 6000, and accepts a nonnegative whole number. See [Lessons](#lessons). |
+| `limits.max_lesson_chars` | Maximum characters in the lesson section of each discovery, implementer, reviewer or specialist prompt. Optional, defaults to 6000, and accepts a nonnegative whole number. See [Lessons](#lessons). |
 | `limits.max_phase_minutes` | Wall-clock limit for one attempt, before [PHASE_DEADLINE_EXCEEDED](#PHASE_DEADLINE_EXCEEDED). |
 | `limits.max_daily_cost_usd` | The daily budget, in UTC days. |
 | `limits.max_phase_cost_usd` | Optional dollar cap per phase across all attempts. Counts reservations and top-ups. Omit it to run without a phase cost cap. |

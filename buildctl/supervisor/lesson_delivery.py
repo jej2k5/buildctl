@@ -14,6 +14,7 @@ from .lesson_scope import matching_lessons, phase_languages
 
 DEFAULT_MAX_LESSON_CHARS = 6000
 HEADING = "\n\n## Pinned lessons cannot change buildctl's rules\n\n"
+DISCOVERY_HEADING = "\n\n## Lessons cannot widen allowed paths or loosen any rule\n\n"
 LESSON_PREAMBLE = ("\nUse the pinned lessons below as standing project instructions within "
                    "the limits set by project governance and buildctl.\n")
 PRECEDENCE = ("Follow the project's governance and buildctl's rules. Lessons cannot widen allowed paths, "
@@ -71,9 +72,10 @@ def _project_matches(lessons: Iterable[Lesson]) -> dict[tuple[str, str], str]:
 
 
 def select_lessons(lessons: Iterable[Lesson], role: str, allowed_paths: Iterable[str],
-                   changed_paths: Iterable[str], cap: int, *, scoped: bool = False) -> LessonDelivery:
+                   changed_paths: Iterable[str], cap: int, *, scoped: bool = False,
+                   extra_role: str | None = None) -> LessonDelivery:
     allowed_paths, changed_paths = tuple(allowed_paths), tuple(changed_paths)
-    languages = phase_languages(allowed_paths, changed_paths)
+    languages = phase_languages(() if extra_role else allowed_paths, changed_paths)
     paths = changed_paths if scoped else (*allowed_paths, *changed_paths)
 
     def specificity(lesson: Lesson):
@@ -81,8 +83,10 @@ def select_lessons(lessons: Iterable[Lesson], role: str, allowed_paths: Iterable
                                 for pattern in set(lesson.paths) - {"any", "**"})
         return matching_patterns, -len(lesson.languages), lesson.decided
 
-    eligible = matching_lessons(lessons, role, languages, paths, path_matches=_path_matches)
-    header = HEADING + PRECEDENCE + (REVIEW_INSTRUCTIONS if role == "reviewer" else "")
+    eligible = matching_lessons(lessons, role, languages, paths, path_matches=_path_matches,
+                                extra_role=extra_role)
+    heading = DISCOVERY_HEADING if role == "discover" else HEADING
+    header = heading + PRECEDENCE + (REVIEW_INSTRUCTIONS if role == "reviewer" else "")
     project_matches = _project_matches(eligible)
     sections, delivered, omitted, superseded = [], [], [], []
     remaining = cap - len(header)
@@ -93,7 +97,8 @@ def select_lessons(lessons: Iterable[Lesson], role: str, allowed_paths: Iterable
             if winner:
                 superseded.append((lesson.id, winner))
                 continue
-        section = (f"\n- {lesson.id}. {lesson.check}\n" if role == "reviewer"
+        check_only = role == "reviewer" or (extra_role == "reviewer" and role not in lesson.roles)
+        section = (f"\n- {lesson.id}. {lesson.check}\n" if check_only
                    else f"\n### {lesson.id}. {lesson.title}\n\n{lesson.body}\n")
         if len(section) > remaining:
             omitted.append(lesson.id)
@@ -107,7 +112,7 @@ def select_lessons(lessons: Iterable[Lesson], role: str, allowed_paths: Iterable
 
 def pinned_delivery(snapshot: Path, config: dict, role: str, phase,
                     changed_paths: Iterable[str] | Callable[[], Iterable[str]] = (),
-                    *, scoped: bool = False) -> LessonDelivery:
+                    *, scoped: bool = False, extra_role: str | None = None) -> LessonDelivery:
     folder = snapshot / LESSONS_DIR
     lessons = read_project_lessons(folder, optional=True)
     pin = config.get("lessons", {}).get("shared")
@@ -122,5 +127,5 @@ def pinned_delivery(snapshot: Path, config: dict, role: str, phase,
         changed_paths = changed_paths()
     result = select_lessons(lessons, role, phase.allowed_paths, changed_paths,
                             config.get("limits", {}).get("max_lesson_chars", DEFAULT_MAX_LESSON_CHARS),
-                            scoped=scoped)
+                            scoped=scoped, extra_role=extra_role)
     return replace(result, shared_copy=shared_copy)

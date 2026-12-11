@@ -1120,6 +1120,7 @@ class Supervisor:
                                        assignment=f"specialist:{name}")
             brief_runner = RoleRunner(self.config, self.backend, context, self.runner, record,
                                       usage=getattr(self, "usage", None))
+            brief_runner.lesson_attempt = attempt
             operation = self._start_agent_operation(state, phase, operation_id, kind, paid, output,
                                                     "implementer", context.workspace)
             briefs[name] = self._finish_agent_operation(

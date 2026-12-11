@@ -18,8 +18,11 @@ class ClaudeAdapter:
         self.role_runner, self.snapshot = role_runner, snapshot
 
     def _lessons(self, phase: Any, evidence: dict[str, Any]) -> LessonDelivery:
+        assignment = evidence.get("review_assignment", "")
+        specialist = assignment if assignment.startswith("specialist:") else None
         return pinned_delivery(self.snapshot, self.role_runner.config, "reviewer", phase,
-                               (item["path"] for item in evidence["coverage"]), scoped=True)
+                               (item["path"] for item in evidence["coverage"]), scoped=True,
+                               extra_role=specialist)
 
     def build_prompt(self, phase: Any, evidence: dict[str, Any], phase_result: dict[str, Any],
                      *, lessons: LessonDelivery | None = None) -> str:
@@ -40,12 +43,12 @@ class ClaudeAdapter:
         if "review_outline" in evidence:
             prompt += untrusted("review_outline", json.dumps(evidence["review_outline"], indent=2))
         prompt += untrusted("architecture_docs", architecture)
-        prompt += lessons.text
         if "review_assignment" in evidence:
             prompt += "\nReview only the paths in coverage_obligations. The outline is context for the whole change."
             prompt += "\nAgent configuration files are included in the evidence and kept out of the workspace."
             if "specialist_brief" in evidence:
                 prompt += untrusted("specialist_brief", evidence["specialist_brief"])
+        prompt += lessons.text
         if "partial_reviews" in evidence:
             prompt += (
                 "\nThis is the combining review. Look only for problems between the areas in the "
