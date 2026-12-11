@@ -35,6 +35,16 @@ def normalized_words(value: str) -> str:
     return " ".join(words)
 
 
+def finding_signatures(fields: dict, scope: str) -> list[str]:
+    kind = fields.get("kind")
+    if not kind:
+        return []
+    claim_key = (fields.get("claim_key") or "").replace("_", "-")
+    return sorted({hashlib.sha256(canonical([scope, kind, words])).hexdigest()
+                   for value in (claim_key, fields.get("claim") or "")
+                   if (words := normalized_words(value))})
+
+
 def repeat_groups(project: str, entries: Iterable[dict], credentials=()) -> dict[str, dict]:
     """Return groups in key order with deduplicated evidence in phase order."""
     parents: dict[str, str] = {}
@@ -55,13 +65,7 @@ def repeat_groups(project: str, entries: Iterable[dict], credentials=()) -> dict
                 continue
             fields = {field: history_text(finding.get(field), credentials)
                       for field in ("kind", "claim_key", "claim", "rationale", "path", "verdict")}
-            kind = fields["kind"]
-            if not kind:
-                continue
-            claim_key = (fields["claim_key"] or "").replace("_", "-")
-            signatures = sorted({hashlib.sha256(canonical([project, kind, words])).hexdigest()
-                                 for value in (claim_key, fields["claim"] or "")
-                                 if (words := normalized_words(value))})
+            signatures = finding_signatures(fields, project)
             if not signatures:
                 continue
             for key in signatures:

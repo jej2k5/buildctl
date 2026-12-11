@@ -35,6 +35,9 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `lessons projects add [--checkout PATH] [--fetch ADDRESS] [--label TEXT]` | Add this project to the shared lesson list. |
 | `lessons projects remove NAME [--checkout PATH]` | Remove the project with this short name from the shared lesson list. |
 | `lessons projects list [--checkout PATH]` | Show the short names and labels in the shared lesson list. |
+| `lessons promote <id>` | Write a project lesson in the shared checkout for review and commit. Use `--checkout PATH` to choose the checkout. |
+| `lessons suggestions` | Show lessons with matching findings in another listed project. Use `--json` for the evidence and decision nonces. |
+| `lessons suggestions decide <id> <answer> --nonce N` | Use `approve` or `decline` with the suggestion's current nonce. Use `--checkout PATH` to choose the checkout. |
 | `lessons status` | Compare the working copy to its pin and the pin to the source's HEAD. |
 | `lessons draft` | Check project history for repeated paid fix rounds and draft pending lessons while the build is stopped. See [Draft lessons](#draft-lessons). |
 | `lessons drafts` | Show drafts waiting for a decision and the evidence for each one. Get the decision nonce with `--json`. |

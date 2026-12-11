@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -29,7 +30,7 @@ def add_project_commands(commands) -> None:
         action.add_argument("--checkout", metavar="PATH", help="shared lesson repository checkout")
 
 
-def shared_checkout(root: Path, config: dict, explicit: str | None) -> Path:
+def shared_checkout_path(root: Path, config: dict, explicit: str | None) -> Path:
     location = explicit if explicit is not None else os.environ.get("BUILDCTL_LESSONS_CHECKOUT")
     if location is None:
         pin = shared_settings(config, root)
@@ -43,9 +44,18 @@ def shared_checkout(root: Path, config: dict, explicit: str | None) -> Path:
     checkout = Path(location).expanduser().resolve()
     if not checkout.is_dir():
         raise LessonError("The shared lesson checkout must be a Git working tree.")
+    return checkout
+
+
+def validate_checkout(checkout: Path) -> None:
     result = GitManager(checkout, {})._git("rev-parse", "--show-toplevel", check=False)
     if result.returncode or Path(result.stdout.rstrip("\n")).resolve() != checkout:
         raise LessonError("Choose the top folder of the shared lesson checkout.")
+
+
+def shared_checkout(root: Path, config: dict, explicit: str | None) -> Path:
+    checkout = shared_checkout_path(root, config, explicit)
+    validate_checkout(checkout)
     return checkout
 
 
@@ -94,6 +104,17 @@ def _write_registry(checkout: Path, records: list[dict]) -> None:
         staged.replace(checkout / PROJECTS_FILE)
 
 
+@contextmanager
+def checkout_lock(checkout: Path):
+    # Use the directory so the lock survives file replacements.
+    fd = os.open(checkout, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def projects_command(args, root: Path) -> int:
     action = args.project_action
     if action != "list" and (os.environ.get("BUILDCTL_SUBPROCESS_ROLE")
@@ -114,10 +135,7 @@ def projects_command(args, root: Path) -> int:
         print("Dry run. The shared project list was left unchanged.")
         return 0
     record = _project(root, config, args) if action == "add" else None
-    # Lock the checkout directory so concurrent edits share a lock across file replacements.
-    fd = os.open(checkout, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with checkout_lock(checkout):
         records = list(read_project_registry(checkout))
         if record is not None:
             records.append(record)
@@ -127,8 +145,6 @@ def projects_command(args, root: Path) -> int:
                 raise LessonError("No project has that short name. Run buildctl lessons projects list.")
             records = remaining
         _write_registry(checkout, records)
-    finally:
-        os.close(fd)
     if record is not None:
         print(f"Added {record['name']} to the shared project list.")
     else:

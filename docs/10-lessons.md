@@ -81,6 +81,27 @@ parent steps or symbolic links. buildctl removes credentials from HTTPS
 addresses and keeps SSH logins. Review and commit the changes to
 `projects.json` in the shared checkout when ready.
 
+### Share a project lesson
+
+Run `buildctl lessons promote L-12 --checkout PATH` to write a copy in the
+shared checkout. The new ID combines the project short name and lesson
+number, such as `S-sample-12`. The copy keeps the original scope and
+evidence. If the ID already exists, buildctl leaves that file in place.
+Review and commit the new file yourself.
+
+Run `buildctl lessons suggestions --json` to see project lessons with
+matching paid fix findings in another listed project. buildctl checks
+each address and fetches only the history references into temporary bare
+caches in its state folder. Each suggestion includes evidence from both
+projects and a nonce tied to that evidence and checkout.
+
+Run `buildctl lessons suggestions decide ID approve --nonce N --checkout PATH`
+with the ID and nonce from the listing. Approval writes the lesson into
+the shared checkout with the matching evidence. Use `decline` to dismiss
+the suggestion. buildctl remembers declines. If the nonce is stale, list
+suggestions again. These commands use the same checkout defaults as the
+project list commands.
+
 ### Sync a shared lesson pin
 
 Set `lessons.shared.source` and `lessons.shared.commit` in `build.yaml`.

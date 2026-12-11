@@ -51,8 +51,11 @@ class LessonRequestStore:
             finally:
                 temporary.unlink(missing_ok=True)
 
-    def read_declines(self) -> dict[str, dict]:
-        return self._read("declined.json")
+    def read_declines(self, kind: str = "draft") -> dict[str, dict]:
+        # Older stores use the bare group key for draft declines.
+        prefix = f"{kind}:"
+        return {key.removeprefix(prefix): record for key, record in self._read("declined.json").items()
+                if key.startswith(prefix) or (kind == "draft" and ":" not in key)}
 
     def read_requests(self) -> dict[str, dict]:
         declined = _signatures(self.read_declines())
@@ -89,7 +92,11 @@ class LessonRequestStore:
             raise LessonError("No lesson request matches that group.")
         if not reason.strip():
             raise LessonError("Give a reason for declining the lesson request.")
-        declines[key] = {"reason": reason, "signatures": request["signatures"]}
+        self.record_decline("draft", key, request["signatures"], reason)
+
+    def record_decline(self, kind: str, key: str, signatures: list[str], reason: str) -> None:
+        declines = self._read("declined.json")
+        declines[f"{kind}:{key}"] = {"reason": reason, "signatures": signatures}
         self._write("declined.json", declines)
 
 

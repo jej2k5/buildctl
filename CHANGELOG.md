@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Promote project lessons with `buildctl lessons promote`. Use `buildctl lessons suggestions` to review matches from listed projects and approve or decline sharing.
+
 - Use `buildctl lessons projects add`, `remove` and `list` to manage the projects that share lessons. Review and commit changes in the shared checkout when ready.
 
 - Pin a shared lesson repository in `build.yaml`. Use `buildctl lessons sync` to copy matching lessons and `buildctl lessons status` to check the copy and source.
