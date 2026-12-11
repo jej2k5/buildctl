@@ -31,6 +31,10 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `lessons list` | List entries in the project's lesson folder. See [Lessons](#lessons). |
 | `lessons show <id>` | Show an entry's scope, reviewer check and decision record. |
 | `lessons sync` | Copy matching shared lessons at the configured commit while the build is stopped. |
+| `lessons projects` | Manage the projects that share lessons. |
+| `lessons projects add [--checkout PATH] [--fetch ADDRESS] [--label TEXT]` | Add this project to the shared lesson list. |
+| `lessons projects remove NAME [--checkout PATH]` | Remove the project with this short name from the shared lesson list. |
+| `lessons projects list [--checkout PATH]` | Show the short names and labels in the shared lesson list. |
 | `lessons status` | Compare the working copy to its pin and the pin to the source's HEAD. |
 | `lessons draft` | Check project history for repeated paid fix rounds and draft pending lessons while the build is stopped. See [Draft lessons](#draft-lessons). |
 | `lessons drafts` | Show drafts waiting for a decision and the evidence for each one. Get the decision nonce with `--json`. |

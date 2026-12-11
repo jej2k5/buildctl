@@ -61,6 +61,26 @@ to override the last part of the project ID. Start with a lowercase letter
 or digit and use only lowercase letters, digits and dashes. Each short name must be unique in the
 shared project registry.
 
+### Manage the shared project list
+
+Run `buildctl lessons projects add --checkout PATH` from the project to
+register. buildctl uses the project's history ID and short name. It uses
+the project's Git remote as the fetch address, or the project's directory
+if there is no remote. Set `--fetch ADDRESS` to use a different address
+and `--label TEXT` to give the project a display name.
+
+Use `buildctl lessons projects list` to see the short names and labels.
+Use `buildctl lessons projects remove NAME` to remove a project by short
+name. For all three commands, `--checkout PATH` takes precedence over
+`BUILDCTL_LESSONS_CHECKOUT`, which takes precedence over a local
+`lessons.shared.source` path.
+
+Fetch addresses can use HTTPS, SSH or a local path. Relative fetch paths
+start at the project root when adding a project. Use paths without
+parent steps or symbolic links. buildctl removes credentials from HTTPS
+addresses and keeps SSH logins. Review and commit the changes to
+`projects.json` in the shared checkout when ready.
+
 ### Sync a shared lesson pin
 
 Set `lessons.shared.source` and `lessons.shared.commit` in `build.yaml`.

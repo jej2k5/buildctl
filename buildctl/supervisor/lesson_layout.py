@@ -184,10 +184,14 @@ def validate_shared_repository(root: Path) -> tuple[tuple[Lesson, ...], tuple[di
     lessons: dict[str, Lesson] = {}
     for path in _entries(root / LESSONS_DIR, optional=True):
         _add(path, SHARED_ID, lessons)
+    return tuple(lessons.values()), read_project_registry(root)
+
+
+def read_project_registry(root: Path) -> tuple[dict, ...]:
     registry = root / PROJECTS_FILE
     if not registry.exists() and not registry.is_symlink():
-        return tuple(lessons.values()), ()
-    return tuple(lessons.values()), validate_registry(registry, _json(registry))
+        return ()
+    return validate_registry(registry, _json(registry))
 
 
 def validate_registry(registry: Path, records: object) -> tuple[dict, ...]:
@@ -206,7 +210,7 @@ def validate_registry(registry: Path, records: object) -> tuple[dict, ...]:
         if name in names:
             raise LessonError(f"{registry}: duplicate project name {name}")
         if record["id"] in ids:
-            raise LessonError(f"{registry}: duplicate project id {record['id']}")
+            raise LessonError(f"{registry}: this project is already on the list")
         names.add(name)
         ids.add(record["id"])
     return tuple(records)

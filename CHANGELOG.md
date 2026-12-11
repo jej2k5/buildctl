@@ -5,6 +5,8 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+- Use `buildctl lessons projects add`, `remove` and `list` to manage the projects that share lessons. Review and commit changes in the shared checkout when ready.
+
 - Pin a shared lesson repository in `build.yaml`. Use `buildctl lessons sync` to copy matching lessons and `buildctl lessons status` to check the copy and source.
 
 - Builders and reviewers receive matching pinned lessons. Receipts list the lessons sent or left out by the cap. Project history records lesson IDs and finding citations.

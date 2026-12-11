@@ -1856,6 +1856,7 @@ def parser() -> argparse.ArgumentParser:
                                              "recorded before it acts, never run twice")
     commands = result.add_subparsers(dest="command", required=True)
     from .supervisor.lesson_approval import add_approval_commands
+    from .supervisor.lesson_projects import add_project_commands
 
     lessons = commands.add_parser("lessons", help="manage lessons and project build history")
     lesson_commands = lessons.add_subparsers(dest="lesson_command", required=True)
@@ -1865,6 +1866,7 @@ def parser() -> argparse.ArgumentParser:
     for command in (lesson_list, lesson_show):
         command.add_argument("--repo", dest="lessons_folder", help="read this lessons folder directly")
     add_approval_commands(lesson_commands)
+    add_project_commands(lesson_commands)
     lesson_commands.add_parser("draft", help="draft lessons from repeated paid fix rounds")
     lesson_commands.add_parser("history", help="show this project's build history by machine")
     lesson_commands.add_parser("backfill", help="record missing build history from this machine's state")
@@ -2010,6 +2012,10 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.request_id is not None:
                 raise ValueError("--request-id applies only to commands that change build state")
+            if args.lesson_command == "projects":
+                from .supervisor.lesson_projects import projects_command
+
+                return projects_command(args, resolve_repository(args.repo))
             if args.lesson_command == "practice" and args.practice_command == "import":
                 from .supervisor.practice_import import import_command
 
