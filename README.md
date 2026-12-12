@@ -10,6 +10,12 @@ says what each phase can change and which acceptance commands it must pass.
 `buildctl` owns the state, Git history and budget. Agents work in a disposable
 clone with no remote.
 
+## Why
+
+AI agents write decent code now. The hard part is leaving one alone. An agent says it's done, and the only proof is tests it wrote itself. It edits files nobody asked about, doesn't stop when it should, and nobody counts what it spends.
+
+`buildctl` locks a written plan, including what "done" means, before any code. It checks the work with tests the builder didn't write, has a second AI review it with read-only tools, runs the agents in a sandbox, stops at a daily spending limit, and waits for your signature where the plan says to. It logs everything, and it learns from the problems that keep costing fix rounds.
+
 ## One phase, end to end
 
 1. **Build.** Codex implements the phase in a sandbox with matching pinned lessons.
