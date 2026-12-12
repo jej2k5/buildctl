@@ -45,7 +45,7 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `lessons pending` | List entries waiting for apply and report whether apply is allowed. |
 | `lessons apply` | Write pending lessons and retirements to the project's working tree while the build is stopped. |
 | `lessons retire <id> --reason TEXT` | Queue a lesson retirement for apply. |
-| `lessons practice` | Use `practice new --title TEXT --body FILE --check TEXT` to write a practice or `practice import FILE` to draft practices from a document. See [Approve drafts and write practices](#approve-lesson-drafts) for scope and shared checkout options. |
+| `lessons practice` | Use `practice new --title TEXT --body FILE --check TEXT` to [write a practice](#write-a-practice) or `practice import FILE` to [draft practices from a document](#import-house-rules). |
 | `lessons history` | Show the phases recorded by each machine for this project, with machine IDs, labels and newest dates. |
 | `lessons backfill` | Record missing phase history from this machine's saved build state. |
 | `bootstrap` | Create the build state. Requires fresh isolation conformance. |

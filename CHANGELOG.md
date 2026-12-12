@@ -5,6 +5,10 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+### Changed
+
+- The README and manual explain the phase loop, lessons, specialist review, spending and release checks. A test checks that the README links every manual chapter.
+
 ## [0.5.0] - 2026-12-11
 
 buildctl built this release in phases 35 to 52 from a pinned install of
