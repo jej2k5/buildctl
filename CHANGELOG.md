@@ -5,9 +5,19 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+buildctl built this release in phases 53 and 54 from a pinned install of
+v0.5.0. There were no hand commits on the build branch after the milestone
+setup merge (PR #47).
+
 ### Changed
 
 - The README and manual explain the phase loop, lessons, specialist review, spending and release checks. A test checks that the README links every manual chapter.
+
+- The Lessons chapter explains how to list and backfill project history.
+
+- The manual lists the ruling demo and describes debate decisions in both consoles.
 
 ## [0.5.0] - 2026-12-11
 
@@ -180,7 +190,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/jej2k5/buildctl/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/jej2k5/buildctl/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/jej2k5/buildctl/tree/v0.4.2
 [0.4.1]: https://github.com/jej2k5/buildctl/tree/v0.4.1

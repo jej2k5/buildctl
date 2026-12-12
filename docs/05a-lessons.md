@@ -15,6 +15,18 @@ commands or checks. Builds use only lessons from the pinned copy.
 3. Review and commit the files. [Pin the new commit](#apply-and-pin-lessons) and check the sandbox before continuing the build.
 4. Look for the lesson ID in a matching call's receipt. Use `buildctl lessons list` or the console's **Lessons** view after more phases run.
 
+### See project history {#project-history}
+
+buildctl records findings, debate results and stop reasons on a Git reference
+for each machine. When buildctl publishes a phase with receipts, it also tries
+to push that machine's redacted history.
+
+Run `buildctl lessons history` to see which machines recorded phases and when.
+If older phases are missing, run `buildctl lessons backfill` on the machine
+that still has their build state. Run it while the build is idle, paused or
+waiting at a checkpoint. Drafting and lesson trends use the history from all
+machines. See [Trust and the sandbox](#trust-pins) for fetch and backfill details.
+
 ### Draft lessons from paid fix rounds {#draft-lessons}
 
 Add `draft` to the top-level `lessons` section of `build.yaml`. Omit it

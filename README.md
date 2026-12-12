@@ -3,7 +3,7 @@
 ![buildctl: a supervisor for agent-built software. Codex builds each phase, Claude reviews it, acceptance runs sandboxed, and only reviewed work is committed.](.github/banner.png)
 # buildctl
 
-This README covers buildctl 0.5.0.
+This README covers buildctl 0.5.1.
 
 `buildctl` supervises agent-built software. You write and pin a roadmap that
 says what each phase can change and which acceptance commands it must pass.
@@ -92,7 +92,8 @@ the web console at `/docs/`.
   with your note queues a lesson for apply. Matching lessons reach builders,
   reviewers, discovery and specialists. Write a practice for a house rule or
   import a guide into practice drafts. Share lessons across projects through
-  a pinned shared repository. Compare finding counts before and after delivery.
+  a pinned shared repository. [See project history](https://jej2k5.github.io/buildctl/#project-history)
+  and compare finding counts before and after lesson delivery.
 - [When it stops](https://jej2k5.github.io/buildctl/#stops) gives the next action for each stop code from `buildctl status`.
 - [Reference](https://jej2k5.github.io/buildctl/#reference) lists commands and settings. Use [skills](https://jej2k5.github.io/buildctl/#skills) to give roles pinned instructions. Declare [generated files](https://jej2k5.github.io/buildctl/#generated-files) to check that an offline rebuild produces the same bytes.
 
