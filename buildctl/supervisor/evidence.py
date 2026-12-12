@@ -745,7 +745,8 @@ class EvidenceBranch:
     def _git(self, *args: str, env: dict[str, str] | None = None, check: bool = True) -> Any:
         base = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
         base.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}, **(env or {}))
-        result = self.runner(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=self.root, text=True,
+        result = self.runner(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=buildctl",
+                              "-c", "user.email=buildctl@localhost", *args], cwd=self.root, text=True,
                              capture_output=True, env=base)
         if check and result.returncode:
             raise EvidenceError(result.stderr.strip() or f"git {args[0]} failed")
