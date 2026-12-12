@@ -8,8 +8,10 @@ Each release section says how it was made.
 ## [0.5.0] - 2026-12-11
 
 buildctl built this release in phases 35 to 52 from a pinned install of
-v0.4.2. There were no hand commits on the build branch after the milestone
-setup merge (PR #45).
+v0.4.2. One hand commit followed the final sign-off: `c929331` (3 lines, not
+reviewed) gives buildctl's history and receipt commits a fixed identity, so
+merging history works on Linux hosts, and lets the Linux test job load
+discover.
 
 ### Added
 
