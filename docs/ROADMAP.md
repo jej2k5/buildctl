@@ -1,8 +1,19 @@
 # Roadmap
 
-buildctl builds itself. The supervisor runs from a pinned install of the latest release (v0.4.2 for milestone 0.5.0); this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0.
+buildctl builds itself. The supervisor runs from a pinned install of the latest release (v0.5.0 for the next milestone); this repository is only the thing being built, so a phase never edits the running supervisor. Work up to `bd57747` was built by hand. Milestone 0.3.0 (phases 0 to 10) shipped on 2026-12-04 as v0.3.0. Milestone 0.5.0 (phases 35 to 52) shipped on 2026-12-11 as v0.5.0.
 
-## Milestone 0.5.0: lessons and practices
+## Milestone 0.5.1: docs that match the product
+
+The 0.5.0 README never mentioned lessons, and the Lessons chapter grew one section per phase, in reverse order of use. No step in the build read the docs as a whole: each phase documented its own change, the release phase bumped the version line, and the reviewer only sees changes. Found by JJ on 2026-12-11 after the 0.5.0 release. This milestone rewrites the docs through buildctl, so a reviewer checks them against the code, and adds a test that fails when the README stops linking a manual chapter. It is also the first build to receive a practice: release phases must check that the docs cover every user-facing feature.
+
+53. Docs that match 0.5.0
+   The README and manual describe every feature through 0.5.0, the Lessons chapter reads in the order you use it, and a test keeps the README linked to every chapter.
+54. Release 0.5.1
+   Version 0.5.1 is released with a changelog and manual that match.
+
+## Milestone 0.5.0: lessons and practices (shipped)
+
+Shipped 2026-12-11 as v0.5.0 (PR #46). One hand commit, `c929331`, followed the final sign-off; the release notes name it.
 
 Each project learns from its own builds, and projects learn from each other through a shared lessons repository. buildctl keeps each build's findings with the project's receipts, so builds on any machine count. An AI drafts a lesson when the same problem costs fix rounds twice, the operator approves it, and a debate ruling becomes a lesson on its own. Operators can also write or import their own practices. Lessons reach the builder, the reviewer, discovery and the specialists, pinned and capped, and each one shows whether it is working. A security reviewer checks every phase that touches trust, prompts or fetching. Planned in discovery on 2026-12-09; decisions in `docs/planning/shared-lessons.md`.
 

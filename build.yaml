@@ -38,7 +38,7 @@
     "push": false,
     "create_pr": false,
     "merge": false,
-    "integration_branch": "build/0.5.0"
+    "integration_branch": "build/0.5.1"
   },
   "roles": {
     "implementer": {
@@ -111,7 +111,8 @@
     "real-cost": 25,
     "0.4.1": 32,
     "lessons-approval": 42,
-    "0.5.0": 52
+    "0.5.0": 52,
+    "0.5.1": 54
   },
   "checkpoints": {
     "before_phases": [
@@ -128,9 +129,10 @@
       32,
       35,
       45,
-      52
+      52,
+      54
     ],
-    "mvp_completion": 52
+    "mvp_completion": 54
   },
   "phase_defaults": {
     "required_files": [
@@ -1707,6 +1709,86 @@
             "/Users/Shared/buildctl-gate/bin/python",
             "-c",
             "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().loadTestsFromName('uitests.test_lesson_trends'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nneed = ['shows_recurring_fading_gone', 'retire_calls_cli', 'suggestion_calls_cli']; missing = [w for w in need if not any(w in i for i in ids)]; print(len(ids), 'tests;', 'missing: ' + ', '.join(missing) if missing else 'all named cases present'); sys.exit(len(ids) < 4 or bool(missing))"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/__init__.py",
+          "ui/pyproject.toml",
+          "drafts/pyproject.toml",
+          "discover/pyproject.toml",
+          "README.md",
+          "tests/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
+    },
+    {
+      "number": 53,
+      "name": "Docs that match 0.5.0",
+      "prompt": "prompts/phases/phase-53-docs-that-match-0-5-0.md",
+      "acceptance": {
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().discover('ui/uitests', top_level_dir='ui'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nhit = [i for i in ids if 'readme_links_every_chapter' in i]; print(len(ids), 'tests;', 'found ' + ', '.join(hit) if hit else 'missing: readme_links_every_chapter'); sys.exit(not hit)"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import re, sys; t = open('ui/buildctl_ui/web/docs/index.html').read(); ids = re.findall(r'class=\"chapter\" id=\"([^\"]+)\"', t); ok = 'lessons' in ids and 'stops' in ids and ids.index('lessons') < ids.index('stops') and 'id=\"first-lesson\"' in t; print(' '.join(ids)); sys.exit(not ok)"
+          ]
+        ],
+        "allowed_paths": [
+          "README.md",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "ui/uitests/",
+          ".github/banner.html",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_53.md"
+        ]
+      }
+    },
+    {
+      "number": 54,
+      "name": "Release 0.5.1",
+      "prompt": "prompts/phases/phase-54-release-0-5-1.md",
+      "acceptance": {
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, buildctl; sys.exit(buildctl.__version__ != '0.5.1')"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import re, sys; ok = all(re.search(r'^version = \"0\\.5\\.1\"', open(p).read(), re.M) for p in ('ui/pyproject.toml', 'drafts/pyproject.toml', 'discover/pyproject.toml')); sys.exit(not ok)"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import re, sys; t = open('CHANGELOG.md').read(); u = re.search(r'^## \\[Unreleased\\]', t, re.M); v = re.search(r'^## \\[0\\.5\\.1\\] - \\d{4}-\\d{2}-\\d{2}\\n(.*?)(?=^## \\[)', t, re.M | re.S); sys.exit(not (u and v and u.start() < v.start() and v.group(1).strip()))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().discover('ui/uitests', top_level_dir='ui'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nhit = [i for i in ids if 'readme_links_every_chapter' in i]; print(len(ids), 'tests;', 'found ' + ', '.join(hit) if hit else 'missing: readme_links_every_chapter'); sys.exit(not hit)"
           ]
         ],
         "allowed_paths": [
