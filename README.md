@@ -3,40 +3,38 @@
 ![buildctl: a supervisor for agent-built software. Codex builds each phase, Claude reviews it, acceptance runs sandboxed, and only reviewed work is committed.](.github/banner.png)
 # buildctl
 
-This README covers buildctl 0.5.0.
+This README covers buildctl 0.5.1.
 
-A supervisor for agent-built software. You write a roadmap of phases. buildctl has one agent implement each phase, another review it adversarially, runs your acceptance commands in a sandbox, and commits only what passed. A human approves the phases that matter.
-
-buildctl owns the state, the git history and the budget. Agents never touch any of them. They work in a disposable clone with no remote, and their output is checked before a single byte reaches your repository.
-
-**[Read the manual](https://jej2k5.github.io/buildctl/)**: getting started, how it works, every stop code and how to clear it, the full command and configuration reference, and what buildctl does and does not guarantee. The same manual is in `docs/` and inside the console at `/docs/`.
+`buildctl` supervises agent-built software. You write and pin a roadmap that
+says what each phase can change and which acceptance commands it must pass.
+`buildctl` owns the state, Git history and budget. Agents work in a disposable
+clone with no remote.
 
 ## Why
 
-AI agents write decent code now. The hard part is leaving one alone: an agent says it's done, and the only proof is tests it wrote itself. It edits files nobody asked about, doesn't stop when it should, and nobody counts what it spends.
+AI agents write decent code now. The hard part is leaving one alone. An agent says it's done, and the only proof is tests it wrote itself. It edits files nobody asked about, doesn't stop when it should, and nobody counts what it spends.
 
-buildctl sits between you and the agents. It:
+`buildctl` locks a written plan, including what "done" means, before any code. It checks the work with tests the builder didn't write, has a second AI review it with read-only tools, runs the agents in a sandbox, stops at a daily spending limit, and waits for your signature where the plan says to. It logs everything, and it learns from the problems that keep costing fix rounds.
 
-- locks a written plan, including what "done" means, before any code;
-- checks the work with tests the builder didn't write;
-- has a second AI review the work with read-only tools;
-- runs the agents in a sandbox;
-- stops at a daily spending limit;
-- waits for your signature where the plan says to, and logs everything.
+## One phase, end to end
 
-**[One real build, start to finish](https://jej2k5.github.io/buildctl/#end-to-end)**: a one-page request became a checked, reviewed and documented app in 8 minutes. buildctl budgeted $12; the reviewer reported $1.56. The walkthrough covers everything that happened, including what went wrong.
+1. **Build.** Codex implements the phase in a sandbox with matching pinned lessons.
+2. **Test.** Your acceptance commands run in a sandbox with no network. An optional docs writer updates the docs before review.
+3. **Review.** A read-only Claude reviewer checks the change and gets checks from matching lessons. A phase can assign files to specialist reviewers, such as a security reviewer.
+4. **Decide and commit.** Findings can send work back for fixes, start a debate or stop the build for your decision. `buildctl` commits only reviewed changes on allowed paths. Your roadmap sets checkpoints and merge policy.
+5. **Learn.** `buildctl` records findings, debate results and stop reasons in project history. With drafting enabled, the same problem causing paid fix rounds in two phases can lead to a lesson draft for you to review.
+
+[Follow a real build from plan to release notes](https://jej2k5.github.io/buildctl/#end-to-end).
 
 ![The app a real build produced: splitbill's page splitting $84.50 three ways at 18%, $33.24, $33.24 and $33.23.](ui/buildctl_ui/web/docs/media/e2e-product.gif)
 
-## Requirements
+## Install
 
 - macOS (`sandbox-exec`) or Linux (bubblewrap 0.8.0 or newer; see [Running on Linux](https://jej2k5.github.io/buildctl/#linux)).
 - Python 3.11 or newer.
 - The `codex` CLI (implementer) and the `claude` CLI (reviewer). On macOS, log both in: `codex login`, `claude auth login`. On Linux, give them API keys.
 
-## Install
-
-buildctl installs straight from GitHub with [uv](https://docs.astral.sh/uv/), which also fetches Python 3.11 or newer if the machine lacks it.
+`buildctl` installs straight from GitHub with [uv](https://docs.astral.sh/uv/), which also fetches Python 3.11 or newer if the machine lacks it.
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh   # install uv
@@ -63,7 +61,9 @@ pip install -e ./drafts     # optional: release drafts and recorded demos
 
 ## Quick start
 
-Run these from inside the repository you want built.
+Write `build.yaml` and the phase prompts in the repository you want built.
+See [Writing a roadmap](https://jej2k5.github.io/buildctl/#roadmap) for a minimal example.
+Run these commands from that repository.
 
 ```sh
 git add build.yaml prompts/ && git commit -m "Roadmap"
@@ -74,34 +74,38 @@ buildctl bootstrap
 buildctl start
 ```
 
-### Recording agent work
+Recording is on by default. In `build.yaml`, give the Codex role `--json`
+and the Claude role `--output-format stream-json --verbose`. Validation
+refuses role commands without the required flags while recording is on.
+To turn recording off, set `evidence.recording` to `off`. Commit the
+change and pin the new commit. [What agents did](https://jej2k5.github.io/buildctl/#evidence).
 
-buildctl records what each agent does, shows it live in the console and leaves a checkable receipt for each commit. It is on by default and needs each agent to emit events. Put these flags in the role commands in `build.yaml`:
+## Manual map
 
-- implementer (`codex`): `--json`
-- reviewer (`claude`): `--output-format stream-json --verbose`
+The [manual](https://jej2k5.github.io/buildctl/) is also in `docs/` and in
+the web console at `/docs/`.
 
-Without them, buildctl refuses to validate, trust or run, with `role implementer command needs --json because recording is on`. To go without recording, add `"evidence": {"recording": "off"}` instead. Either way, `build.yaml` is a pinned file, so commit it and run `trust init` again to pin the new commit. A build set up before recording existed needs this once. See [What agents did](https://jej2k5.github.io/buildctl/#evidence) for the full setup, what is recorded and how to check a receipt.
+- [Start](https://jej2k5.github.io/buildctl/#start) covers setup. [How it works](https://jej2k5.github.io/buildctl/#how-it-works) follows a phase through review and covers the [docs writer](https://jej2k5.github.io/buildctl/#documentation).
+- [Trust and the sandbox](https://jej2k5.github.io/buildctl/#trust) explains what a pin locks. [Guarantees and limits](https://jej2k5.github.io/buildctl/#limits) describes what the checks can establish.
+- [Running and watching](https://jej2k5.github.io/buildctl/#running) covers
+  [debates](https://jej2k5.github.io/buildctl/#debates) and spending. In
+  `buildctl costs`, Flat shows reservations and Reported shows the dollars
+  agents supplied. Set `limits.max_phase_cost_usd` to cap reservations per
+  phase across attempts. The [host release check](https://jej2k5.github.io/buildctl/#release-check)
+  runs a candidate against sample projects with stand-in agents.
+- [Lessons](https://jej2k5.github.io/buildctl/#lessons) explains how to approve
+  a draft, apply pending lessons, then commit and pin them. A debate ruling
+  with your note queues a lesson for apply. Matching lessons reach builders,
+  reviewers, discovery and specialists. Write a practice for a house rule or
+  import a guide into practice drafts. Share lessons across projects through
+  a pinned shared repository. [See project history](https://jej2k5.github.io/buildctl/#project-history)
+  and compare finding counts before and after lesson delivery.
+- [When it stops](https://jej2k5.github.io/buildctl/#stops) gives the next action for each stop code from `buildctl status`.
+- [Reference](https://jej2k5.github.io/buildctl/#reference) lists commands and settings. Use [skills](https://jej2k5.github.io/buildctl/#skills) to give roles pinned instructions. Declare [generated files](https://jej2k5.github.io/buildctl/#generated-files) to check that an offline rebuild produces the same bytes.
 
-### Debates
+### The console
 
-When the reviewer raises a design dispute, `"arbiter": {"mode": "debate"}` has Codex argue for the code and Claude for the findings, inside the build, recorded like any other agent work. If they don't agree within `limits.max_debate_turns`, the build waits at `DEBATE_AWAITING_DECISION` and you rule in the console or with `buildctl debate decide`. Each turn reserves `operation_cost_usd.debate_turn`. See [Debates](https://jej2k5.github.io/buildctl/#debates).
-
-### Keeping the docs true
-
-With `"documentation": {"mode": "required", ...}` in `build.yaml`, a docs writer updates the README, the docs and the changelog after each phase's tests pass, inside the paths you list. Its own checks cover links, the changelog entry and forbidden phrases, and send it back with what failed; the reviewer then reviews the code and the docs together. Editing outside the documentation paths stops the phase at `DOC_SCOPE_VIOLATION`. `optional` mode records documentation failures without stopping. See [Documentation](https://jej2k5.github.io/buildctl/#documentation).
-
-Agents can use skills, the `SKILL.md` folders Claude Code and Codex share. `buildctl skills add ~/.claude/skills/impeccable` copies one into the repository, where `trust init` pins it like the rest of the plan. Each role, or each phase, lists the skills its agent gets, and the reviewer gets only the skills named for it, beside the CLI's own built-in ones. Your personal Claude Code settings, skills and `CLAUDE.md` never reach a build. See [Skills](https://jej2k5.github.io/buildctl/#skills).
-
-Writing `build.yaml` and phase prompts is covered in the manual's [Writing a roadmap](https://jej2k5.github.io/buildctl/#roadmap). When a build stops, `buildctl status` names the code; the manual's [When it stops](https://jej2k5.github.io/buildctl/#stops) says what clears it.
-
-### Checking generated files
-
-Declare generated files and their commands in `build.yaml`. The gate rebuilds changed outputs offline and stops if a command fails, leaves out the output, or writes different bytes. See [Generated files](https://jej2k5.github.io/buildctl/#generated-files).
-
-## The console
-
-`buildctl-ui` opens a local web console over your build, and `buildctl-ui tui` the same in the terminal. It shows the plan, the phase track, every stop with what happened and what to do, the phases, the history log and setup, and offers only the actions buildctl will accept, with a typed confirmation where they pin or approve something. `buildctl-ui --demo` shows a synthetic build without spending anything; `--demo` takes a scenario: `blocked` (the default), `checkpoint`, `ceiling`, `unknown`, `running`, `debate`, `docs`, `drafts` or `fresh`.
+`buildctl-ui` opens a local web console over your build. Use `buildctl-ui tui` for the terminal. Both show the plan, progress, stops, phase details, history, setup and lessons. They offer actions the build can accept and ask for typed confirmation when you pin or approve. Use `buildctl-ui --demo` to explore a synthetic build without spending anything. Pick `blocked` (the default), `checkpoint`, `ceiling`, `unknown`, `running`, `debate`, `ruling`, `docs`, `drafts` or `fresh`.
 
 The web console and terminal Progress tab show elapsed phase and step times, progress counts, and a heartbeat indicator. In the terminal, press 4 for Phases to read agent activity, open findings, call timings, files, and the docs writer's report. Press Enter on an activity row or file to open it. See [The console](https://jej2k5.github.io/buildctl/#console).
 
@@ -109,7 +113,7 @@ The web console and terminal Progress tab show elapsed phase and step times, pro
 
 These recordings come from the console's demo builds, made with `buildctl-drafts`' own recorder (see below).
 
-## Release drafts
+### Release drafts
 
 `buildctl-drafts` writes release material for a finished milestone: release notes, positioning, a launch post, a demo script and a social post in your own voice. Every factual claim must cite a source that exists in the milestone (a commit, an exact quote from a file or the changelog, or an open finding), and plain code checks each one. Nothing is ever posted: you read each draft beside its list of claims, then sign or discard it in the terminal or in the console's Drafts view. Writer calls count against the build's daily cap.
 
@@ -125,7 +129,7 @@ buildctl-drafts record --milestone mvp     # record the committed demo scenario;
 ![Release drafts in the console: a draft whose claims all cite a source, a draft with an unbacked claim shown first, and the signature that approving needs.](ui/buildctl_ui/web/docs/media/drafts.gif)
 
 
-## Discovery
+### Discovery
 
 `buildctl-discover` drafts the roadmap for you. Anyone with the requirements talks to an agent they already use (Claude Code, Codex, Gemini CLI, Claude Desktop); the agent records each decision, proposes phases with acceptance contracts, and asks for a roadmap review, all through MCP tools. The proposal files are rendered from that record, never written by hand. You, the operator, finalize it into the working tree, then commit and pin it as usual. Discovery never commits and never pins.
 
@@ -135,6 +139,10 @@ buildctl-discover check                    # the check: buildctl validate plus d
 buildctl-discover status                   # shows the proposal digest
 buildctl-discover finalize --confirm <first 8+ characters of the digest>
 ```
+
+Use `buildctl-discover start --amend` to propose changes to a pinned roadmap.
+Review the finalized diff before you commit and pin it.
+[Amending a pinned roadmap](https://jej2k5.github.io/buildctl/#discovery-amendment).
 
 Point the agent at the server. For Claude Code, in `.mcp.json` or with `--mcp-config`:
 
@@ -147,15 +155,15 @@ Point the agent at the server. For Claude Code, in `.mcp.json` or with `--mcp-co
 
 ## Development
 
+Use an interpreter with Textual installed. The runner sets the import paths
+for all four test suites.
+
 ```sh
-python3 -m unittest discover -s tests -t .
-PYTHONPATH=.:ui:drafts python3 -m unittest discover -s ui/uitests -t ui   # the console and the manual (needs rich)
-PYTHONPATH=.:discover python3 -m unittest discover -s discover/discovertests -t discover   # buildctl-discover
-PYTHONPATH=.:drafts python3 -m unittest discover -s drafts/draftstests -t drafts         # buildctl-drafts
-python3 docs/build.py                                            # after editing docs/*.md
+python scripts/run_tests.py
 ```
 
-The core test suite needs only the standard library. Tests that need the real `codex` CLI, `pytest` or Google Chrome skip when those are absent. `tests/fixtures/target/` is a complete configuration for Relay, a fictional webhook delivery service, used to check that a full configuration validates and to drive the console's demo builds.
+Run `python docs/build.py` after editing the manual. `tests/fixtures/target/`
+holds the Relay configuration used to test validation and run console demos.
 
 ## License
 

@@ -6,7 +6,8 @@
 - **Commits preserve reviewed bytes and executable bits.** A change to an executable bit alone needs review and must be on an allowed path. If the workspace changes after review, the phase stops with [DELTA_CHANGED_AFTER_REVIEW](#DELTA_CHANGED_AFTER_REVIEW).
 - **Pinned files stay pinned.** No phase can change `build.yaml`, prompts, templates or governance documents.
 - **Nothing runs under rules you didn't pin.** buildctl reads pinned files from its pinned copy, so a change in your working tree has no effect until you pin the new commit. A changed buildctl or agent program stops buildctl until you do.
-- **No call spends past the budget.** Each call is reserved against the daily limit before it runs.
+- **Lessons only add guidance.** Only the operator writes or applies lesson files. Agents cannot edit them. Builds receive lessons only from the pinned copy. Lessons cannot change allowed paths, tools, commands or checks.
+- **Reservations respect spending limits.** buildctl checks the daily cap and any applicable phase cap before reserving a call. A reported cost above the reservation can take spending past a cap.
 - **A crash is accounted for.** Every step is recorded before and after it runs. An agent call that may or may not have finished stays that way until you settle it: keep its output, or run it again.
 - **Every state change is recorded.** The audit log is hash-chained, so editing or removing an event breaks the chain and buildctl refuses to load the state.
 
@@ -14,10 +15,13 @@
 
 - **That the code is correct.** The review is adversarial, not a proof. Your acceptance commands are the only executable check.
 - **A compliance-grade record.** The history log is tamper-evident, not signed or externally anchored.
-- **Your real cost.** The budget counts the estimates in `operation_cost_usd`, not your provider's bill.
+- **Your real cost.** The budget uses reservations from `operation_cost_usd` and adds charges when agents report higher costs. The Reported column uses dollars supplied by agents. Codex reports tokens. A phase with Codex calls shows a partial dollar figure when another call reports dollars, or “not reported” when no call does.
+- **That a lesson is correct or caused an improvement.** An AI writes drafts. Your approval is the check. “Fading” and “gone” describe changes in finding counts after pinning. Those counts cannot establish a cause.
 
 ### Current limitations {#limitations}
 
+- Project build history is unsigned. When history is pushed to a public repository, it is public.
+- A shared lesson repository is trusted at the exact commit configured in `lessons.shared.commit`. Review that commit before syncing its lessons.
 - On Linux, the host must allow unprivileged user namespaces. Stock containers do not, so buildctl refuses to run in them. See [Running on Linux](#linux).
 - Receipts are not signed. `evidence verify` shows a receipt matches its commit, not that nobody with your machine rewrote it first.
 - "I ran the tests" stays agent-reported. buildctl does not trace processes inside the sandbox, so it can only check an agent's reported writes against what changed.
@@ -27,5 +31,4 @@
 - Dependency provisioning for acceptance commands covers Python (`pyproject.toml`, `{python}`) and Node with npm lockfiles (`package-lock.json`, `{node}`/`{npm}`/`{npx}`). Yarn and pnpm lockfiles are not supported. Node installs run with network on, so a package's install script can reach the network, though not your home folder.
 - With `arbiter.mode` set to anything but `interactive` or `debate`, the arbiter command only receives `{prompt}` and `{output}`. A command that uses `{phase}`, `{review}` or `{rounds}` fails. Use `debate` or `interactive`.
 - A debate always has two sides, Codex and Claude, and cannot be steered while it runs. You decide only at the end, if they do not agree.
-- Deciding a debate is in the web console and the CLI. The terminal UI shows the stop and points to them.
 - After you rule that the code stands, a reviewer that raises the same claim again with a non-`PASS` verdict stops the phase at `REVIEW_BLOCKED`. The reviewer is told which claims you ruled on, so this should be rare.

@@ -5,12 +5,19 @@
 Every phase runs the same seven steps, plus a Document step between Test and Review when [documentation](#documentation) is on. Each step is recorded before and after it runs, so if the process dies, the next run picks up where it stopped or tells you exactly what it cannot account for.
 
 1. **Clone.** A fresh clone of your repository at the current commit, with no remote, and with `AGENTS.md`, `CLAUDE.md`, `.claude` and `.codex` removed.
-2. **Implement.** The implementer gets the phase prompt and its acceptance contract and works in the clone, sandboxed.
+2. **Implement.** The implementer gets the phase prompt, its acceptance contract and instructions from matching pinned [lessons](#lessons-in-build-and-review-calls). It works in the clone, sandboxed.
 3. **Test.** The required files must exist, and every acceptance command must pass, sandboxed and with no network. The console calls this step Tests. With documentation on, the Document step follows: the docs writer, a check that it stayed inside the docs folders, and the docs checks.
-4. **Review.** The read-only reviewer accounts for every changed path, including changes to executable bits. For a declared generated file that matched at the gate, the reviewer gets the rebuild command, both SHA-256 digests and the file mode in place of the file contents. The reviewer reviews source changes as usual and marks the generated file `rebuilt_and_matched`.
+4. **Review.** The read-only reviewer accounts for every changed path, including changes to executable bits. Matching pinned lessons supply checks. Specialist reviewers get checks for the files routed to them. For a declared generated file that matched at the gate, the reviewer gets the rebuild command, both SHA-256 digests and the file mode in place of the file contents. The reviewer reviews source changes as usual and marks the generated file `rebuilt_and_matched`.
 5. **Decide.** The reviewer's findings, not its verdict, decide what happens next.
 6. **Commit.** Only paths the phase may touch, none of them pinned files, are copied into your repository and committed to `build/phase-N`.
 7. **Integrate.** With `git.push` off, the build's branch (the integration branch) is fast-forwarded to the phase commit and the repository is left on it, so the next phase starts from there. With it on, the receipts and then `build/phase-N` are pushed to `git.remote` instead; `git.create_pr` opens a pull request with `gh`, and `git.merge` requests a squash auto-merge for an `auto` phase.
+
+Project history records findings and debate results from completed phases.
+It also records terminal failures and their stop reasons. A wait for a
+checkpoint, a debate decision or an unfinished call does not end the phase.
+If drafting is on, buildctl looks for repeated paid fixes and can
+[draft lessons](#draft-lessons) between completed phases. At the MVP
+checkpoint, it stops for approval first.
 
 ### Documentation {#documentation}
 
