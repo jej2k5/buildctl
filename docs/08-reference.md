@@ -28,6 +28,26 @@ Global flags: `--repo <path>` (must be the repository toplevel), `--dry-run`, an
 | `skills add <folder>` | Copy an installed skill folder, such as `~/.claude/skills/impeccable`, into `skills/<name>/` and record where it came from. `--exclude <glob>` leaves out files too large or machine-specific to commit (repeatable); `--name` renames it. Touches only the working tree. See [Skills](#skills). |
 | `skills status` | Each declared skill, and whether its recorded source has changed since it was copied in. |
 | `skills sync <name>` | Copy a skill in again from its recorded source. Commit and `trust init` to use it. |
+| `lessons list` | List project lessons with history counts and trends. Use `--json` for the counts and flags. See [Lessons](#lessons). |
+| `lessons show <id>` | Show an entry's scope, reviewer check and decision record. |
+| `lessons sync` | Copy matching shared lessons at the configured commit while the build is stopped. |
+| `lessons projects` | Manage the projects that share lessons. |
+| `lessons projects add [--checkout PATH] [--fetch ADDRESS] [--label TEXT]` | Add this project to the shared lesson list. |
+| `lessons projects remove NAME [--checkout PATH]` | Remove the project with this short name from the shared lesson list. |
+| `lessons projects list [--checkout PATH]` | Show the short names and labels in the shared lesson list. |
+| `lessons promote <id>` | Write a project lesson in the shared checkout for review and commit. Use `--checkout PATH` to choose the checkout. |
+| `lessons suggestions` | Show lessons with matching findings in another listed project. Use `--json` for the evidence and decision nonces. |
+| `lessons suggestions decide <id> <answer> --nonce N` | Use `approve` or `decline` with the suggestion's current nonce. Use `--checkout PATH` to choose the checkout. |
+| `lessons status` | Compare the working copy to its pin and the pin to the source's HEAD. |
+| `lessons draft` | Check project history for repeated paid fix rounds and draft pending lessons while the build is stopped. See [Draft lessons](#draft-lessons). |
+| `lessons drafts` | Show drafts waiting for a decision and the evidence for each one. Get the decision nonce with `--json`. |
+| `lessons decide <draft> <answer> --nonce N` | Use `approve` or `decline`. Approved lessons wait for apply. |
+| `lessons pending` | List entries waiting for apply and report whether apply is allowed. |
+| `lessons apply` | Write pending lessons and retirements to the project's working tree while the build is stopped. |
+| `lessons retire <id> --reason TEXT` | Queue a lesson retirement for apply. |
+| `lessons practice` | Use `practice new --title TEXT --body FILE --check TEXT` to write a practice or `practice import FILE` to draft practices from a document. See [Approve drafts and write practices](#approve-lesson-drafts) for scope and shared checkout options. |
+| `lessons history` | Show the phases recorded by each machine for this project, with machine IDs, labels and newest dates. |
+| `lessons backfill` | Record missing phase history from this machine's saved build state. |
 | `bootstrap` | Create the build state. Requires fresh isolation conformance. |
 | `validate` | Check `build.yaml` and list each phase's specialist picks when a roster is configured. |
 | `inspect` | The full read model as one JSON document: state, phases and their specialist picks, trust, isolation, budget, the stop and its meaning, and every action with the conditions that allow or lock it. Read-only. |
@@ -63,11 +83,16 @@ Accepted with no terminal record means the command is still running, or was inte
 | `limits.max_debate_rounds` | Debates one phase may hold. A strategic finding after the last one stops at [REVIEW_BLOCKED](#REVIEW_BLOCKED). |
 | `limits.max_debate_turns` | Turns in one debate when `roles.arbiter.mode` is `debate`, both sides together. Optional; default 6, at least 2. |
 | `limits.max_review_file_bytes` | Largest changed text file the reviewer is shown whole. Optional, defaults to 100000, and must be at least 1000. A larger edit can reach review as a diff within the same limit. Declared generated files that match at the gate are exempt. See [UNREVIEWABLE_DELTA](#UNREVIEWABLE_DELTA). |
+| `limits.max_lesson_chars` | Maximum characters in the lesson section of each discovery, implementer, reviewer or specialist prompt. Optional, defaults to 6000, and accepts a nonnegative whole number. See [Lessons](#lessons). |
 | `limits.max_phase_minutes` | Wall-clock limit for one attempt, before [PHASE_DEADLINE_EXCEEDED](#PHASE_DEADLINE_EXCEEDED). |
 | `limits.max_daily_cost_usd` | The daily budget, in UTC days. |
 | `limits.max_phase_cost_usd` | Optional dollar cap per phase across all attempts. Counts reservations and top-ups. Omit it to run without a phase cost cap. |
 | `limits.max_consecutive_failures` | Stops in a row before [MAX_CONSECUTIVE_FAILURES_EXHAUSTED](#MAX_CONSECUTIVE_FAILURES_EXHAUSTED). |
 | `limits.max_specialists_per_phase` | Maximum number of specialist picks per phase. Defaults to 6. Use 0 to disallow picks. |
+| `lessons.draft.command` | Claude Code CLI path and optional `--model NAME`. Omit `lessons.draft` to leave drafting off. |
+| `lessons.draft.cost_usd` | Dollars reserved per lesson draft against the daily cap. |
+| `lessons.shared.source` | HTTPS or SSH Git address, or a local path relative to the project. |
+| `lessons.shared.commit` | Full 40-character commit SHA for the shared lesson copy. |
 | `operation_cost_usd` | Estimated cost of each paid call (`implementation`, `review`, `remediation`, `debate`, `debate_turn` when the arbiter's mode is `debate`, and `documentation` and `documentation_remediation` when documentation is on), reserved before the call runs. |
 | `operation_cost_usd.review_specialist` | Estimate for one specialist review. Required to run a phase that picks specialists. Buildctl reserves every review in the round before starting any of them. |
 | `operation_cost_usd.review_combine` | Estimate for the combining review. Required to run a phase that picks specialists. Buildctl reserves it with the other review costs. |
@@ -135,6 +160,12 @@ Accepted with no terminal record means the command is still running, or was inte
 | `phases[].acceptance` | Per-phase overrides of any `phase_defaults` key. |
 | `phases[].specialists` | Optional list of picks. Each pick has a roster `name` and a non-empty `reason` for using that specialist in the phase. |
 | `phases[].documentation` | `false` skips the documentation step for that phase, for test-only or tooling changes. Default `true`. |
+
+#### Environment settings
+
+| Variable | What it does |
+|---|---|
+| `BUILDCTL_MACHINE_LABEL` | Optional text label for this machine. Spaces and Unicode are allowed. buildctl removes control characters and applies history redaction, then keeps up to 80 characters in each history entry, including entries pushed to the remote. |
 
 ### Generated files {#generated-files}
 

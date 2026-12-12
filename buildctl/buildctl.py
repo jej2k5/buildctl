@@ -31,12 +31,12 @@ from .supervisor.debate import (OPERATOR_ANSWERS, DebateAdapter, DebateRequiresH
 from .supervisor.evidence import (EvidenceBranch, EvidenceError, EvidenceStore, NO_RECEIPT, RecordIncomplete,
                                   build_manifest, discrepancies, phase_records, prune_records, recording_enabled,
                                   show as evidence_show, unclosed_records, verify as evidence_verify)
-from .supervisor.inspect import audit_events, inspect as inspect_build
+from .supervisor.inspect import audit_events, explain, inspect as inspect_build
 from .supervisor.gates import (GateResult, MechanicalGates, hidden_python_problem, node_tool_problem, uses_product_python,
                                write_gate_result)
 from .supervisor.generated import STOP_CODE as GENERATED_FILE_MISMATCH
 from .supervisor.heartbeat import Heartbeat
-from .supervisor.git import Delta, GitManager, GitSafetyError
+from .supervisor.git import Delta, GitManager, GitSafetyError, path_allowed
 from .supervisor.isolation import (FakeIsolationBackend, IsolationBackend, IsolationContext,
                                    IsolationError, RoleTempError, conformance_record, production_backend,
                                    require_fresh_conformance, verify_backend)
@@ -51,7 +51,11 @@ from .supervisor.implement_brief import OPERATION_PREFIX, brief_names, brief_res
 from .supervisor.combining_review import combine_reviews
 from .supervisor.specialist_review import (ReviewAssignment, accept_reports, assignment_receipts, assignments,
                                            carry_review, read_routing, routing_path, write_routing)
-from .supervisor import documentation, levers, requests, skills
+from .supervisor import documentation, lesson_drafting, levers, project_history, requests, skills
+from .supervisor import ruling_lessons
+from .supervisor.lesson_calls import lesson_calls
+from .supervisor.lesson_layout import draft_settings
+from .supervisor.lesson_pin import require_lesson_pin
 from .supervisor.documentation import DocumenterAdapter
 from .supervisor.operations import PaidOperation
 from .supervisor.safety import digest_file, purge_ephemeral_artifacts, redact
@@ -105,6 +109,7 @@ def record_repository(control_root: Path, repo: Path) -> None:
 class Supervisor:
     evidence: EvidenceStore | None = None
     _heartbeat: Heartbeat | None = None
+    _history_home: Path | None = None
 
     def __init__(self, root: Path, *, dry_run: bool = False, runner: Any = subprocess.run,
                  backend: IsolationBackend | None = None, control_root: Path | None = None,
@@ -112,6 +117,8 @@ class Supervisor:
         self.root = root.resolve()
         self.control_root = (control_root or control_root_for(root)).resolve()
         self.store = StateStore(self.control_root)
+        self._history_home = (self.control_root if control_root or os.environ.get("BUILDCTL_STATE_DIR")
+                              else self.control_root.parent)
         self.trust = TrustStore(self.root, self.control_root, runner)
         self.dry_run = dry_run
         if dry_run or not trusted:
@@ -199,6 +206,7 @@ class Supervisor:
     def resume(self) -> None:
         with self.store.lock():
             state = self.store.load()
+            require_lesson_pin(self.store.directory, getattr(self, "anchor", {}))
             if not levers.can_resume(state):
                 raise RuntimeError(f"can't resume: {levers.status_words(state)}")
             state.status = "idle"
@@ -247,6 +255,8 @@ class Supervisor:
                     # and the build can never leave the wall.
                     state.consecutive_failures = 0
                     grant.consumed = True
+            if state.phase_step != "committed":
+                self._record_stopped_history(state)
             state.status = "idle"
             state.escalation_code = state.escalation_detail = None
             # A retry has to run as a *new* attempt. `_run_phase` stamps the attempt number and
@@ -283,18 +293,7 @@ class Supervisor:
         it yet, so it also takes the current trust anchor; a merge checkpoint keeps the governance
         the phase was built and reviewed under.
         """
-        old = state.pending_approval
-        governance = state.governance_sha or ""
-        if state.phase_step != "committed" and not state.workspace and getattr(self, "anchor", None):
-            state.governance_sha = governance = self.anchor["governance_sha"]
-            state.snapshot_digest = self.anchor["snapshot_digest"]
-        state.pending_approval = ApprovalRequirement(
-            old.checkpoint, old.phase, state.phase_attempts.get(str(old.phase), old.phase_attempt),
-            self.git.tree_hash(), governance, state.generation, secrets.token_hex(16))
-        state.escalation_code, state.status = "CHECKPOINT_REQUIRED", "human_escalation"
-        state.escalation_detail = old.checkpoint
-        self.store.event(state, "checkpoint_reissued", checkpoint=old.checkpoint, phase=old.phase,
-                         previous_tree=old.tree_hash, tree=state.pending_approval.tree_hash)
+        levers.reissue_checkpoint(self.store, state, self.git.tree_hash(), getattr(self, "anchor", None))
 
     def reject(self, number: int, reason: str = "") -> None:
         """Discard a committed phase that has not been integrated, and let a fresh attempt redo it.
@@ -333,6 +332,7 @@ class Supervisor:
             archived = f"build/phase-{number}-rejected-{attempt}"
             if commit:
                 self.git._git("branch", "-m", branch, archived)
+            self._record_stopped_history(state)
             state.pending_approval = None
             state.pending_debate = None
             state.current_phase, state.phase_step, state.workspace, state.active_branch = None, "pending", None, None
@@ -449,7 +449,8 @@ class Supervisor:
                 raise RuntimeError("this decision's nonce doesn't match the waiting debate; reload and decide again")
             if not levers.decision_is_current(state):
                 raise RuntimeError("this decision is stale: the build changed after the debate stopped; reload and decide again")
-            text = redact(text, limit=4000)
+            history_note = text
+            text = redact(text, limit=len(text))[:4000]
             operator_result(answer, text, [])  # refuses an unknown answer, or "own" with no text
             if pending.interactive:
                 # Answer the request the way an outside arbiter would: write its result file. The
@@ -468,11 +469,22 @@ class Supervisor:
                 state.pending_debate = None
             else:
                 pending.answer, pending.text = answer, text
+            project_history.capture_debate(state.phase_history, pending.debate, operator_answer=answer,
+                                           operator_note=history_note)
             state.status = "idle"
             state.escalation_code = state.escalation_detail = None
             # The wait was yours, not the phase's: the attempt resumes with its full time.
             state.deadline_at = self._phase_deadline()
+            if not pending.interactive:
+                findings = [item for item in state.findings.values() if item.get("id") in pending.finding_ids]
+            project_history.capture_dismissals(state.phase_history, operator_result(answer, text, findings), findings)
             self.store.event(state, "debate_decided", phase=pending.phase, debate=pending.debate, answer=answer)
+            try:
+                ruling_lessons.queue(self, state, pending, answer, text, findings)
+            except Exception as exc:
+                print("Could not save the ruling lesson. The debate decision was recorded.", file=sys.stderr)
+                self.store.event(state, "ruling_lesson_failed", phase=pending.phase, debate=pending.debate,
+                                 error_type=type(exc).__name__)
 
     def _gate_commands(self) -> list:
         commands = [argv for phase in self.phases for argv in phase.commands]
@@ -491,7 +503,9 @@ class Supervisor:
             raise RuntimeError("dry-run does not execute phases")
         with self.store.lock():
             state = self.store.load()
+            require_lesson_pin(self.store.directory, getattr(self, "anchor", {}))
             if self.store.recover_stale_run(state):
+                self._record_terminal_history(state)
                 raise HumanEscalation(state.escalation_code or "STALE_RUN")
             if state.status in levers.UNRUNNABLE_STATUSES:
                 raise RuntimeError(f"can't run: {levers.status_words(state)}")
@@ -534,6 +548,7 @@ class Supervisor:
                                       "attempt": state.phase_attempts.get(str(state.current_phase)),
                                       "code": state.escalation_code, "detail": state.escalation_detail}
             self.store.event(state, "phase_failed", code=state.escalation_code)
+            self._record_terminal_history(state)
             raise
 
     def _heartbeat_step(self, phase: int, step: str) -> None:
@@ -555,6 +570,7 @@ class Supervisor:
         if state.current_phase != phase.number:
             state.current_phase, state.phase_step = phase.number, "pending"
             state.phase_attempts[key] = state.phase_attempts.get(key, 0) + 1
+            state.phase_history = {"started_at": now()}
             state.base_sha = self.git.current_sha()
             # Bind the attempt to the trust anchor it actually runs under. Set only at bootstrap,
             # these named the setup-time commit on every later checkpoint, review and receipt
@@ -618,7 +634,15 @@ class Supervisor:
         context = IsolationContext("implementer", workspace, self.control_root, self.root)
         role_runner = RoleRunner(self.config, self.backend, context, self.runner, self.evidence,
                                  usage=getattr(self, "usage", None))
+        role_runner.lesson_attempt = state.phase_attempts[key]
         codex, claude = CodexAdapter(role_runner, self.snapshot), ClaudeAdapter(role_runner, self.snapshot)
+
+        def changed_paths():
+            current = self.git.manifest(workspace)
+            return (path for path in baseline.keys() | current.keys()
+                    if baseline.get(path) != current.get(path) and path_allowed(path, phase.allowed_paths))
+
+        codex.changed_paths = changed_paths
         debate = DebateAdapter(role_runner, self.snapshot, self.config)
         documenter = DocumenterAdapter(role_runner, self.snapshot)
         paths = self._paths(phase)
@@ -785,6 +809,7 @@ class Supervisor:
                 if formats >= self.config["limits"]["max_review_format_attempts"]:
                     self._ceiling_reached(state, phase, "REVIEW_FORMAT_ATTEMPTS_EXHAUSTED", str(exc))
                 continue
+            project_history.capture_findings(state.phase_history, review, after_fix_round=False)
             findings = list(state.findings.values())
             budget_available, approvals_valid = self._advance_preconditions(state, phase)
             # A debate cut short (a turn reconciled after a crash) is resumed, not counted as spent.
@@ -838,12 +863,15 @@ class Supervisor:
                 # register buries the question among resolved and superseded entries, and
                 # would make the resulting ADR claim to decide findings it never considered.
                 strategic = strategic_findings(findings)
+                project_history.capture_debate(state.phase_history, debate_attempt)
                 if debate_mode(self.config):
                     result = self._run_debate(state, phase, role_runner, strategic, evidence, debate_attempt, debate_path)
                 else:
                     result = self._agent_operation(state, phase, f"debate-{debate_attempt}", PaidOperation.DEBATE, debate_path,
                                                    lambda timeout, dp=debate_path: debate.run(phase, strategic, evidence, dp, timeout))
                 validate_debate_result(result)
+                project_history.capture_debate(state.phase_history, debate_attempt, result=result.get("decision"))
+                project_history.capture_dismissals(state.phase_history, result, strategic)
                 if result["status"] != "agreement":
                     self._escalate(state, "DEBATE_UNRESOLVED", result["status"])
                 write_adr(paths["adr_proposal"], {"title": f"Phase {phase.number} decision", "debate_id": f"phase-{phase.number}",
@@ -900,6 +928,7 @@ class Supervisor:
         counting toward the consecutive-failure ceiling: resolve the prerequisite, then `retry`.
         `failed` is the implementer saying the attempt went wrong, and counts like any failure.
         """
+        state.phase_history["summary"] = result.get("summary")
         status = result.get("status")
         if status == "complete":
             return result
@@ -959,17 +988,91 @@ class Supervisor:
             self._escalate(state, "AGENT_RECORD_INCOMPLETE", f"the receipt could not be sealed: {exc}")
         self.store.event(state, "evidence_sealed", phase=phase.number, code_commit=code_commit, manifest_sha256=sha)
 
+    def _phase_history_record(self, state: BuildState, number: int, stop: dict | None = None):
+        attempt = state.phase_attempts.get(str(number))
+        if self._history_home is None or not attempt:
+            return None
+        machine = project_history.machine_identity(self._history_home)
+        project, secret_values = project_history.project_identity(self.git)
+        secret_values.extend(self._history_credentials())
+        label = os.environ.get("BUILDCTL_MACHINE_LABEL")
+        entry = project_history.make_entry(project, machine, label, number, attempt,
+                                           state.phase_history, stop, secret_values,
+                                           calls=lesson_calls(self.control_root, number, attempt))
+        ref = project_history.HistoryRef(self.root, self.runner, machine)
+        return ref, entry, self.control_root / "tmp"
+
+    def _history_credentials(self) -> list[str]:
+        return [os.environ[name] for role in self.config.get("roles", {}).values()
+                for name in role.get("credential_env", []) if os.environ.get(name)]
+
+    def _record_terminal_history(self, state: BuildState) -> None:
+        if state.phase_step == "committed" or levers.unknown_operations(state):
+            return
+        if state.escalation_code in {
+            "CHECKPOINT_REQUIRED", "DEBATE_REQUIRES_HUMAN", "DEBATE_AWAITING_DECISION",
+            "OPERATION_TIMEOUT_UNKNOWN", "UNKNOWN_EXTERNAL_OPERATION", "STALE_RUN_UNKNOWN_OPERATION",
+        }:
+            return
+        self._record_stopped_history(state)
+
+    def _record_stopped_history(self, state: BuildState) -> None:
+        if state.current_phase is None:
+            return
+        checkpoint = state.pending_approval.checkpoint if state.pending_approval else None
+        self._write_phase_history(state, state.current_phase, explain(state.escalation_code, checkpoint))
+
+    def _write_phase_history(self, state: BuildState, number: int, stop: dict | None = None,
+                             *, push_receipts: bool = False) -> None:
+        try:
+            history = self._phase_history_record(state, number, stop)
+            if history:
+                ref, entry, scratch = history
+                if push_receipts:
+                    remote = self.config["git"]["remote"]
+                    try:
+                        ref.sync(remote)
+                    finally:
+                        ref.append(entry, scratch)
+                    ref.push(remote)
+                else:
+                    ref.append(entry, scratch)
+        except Exception as exc:
+            self.store.event(state, "history_write_failed", phase=number,
+                             detail=project_history.history_error_detail(exc, self._history_credentials()))
+
     def _finish_phase(self, state: BuildState, phase: Phase, branch: str) -> None:
         self._heartbeat_step(phase.number, "publish")
-        publication = self.git.publish(phase)
+        if self._history_home is not None and state.phase_attempts.get(str(phase.number)):
+            push_receipts = self.git.pushes_receipts()
+            publication = self.git.publish(phase, atomic_receipts=push_receipts)
+            self._write_phase_history(state, phase.number, push_receipts=push_receipts)
+        else:
+            publication = self.git.publish(phase)
         if phase.number not in state.completed_phases:
             state.completed_phases.append(phase.number)
             state.last_failure = None
+        workspace = Path(state.workspace) if state.workspace else None
         state.current_phase, state.workspace, state.active_branch, state.phase_step = None, None, None, "pending"
         state.consecutive_failures = 0
         self.store.event(state, "phase_completed", phase=phase.number, branch=branch, publication=publication)
         if phase.number == self.config["checkpoints"]["mvp_completion"]:
             self._require_approval(state, phase, "mvp_completion")
+            return
+        try:
+            lesson_drafting.draft_pending(self, state, workspace)
+        except Exception as exc:
+            self.store.event(state, "lesson_drafting_failed", phase=phase.number,
+                             code="LESSON_DRAFT_CALL_FAILED", error_type=type(exc).__name__)
+            print("Could not draft lessons. See the build audit log.", file=sys.stderr)
+
+    def draft_lessons(self) -> int:
+        with self.store.lock_when_stopped() as state:
+            if self.dry_run or draft_settings(self.config) is None:
+                return 0
+            require_fresh_conformance(self.control_root, self.backend, self.anchor["snapshot_digest"])
+            workspace = Path(state.workspace) if state.workspace else None
+            return lesson_drafting.draft_pending(self, state, workspace, retry=True)
 
     def _implementer_briefs(self, state: BuildState, phase: Phase, runner: RoleRunner,
                             directory: Path) -> tuple[dict[str, Any], ...]:
@@ -1019,6 +1122,7 @@ class Supervisor:
                                        assignment=f"specialist:{name}")
             brief_runner = RoleRunner(self.config, self.backend, context, self.runner, record,
                                       usage=getattr(self, "usage", None))
+            brief_runner.lesson_attempt = attempt
             operation = self._start_agent_operation(state, phase, operation_id, kind, paid, output,
                                                     "implementer", context.workspace)
             briefs[name] = self._finish_agent_operation(
@@ -1095,6 +1199,7 @@ class Supervisor:
                                            assignment=call.evidence["review_assignment"])
                 review_runner = RoleRunner(self.config, self.backend, context, self.runner, record,
                                            usage=getattr(self, "usage", None))
+                review_runner.lesson_attempt = attempt
                 adapter = ClaudeAdapter(review_runner, self.snapshot)
                 operation = self._start_agent_operation(state, phase, operation_id, call.kind, call.paid_operation,
                                                         call.output, "reviewer", call.workspace)
@@ -1187,6 +1292,8 @@ class Supervisor:
         operation = Operation(operation_id, kind, phase.number, status="started", output_path=str(output),
                               untrusted_output_path=str(operation_output_path(workspace, output)), started_at=now())
         state.operations[operation_id] = operation
+        if paid_operation in {PaidOperation.REMEDIATION, PaidOperation.DOCUMENTATION_REMEDIATION}:
+            project_history.mark_fix_round(state.phase_history)
         self.store.event(state, "operation_started", operation=operation_id,
                          paid_operation=paid_operation.value, role=role_name,
                          network_allowed=self.config["roles"][role_name]["network"])
@@ -1417,6 +1524,7 @@ class Supervisor:
                                                           secrets.token_hex(16))
         state.escalation_detail = redact(detail, limit=500)
         self.store.event(state, "human_escalation", code=code)
+        self._record_terminal_history(state)
         raise HumanEscalation(code)
 
     def _metadata(self, state: BuildState) -> dict[str, str]:
@@ -1620,9 +1728,11 @@ class Supervisor:
 
             value = self._agent_operation(state, phase, f"debate-{number}-turn-{turn}", PaidOperation.DEBATE_TURN,
                                           output, speak, role=side)
+            project_history.capture_debate(state.phase_history, number, **{side: value["argument"]})
             transcript.append(transcript_entry(turn, side, value))
             if value["accept"] is not None and previous is not None:
                 result = previous["proposal"]
+                project_history.capture_debate(state.phase_history, number, result=result.get("decision"))
                 result_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
                 self.store.event(state, "debate_outcome", phase=phase.number, debate=number, turns=turn,
                                  decided_by="agents", outcome=debate_outcome(result, "agents"))
@@ -1634,6 +1744,7 @@ class Supervisor:
                 evidence["digest"], state.base_sha or "", state.governance_sha or "", state.generation,
                 secrets.token_hex(16))
         state.pending_debate.state_generation = state.generation
+        project_history.capture_debate(state.phase_history, number, result="The agents did not agree.")
         self._escalate(state, "DEBATE_AWAITING_DECISION", f"phase {phase.number}, debate {number}: {limit} turns "
                        "and no agreement")
         raise AssertionError("unreachable")
@@ -1662,6 +1773,9 @@ class Supervisor:
             return phase_result
         findings = [entry for entry in state.findings.values() if entry.get("id") in pending.finding_ids]
         result = operator_result(pending.answer, pending.text, strategic_findings(findings) or findings)
+        project_history.capture_debate(state.phase_history, pending.debate, result=result["decision"],
+                                       operator_answer=pending.answer)
+        project_history.capture_dismissals(state.phase_history, result, findings)
         decision_path = paths["debate"].with_name(f"DEBATE_DECISION-{pending.debate}.json")
         decision_path.write_text(json.dumps({"answer": pending.answer, "text": pending.text, "result": result},
                                             indent=2, sort_keys=True) + "\n")
@@ -1710,6 +1824,7 @@ class Supervisor:
         result = json.loads(result_path.read_text()); validate_debate_result(result)
         if result["status"] != "agreement":
             self._escalate(state, "DEBATE_UNRESOLVED", result["status"])
+        project_history.capture_dismissals(state.phase_history, result, request["findings"])
         paths["adr_proposal"].parent.mkdir(parents=True, exist_ok=True)
         decided_by = "operator" if result["human_decisions"][:1] and result["human_decisions"][0] in OPERATOR_ANSWERS else "agents"
         write_adr(paths["adr_proposal"], {"title": f"Phase {phase.number} decision", "decided_by": decided_by,
@@ -1722,6 +1837,8 @@ class Supervisor:
                           if item.kind.startswith("debate-") and item.phase == phase.number
                           and item.output_path == str(result_path)), None)
         if operation:
+            number = int(operation.kind.removeprefix("debate-"))
+            project_history.capture_debate(state.phase_history, number, result=result.get("decision"))
             operation.status, operation.output_digest, operation.completed_at = "completed", digest_file(result_path), now()
             self.store.event(state, "interactive_debate_consumed", operation=operation.id,
                              evidence_digest=request["evidence_digest"])
@@ -1742,6 +1859,26 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--request-id", help="caller request identity for a command that changes state: "
                                              "recorded before it acts, never run twice")
     commands = result.add_subparsers(dest="command", required=True)
+    from .supervisor.lesson_approval import add_approval_commands
+    from .supervisor.lesson_projects import add_project_commands
+    from .supervisor.lesson_promotion import add_promotion_commands
+
+    lessons = commands.add_parser("lessons", help="manage lessons and project build history")
+    lesson_commands = lessons.add_subparsers(dest="lesson_command", required=True)
+    lesson_list = lesson_commands.add_parser("list", help="list the lessons in a folder")
+    lesson_list.add_argument("--json", action="store_true", help="write lesson measurements as JSON")
+    lesson_show = lesson_commands.add_parser("show", help="show a lesson by id")
+    lesson_show.add_argument("id")
+    for command in (lesson_list, lesson_show):
+        command.add_argument("--repo", dest="lessons_folder", help="read this lessons folder directly")
+    add_approval_commands(lesson_commands)
+    add_project_commands(lesson_commands)
+    add_promotion_commands(lesson_commands)
+    lesson_commands.add_parser("draft", help="draft lessons from repeated paid fix rounds")
+    lesson_commands.add_parser("history", help="show this project's build history by machine")
+    lesson_commands.add_parser("backfill", help="record missing build history from this machine's state")
+    lesson_commands.add_parser("sync", help="copy shared lessons at the configured commit")
+    lesson_commands.add_parser("status", help="check the shared lesson copy and source")
     bootstrap = commands.add_parser("bootstrap")
     commands.add_parser("start")
     run = commands.add_parser("run"); run.add_argument("--until")
@@ -1876,6 +2013,71 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
 
     try:
+        if args.command == "lessons":
+            from .supervisor.lesson_approval import COMMANDS, approval_command
+            from .supervisor.lesson_cli import lessons_command
+
+            if args.request_id is not None:
+                raise ValueError("--request-id applies only to commands that change build state")
+            if args.lesson_command == "projects":
+                from .supervisor.lesson_projects import projects_command
+
+                return projects_command(args, resolve_repository(args.repo))
+            if args.lesson_command in {"promote", "suggestions"}:
+                from .supervisor.lesson_promotion import promotion_command
+
+                return promotion_command(args, resolve_repository, control_root_for)
+            if args.lesson_command == "practice" and args.practice_command == "import":
+                from .supervisor.practice_import import import_command
+
+                return import_command(args, resolve_repository, control_root_for, Supervisor)
+            if args.lesson_command == "draft":
+                root = resolve_repository(args.repo)
+                control_root = control_root_for(root)
+                trust = TrustStore(root, control_root)
+                if not trust.anchor_path.exists():
+                    config = load_config(root / "build.yaml")
+                    if draft_settings(config) is None:
+                        print("Lesson drafting is off.")
+                        return 0
+                supervisor = Supervisor(root, control_root=control_root, dry_run=args.dry_run)
+                if draft_settings(supervisor.config) is None:
+                    print("Lesson drafting is off.")
+                    return 0
+                if args.dry_run:
+                    print("Dry run. No lesson drafts were requested.")
+                    return 0
+                count = supervisor.draft_lessons()
+                print(f"Saved {count} lesson draft(s) in {control_root / 'lessons'}.")
+                return 0
+            if args.lesson_command in {"sync", "status"}:
+                from .supervisor.shared_lessons import show_shared_status, sync_shared
+
+                root = resolve_repository(args.repo)
+                if args.lesson_command == "sync":
+                    sync_shared(root, control_root_for(root), dry_run=args.dry_run)
+                else:
+                    show_shared_status(root)
+                return 0
+            if args.lesson_command in {"history", "backfill"}:
+                root = resolve_repository(args.repo)
+                control_root = control_root_for(root)
+                config_path = root / "build.yaml"
+                config = load_config(config_path) if config_path.is_file() else {}
+                git = GitManager(root, config)
+                if args.lesson_command == "history":
+                    from .supervisor.history_read import show_history
+
+                    show_history(git)
+                else:
+                    from .supervisor.history_backfill import backfill
+
+                    count = backfill(git, control_root, config)
+                    print(f"Recorded build history for {count} phase(s)." if count else "No missing build history.")
+                return 0
+            if args.lesson_command in COMMANDS:
+                return approval_command(args, resolve_repository, control_root_for)
+            return lessons_command(args, resolve_repository)
         root = resolve_repository(args.repo)
         control_root = control_root_for(root)
         if args.request_id is not None:
@@ -1940,15 +2142,21 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
     if args.command == "trust":
         trust = TrustStore(root, control_root)
         if args.trust_command == "init":
-            print(json.dumps(trust.initialize(args.to, args.confirm), indent=2))
-            record_repository(control_root, root)
             store = StateStore(control_root)
-            pending = store.load().pending_approval if store.path.exists() else None
-            if pending:
-                # Seams 1 and 7: a re-trust while a checkpoint waits used to wedge it.
-                print(f"buildctl: warning: {pending.checkpoint} for phase {pending.phase} is waiting for approval. "
-                      "If this commit changed the repository, run `buildctl retry` to reissue it, then approve; "
-                      "for a merge checkpoint whose phase should not land, `buildctl reject`.", file=sys.stderr)
+            with store.lock(record_owner=False):
+                state = store.load()
+                previous = trust.previous_anchor()
+                anchor = trust.initialize(args.to, args.confirm)
+                print(json.dumps(anchor, indent=2))
+                record_repository(control_root, root)
+                pending = state.pending_approval
+                if pending and trust.lesson_checkpoint_pin(previous, anchor, pending.tree_hash):
+                    levers.reissue_checkpoint(store, state, trust.commit_tree(args.to), anchor)
+                    print(f"Approve the updated checkpoint for phase {pending.phase} to continue.", file=sys.stderr)
+                elif pending:
+                    print(f"buildctl: warning: {pending.checkpoint} for phase {pending.phase} is waiting for approval. "
+                          "If this commit changed the repository, run `buildctl retry` to reissue it, then approve; "
+                          "for a merge checkpoint whose phase should not land, `buildctl reject`.", file=sys.stderr)
         else: print(json.dumps(trust.load(), indent=2))
         return 0
     if args.command == "validate":
@@ -2009,6 +2217,8 @@ def dispatch(args: argparse.Namespace, root: Path, control_root: Path) -> int:
             print(json.dumps({"status": "AUTHENTICATION_REQUIRED", "provider": exc.provider,
                               "remediation": exc.command}, indent=2, sort_keys=True))
             return 2
+    if args.command in {"start", "run", "phase", "resume"}:
+        require_lesson_pin(control_root, TrustStore(root, control_root).previous_anchor())
     supervisor = Supervisor(root, dry_run=args.dry_run)
     if args.command == "isolation":
         print(json.dumps(supervisor.verify_isolation(), indent=2, sort_keys=True)); return 0

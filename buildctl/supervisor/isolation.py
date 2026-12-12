@@ -50,6 +50,7 @@ class IsolationContext:
     source_workspace: Path | None = None
     temp_dir: Path | None = None
     peer_workspaces: tuple[Path, ...] = ()
+    empty_workspace: bool = False
 
     def canonical(self) -> "IsolationContext":
         return IsolationContext(self.role, self.workspace.resolve(), self.control_root.resolve(),
@@ -60,7 +61,7 @@ class IsolationContext:
                                 self.host_session, self.loopback,
                                 self.source_workspace.resolve() if self.source_workspace else None,
                                 self.temp_dir.resolve() if self.temp_dir else None,
-                                tuple(path.resolve() for path in self.peer_workspaces))
+                                tuple(path.resolve() for path in self.peer_workspaces), self.empty_workspace)
 
 
 def _other_workspaces(context: IsolationContext) -> tuple[Path, ...]:
@@ -79,7 +80,7 @@ def role_temp_dir(context: IsolationContext, *, phase_workspace: Path | None = N
     except (OSError, RuntimeError, ValueError) as exc:
         raise RoleTempError(f"Cannot resolve the {context.role} temporary location {parent}.") from exc
     protected = (context.workspace, context.source_workspace, phase_workspace,
-                 context.authoritative_repo, context.control_root)
+                 context.authoritative_repo, context.control_root, *context.peer_workspaces)
     if any(root is not None and parent.is_relative_to(root.resolve()) for root in protected):
         raise RoleTempError(f"Cannot use {parent} for the {context.role} temporary folder. "
                             "Choose a temporary location outside the protected folders.")
@@ -106,6 +107,14 @@ def _check_temp_home(context: IsolationContext) -> None:
     if context.temp_dir and context.host_home and context.temp_dir.is_relative_to(context.host_home):
         raise RoleTempError(f"Cannot use {context.temp_dir} for the {context.role} temporary folder. "
                             "Choose a temporary location outside the host home.")
+
+
+def _check_empty_workspace(context: IsolationContext) -> None:
+    if context.empty_workspace and (
+        not context.read_only_workspace or not context.workspace.is_dir() or any(context.workspace.iterdir())
+    ):
+        raise IsolationError("lesson drafting requires an empty read-only workspace")
+
 
 
 class IsolationBackend:
@@ -161,6 +170,7 @@ class MacOSSandboxBackend(IsolationBackend):
             raise IsolationError("macOS sandbox backend is unavailable")
         context = context.canonical()
         _check_temp_home(context)
+        _check_empty_workspace(context)
         if context.host_home is None or context.output_dir is None:
             raise IsolationError("host-session isolation requires a host home and an output directory")
         def literal(path: Path) -> str:
@@ -201,6 +211,7 @@ class MacOSSandboxBackend(IsolationBackend):
             return self.host_session_command(argv, context)
         context = context.canonical()
         _check_temp_home(context)
+        _check_empty_workspace(context)
         def literal(path: Path) -> str:
             return json.dumps(str(path))
         readable = [Path("/System"), Path("/usr"), Path("/bin"), Path("/sbin"),
@@ -393,8 +404,12 @@ class LinuxBubblewrapBackend(IsolationBackend):
             raise IsolationError("host-session isolation is not supported on Linux")
         context = context.canonical()
         _check_temp_home(context)
+        _check_empty_workspace(context)
         git_dir = context.workspace / ".git"
-        for required in (context.control_root, context.authoritative_repo, git_dir):
+        required_paths = (context.control_root, context.authoritative_repo)
+        if not context.empty_workspace:
+            required_paths += (git_dir,)
+        for required in required_paths:
             # A deny over a missing path would let the sandbox create it.
             if not required.exists():
                 raise IsolationError(f"isolation requires {required} to exist")
@@ -420,7 +435,8 @@ class LinuxBubblewrapBackend(IsolationBackend):
         deny(context.authoritative_repo)
         for path in _other_workspaces(context):
             deny(path)
-        args.extend(("--ro-bind", str(git_dir), str(git_dir)))
+        if not context.empty_workspace:
+            args.extend(("--ro-bind", str(git_dir), str(git_dir)))
         if context.host_home and context.host_home.exists():
             deny(context.host_home)
         if context.network_allowed:

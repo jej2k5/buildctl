@@ -222,6 +222,7 @@ class Server:
             guide += "\n## Specialist brief templates\n\n" + "\n".join(
                 templates.joinpath(f"{name}.md").read_text(encoding="utf-8")
                 for name in ("frontend", "data", "security", "tests"))
+            guide += self.session.state().lessons.get("text", "")
             return self._result(ident, {"description": "How to run a discovery interview",
                                         "messages": [{"role": "user", "content": {"type": "text", "text": guide}}]})
         return self._error(ident, METHOD_NOT_FOUND, f"unknown method: {method}")

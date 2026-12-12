@@ -11,10 +11,11 @@ state that has since moved is refused by the kernel.
 """
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 from .budget import PHASE_COST_LIMIT
-from .state import BuildState
+from .state import ApprovalRequirement, BuildState, StateStore
 
 # A lever keeps its number whatever state the build is in, like a lever in a signal-box frame.
 # Start and its stale-run form share a lever; so do the two forms of retry.
@@ -108,6 +109,22 @@ def checkpoint_is_stale(state: BuildState, tree_hash: str | None) -> bool:
     generation did (another command saved state while it waited). `retry` reissues it."""
     return bool(state.pending_approval) and (not approval_scope_holds(state, tree_hash)
                                              or not approval_is_current(state))
+
+
+def reissue_checkpoint(store: StateStore, state: BuildState, tree_hash: str,
+                       anchor: dict[str, Any] | None) -> None:
+        old = state.pending_approval
+        governance = state.governance_sha or ""
+        if state.phase_step != "committed" and not state.workspace and anchor:
+            state.governance_sha = governance = anchor["governance_sha"]
+            state.snapshot_digest = anchor["snapshot_digest"]
+        state.pending_approval = ApprovalRequirement(
+            old.checkpoint, old.phase, state.phase_attempts.get(str(old.phase), old.phase_attempt),
+            tree_hash, governance, state.generation, secrets.token_hex(16))
+        state.escalation_code, state.status = "CHECKPOINT_REQUIRED", "human_escalation"
+        state.escalation_detail = old.checkpoint
+        store.event(state, "checkpoint_reissued", checkpoint=old.checkpoint, phase=old.phase,
+                         previous_tree=old.tree_hash, tree=state.pending_approval.tree_hash)
 
 
 def can_reject(state: BuildState) -> bool:

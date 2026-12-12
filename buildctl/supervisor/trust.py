@@ -9,7 +9,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from .governance import GOVERNANCE_PATHS, is_governance_path
+from .governance import LESSONS_PREFIX, is_governance_path
+from .lesson_layout import LESSONS_DIR, draft_settings, read_project_lessons
+from .lesson_pin import lesson_change_marker
 from .skills import governed_prefixes
 from .kernel import kernel_identity
 from .phases import ConfigurationError, SPECIALIST_BRIEF_DIRECTORY, load_config_text
@@ -46,6 +48,52 @@ class TrustStore:
         data = result.stdout
         return data if isinstance(data, bytes) else data.encode()
 
+    def previous_anchor(self) -> dict[str, Any]:
+        try:
+            anchor = json.loads(self.anchor_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return anchor if isinstance(anchor, dict) else {}
+
+    def commit_tree(self, sha: str) -> str:
+        return self._git("rev-parse", f"{sha}^{{tree}}").stdout.strip()
+
+    def _changed_paths(self, old: str, new: str, *paths: str) -> set[str] | None:
+        result = self._git("diff", "--name-only", "--no-renames", "-z", old, new, "--", *paths, check=False)
+        if result.returncode:
+            return None
+        return set(result.stdout.split("\0")) - {""}
+
+    def _acknowledge_lessons(self, anchor: dict[str, Any]) -> None:
+        marker = lesson_change_marker(self.root)
+        if marker is None:
+            return
+        previous = self.previous_anchor()
+        sha = anchor["governance_sha"]
+        old_sha = previous.get("governance_sha")
+        if sha != self._git("rev-parse", "HEAD").stdout.strip():
+            return
+        if self._git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", LESSONS_DIR).stdout:
+            return
+        if (previous.get("lesson_change_marker") == marker or not old_sha
+                or self._changed_paths(old_sha, sha, LESSONS_DIR)):
+            anchor["lesson_change_marker"] = marker
+
+    def lesson_checkpoint_pin(self, previous: dict[str, Any], anchor: dict[str, Any], tree: str) -> bool:
+        if not anchor.get("lesson_change_marker") or not previous.get("governance_sha"):
+            return False
+        if any(previous.get(key) != anchor[key] for key in ("executables", "kernel")):
+            return False
+        sha = anchor["governance_sha"]
+        pinned_changes = self._changed_paths(previous["governance_sha"], sha)
+        if pinned_changes is None:
+            return False
+        governed = previous["manifest"].keys() | anchor["manifest"].keys()
+        if any(not path.startswith(LESSONS_PREFIX) for path in pinned_changes & governed):
+            return False
+        checkpoint_changes = self._changed_paths(tree, sha)
+        return bool(checkpoint_changes) and all(path.startswith(LESSONS_PREFIX) for path in checkpoint_changes)
+
     def initialize(self, sha: str, confirmation: str) -> dict[str, Any]:
         if not re.fullmatch(r"[0-9a-f]{40}", sha) or confirmation != sha:
             raise TrustError("trust initialization requires typed confirmation of a full 40-character SHA")
@@ -77,11 +125,14 @@ class TrustStore:
             if isinstance(entry, dict) and isinstance(entry.get("brief"), str)
             and entry["brief"].startswith(SPECIALIST_BRIEF_DIRECTORY)
         } if isinstance(roster, dict) else set()
-        if brief_paths:
+        lesson_files = {path for path in governed if path == LESSONS_DIR or path.startswith(LESSONS_PREFIX)}
+        if brief_paths or lesson_files:
             for record in self._git("ls-tree", "-r", "-z", sha).stdout.split("\0"):
                 meta, _, path = record.partition("\t")
                 if path in brief_paths and meta.split()[0] not in {"100644", "100755"}:
                     raise ConfigurationError(f"specialist brief must be a regular file ({path})")
+                if path in lesson_files and meta.split()[0] not in {"100644", "100755"}:
+                    raise ConfigurationError(f"lesson file must be a regular file ({path})")
         modes = {}
         if skill_prefixes:
             for line in self._git("ls-tree", "-r", sha).stdout.splitlines():
@@ -98,8 +149,8 @@ class TrustStore:
             manifest: dict[str, str] = {}
 
             for governed_path in governed:
-                if governed_path in brief_paths or governed_path.startswith(skill_prefixes):
-                    # Preserve the exact bytes of skill files and specialist briefs.
+                if governed_path in brief_paths or governed_path in lesson_files or governed_path.startswith(skill_prefixes):
+                    # Preserve the exact bytes of skills, specialist briefs and lessons.
                     content = self._blob(sha, governed_path)
                 else:
                     content = self._git("show", f"{sha}:{governed_path}").stdout.encode()
@@ -111,6 +162,7 @@ class TrustStore:
 
             digest = sha256_bytes(json.dumps(manifest, sort_keys=True).encode())
             config = load_config_text((staging / "build.yaml").read_text(), staging)
+            read_project_lessons(staging / LESSONS_DIR, optional=True)
             # The snapshot holds only governed files. Check output directories against the
             # pinned commit, which may differ from the working tree.
             for entry in config["generated"]:
@@ -119,11 +171,13 @@ class TrustStore:
                     raise ConfigurationError(f"generated path must name a file ({path})")
 
             executables: dict[str, dict[str, str]] = {}
-            for role, role_config in config["roles"].items():
-                if role_config.get("mode") in {"interactive", "debate"}:
-                    continue
-
-                requested = role_config["command"][0]
+            commands = {role: settings["command"] for role, settings in config["roles"].items()
+                        if settings.get("mode") not in {"interactive", "debate"}}
+            draft = draft_settings(config)
+            if draft is not None:
+                commands["lesson_draft"] = draft["command"]
+            for role, command in commands.items():
+                requested = command[0]
                 resolved_executable = (
                     shutil.which(requested)
                     if not Path(requested).is_absolute()
@@ -147,6 +201,8 @@ class TrustStore:
                 "executables": executables,
                 "kernel": kernel_identity(),
             }
+
+            self._acknowledge_lessons(anchor)
 
             previous_snapshot = self.root / ".snapshot-previous"
             if previous_snapshot.exists():

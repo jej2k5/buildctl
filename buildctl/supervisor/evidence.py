@@ -357,7 +357,7 @@ class EvidenceStore:
         return directory / f"{safe}.{run}.jsonl"
 
     def open(self, role: str, command: list[str], binary: str, prompt: str, workspace: Path,
-             skills: list[dict[str, Any]] | None = None) -> AgentRecord:
+             skills: list[dict[str, Any]] | None = None, *, lessons: dict | None = None) -> AgentRecord:
         if self.operation is None:
             raise RecordIncomplete("recording is on but no operation was named")
         operation, phase, attempt = self.operation
@@ -369,6 +369,7 @@ class EvidenceStore:
                 "prompt_sha256": digest(prompt.encode()), "command": command,
                 "workspace": str(workspace.resolve()), "started_at": now(),
                 **({"assignment": self.assignment} if self.assignment is not None else {}),
+                **({"lessons": lessons} if lessons is not None else {}),
                 # The pinned skills this call was offered, each with a digest of its files.
                 **({"skills": skills} if skills else {})})
             cleaned = redact(prompt, limit=len(prompt))
@@ -721,6 +722,7 @@ def build_manifest(control_root: Path, config: dict[str, Any], *, phase: int, co
             "ledger_usd": charged.get(header.get("operation")), "actions": actions,
             "reported_usage": reported_usage(adapter.name, adapter.usage),
             **({"assignment": header["assignment"]} if "assignment" in header else {}),
+            **({"lessons": header["lessons"]} if "lessons" in header else {}),
             **({"skills": header["skills"]} if header.get("skills") else {})})
     interactive = config.get("roles", {}).get("arbiter", {}).get("mode") == "interactive"
     return {"schema_version": MANIFEST_SCHEMA, "phase": phase, "code_commit": code_commit, "tree_hash": tree_hash,
@@ -743,7 +745,8 @@ class EvidenceBranch:
     def _git(self, *args: str, env: dict[str, str] | None = None, check: bool = True) -> Any:
         base = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
         base.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}, **(env or {}))
-        result = self.runner(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=self.root, text=True,
+        result = self.runner(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=buildctl",
+                              "-c", "user.email=buildctl@localhost", *args], cwd=self.root, text=True,
                              capture_output=True, env=base)
         if check and result.returncode:
             raise EvidenceError(result.stderr.strip() or f"git {args[0]} failed")

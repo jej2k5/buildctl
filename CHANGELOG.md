@@ -5,6 +5,52 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+buildctl built this release in phases 35 to 52 from a pinned install of
+v0.4.2. One hand commit followed the final sign-off: `c929331` (3 lines, not
+reviewed) gives buildctl's history and receipt commits a fixed identity, so
+merging history works on Linux hosts, and lets the Linux test job load
+discover.
+
+### Added
+
+- Both Lessons screens show trends and retirement flags. Review suggestions to share and queue retirements from either screen.
+
+- See which problems recur after pinning with `buildctl lessons list` or `--json`. Queue a lesson retirement with `buildctl lessons retire ID --reason TEXT`.
+
+- Discovery includes matching lessons in roadmap interviews and lists their IDs in proposal provenance. Specialist reviews and briefs receive lessons for their role and assigned files.
+
+- Promote project lessons with `buildctl lessons promote`. Use `buildctl lessons suggestions` to review matches from listed projects and approve or decline sharing.
+
+- Use `buildctl lessons projects add`, `remove` and `list` to manage the projects that share lessons. Review and commit changes in the shared checkout when ready.
+
+- Pin a shared lesson repository in `build.yaml`. Use `buildctl lessons sync` to copy matching lessons and `buildctl lessons status` to check the copy and source.
+
+- Builders and reviewers receive matching pinned lessons. Receipts list the lessons sent or left out by the cap. Project history records lesson IDs and finding citations.
+
+- Decide a debate with a note to queue an approved project lesson for apply. Decisions without a note create drafts for review.
+
+- Open Lessons in the web console or terminal UI to review evidence, approve, edit or decline drafts, and apply pending lessons when the build allows it.
+
+- Import house rules from a Markdown or text file with `buildctl lessons practice import FILE`. The approval list shows the source section and flags general engineering advice.
+
+- Commit and pin applied lessons before running or resuming a build. A lesson-only pin refreshes a waiting checkpoint and keeps completed phases, attempts and spending.
+
+- Review and decide lesson drafts in the terminal, write practices, and apply pending lessons to a stopped build without committing.
+
+- Enable lesson drafting in build settings to turn repeat findings into drafts between phases or with `buildctl lessons draft`. Draft calls count toward the daily budget.
+
+- The audit log records why lesson drafts were skipped or rejected. Run `buildctl lessons draft` to retry failed or interrupted calls.
+
+- Lesson draft requests use history from all machines. A request needs the same problem to lead to a paid fix round in two phases.
+
+- See each machine's project history with `buildctl lessons history`. Use `buildctl lessons backfill` to record missing phases from local state.
+
+- buildctl saves redacted phase history on a Git reference for each machine and pushes it with receipts.
+
+- Read project lessons and pinned shared copies with `buildctl lessons list` and `buildctl lessons show ID`. Trust initialization validates and pins the project's root `lessons/` folder.
+
 ## [0.4.2] - 2026-12-06
 
 buildctl built phases 33 and 34 from a pinned install of v0.4.1. The release itself (version numbers, this changelog section, the rebuilt manual) was made by hand in one commit on the build branch, because milestone 0.4.2 has no release phase. There were no other hand commits on the build branch after the milestone setup merges (PRs #42 and #43).
@@ -130,7 +176,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jej2k5/buildctl/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/jej2k5/buildctl/tree/v0.4.2
 [0.4.1]: https://github.com/jej2k5/buildctl/tree/v0.4.1
 [0.4.0]: https://github.com/jej2k5/buildctl/tree/v0.4.0

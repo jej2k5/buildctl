@@ -7,7 +7,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from .isolation import (IsolationBackend, IsolationContext, RoleTempError, role_temp_dir,
                         sanitized_environment, temp_environment)
@@ -16,7 +16,11 @@ from .auth import cleanup_staged_auth, stage_codex_auth
 from . import skills as skill_set
 from .evidence import (EvidenceStore, RecordIncomplete, adapter_for, digest_path, known_secret, read_record,
                        stream_process)
+from .lesson_calls import record_lesson_call
 from .usage import UsageLog
+
+if TYPE_CHECKING:
+    from .lesson_delivery import LessonDelivery
 
 
 class AgentError(RuntimeError):
@@ -125,8 +129,12 @@ def load_structured(path: Path, kind: str) -> dict[str, Any]:
         raw = path.read_text()
     except OSError as exc:
         raise AgentError(f"{kind}_OUTPUT_MISSING:no result at {path.name} ({exc.strerror})") from exc
+    return parse_structured(raw, kind, f"result file {path.name}")
+
+
+def parse_structured(raw: str, kind: str, source: str) -> dict[str, Any]:
     if not raw.strip():
-        raise AgentError(f"{kind}_OUTPUT_EMPTY:result file {path.name} is empty")
+        raise AgentError(f"{kind}_OUTPUT_EMPTY:{source} is empty")
     try:
         value = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -166,11 +174,12 @@ class RoleRunner:
                  evidence: EvidenceStore | None = None, usage: UsageLog | None = None):
         self.config, self.backend, self.context, self.runner = config, backend, context, runner
         self.evidence, self.usage = evidence, usage
+        self.lesson_attempt: int | None = None
 
     def run(self, role: str, prompt: str, output: Path, timeout: float,
             credentials: dict[str, str] | None = None, debate: bool = False,
             phase: int | None = None, extra_skills: tuple[str, ...] = (),
-            disable_helpers: bool = False) -> dict[str, Any]:
+            disable_helpers: bool = False, lessons: LessonDelivery | None = None) -> dict[str, Any]:
         """Launch one agent call. A debate turn runs either role against a read-only workspace."""
         role_config = self.config["roles"][role]
         if credentials is None:
@@ -281,10 +290,18 @@ class RoleRunner:
                         except OSError as exc:
                             raise RecordIncomplete(f"cannot write usage.jsonl: {exc.strerror}") from exc
 
+                if lessons is not None and collect_usage and self.lesson_attempt is not None:
+                    call_phase, operation = usage_log.operations[output]
+                    try:
+                        record_lesson_call(self.context.control_root, call_phase, self.lesson_attempt,
+                                           operation, role, lessons.delivered)
+                    except OSError as exc:
+                        raise RecordIncomplete(f"cannot record lesson IDs for {operation}: {exc.strerror}") from exc
                 if self.evidence is not None:
-                    return self._run_recorded(role, launched, executable, prompt, command, env, timeout,
+                    return self.run_recorded(role, launched, executable, prompt, command, env, timeout,
                                               agent_output, labelled, secrets, before_digest, offered,
-                                              prompt_file=prompt_file, save_usage=save_usage)
+                                              prompt_file=prompt_file, save_usage=save_usage,
+                                              lessons=lessons)
                 # stdin is the prompt or closed: `codex exec` reads a non-terminal stdin to its end before starting.
                 with open_stdin(prompt_file) as stdin:
                     try:
@@ -321,15 +338,17 @@ class RoleRunner:
             if staged_codex:
                 cleanup_staged_auth(isolated_home)
 
-    def _run_recorded(self, role: str, configured: list[str], executable: str, prompt: str, command: list[str],
+    def run_recorded(self, role: str, configured: list[str], executable: str, prompt: str, command: list[str],
                       env: dict[str, str], timeout: float, agent_output: Path, labelled: dict[str, str],
                       secrets: list[str], before_digest: str | None,
                       offered: list[dict[str, Any]] | None = None,
                       prompt_file: Path | None = None,
-                      save_usage: Callable[[str, Any], None] | None = None) -> dict[str, Any]:
+                      save_usage: Callable[[str, Any], None] | None = None,
+                      *, stdout_only: bool = False, lessons: LessonDelivery | None = None) -> dict[str, Any]:
         """The same contract as the blocking launch, with every line recorded as it arrives."""
         adapter = adapter_for(configured)
-        record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered)
+        record = self.evidence.open(role, configured, executable, prompt, self.context.workspace, offered,
+                                    lessons=lessons.receipt() if lessons is not None else None)
         started = False
 
         def mark_started() -> None:
@@ -371,6 +390,13 @@ class RoleRunner:
             raise AgentError(f"{role.upper()}_PROCESS_FAILED:{redact(detail, secrets, PROCESS_DIAGNOSTIC_LIMIT)}")
         if adapter.has_final_event and not adapter.final_seen:
             raise RecordIncomplete(f"{role} exited cleanly but its stream never reached a final event")
+        if stdout_only:
+            if before_digest is not None and workspace_digest(self.context.workspace) != before_digest:
+                raise AgentError(f"{role.upper()}_MUTATED_WORKSPACE")
+            raw = adapter.result_text or ""
+            if exposed := classify_secret_exposure(raw, labelled):
+                raise AgentError(f"{role.upper()}_SECRET_OUTPUT:source=result credential_kind={exposed}")
+            return parse_structured(raw, role.upper(), "Claude result")
         if not agent_output.exists() and (adapter.result_text or "").strip():
             agent_output.write_text(adapter.result_text.strip() + "\n")
         if agent_output.exists():

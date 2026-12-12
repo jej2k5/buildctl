@@ -57,9 +57,11 @@ def cost_notices(control_root: Path, ledger: list[dict], rates: dict[str, Any],
         average = sum(Decimal(str(amount)) for amount in amounts) / 5
         rate = Decimal(str(rates.get(kind, calls[-1]["reserved_usd"])))
         if average > rate * 2:
-            notices.append(f"The last five {kind} calls reported an average of ${average:,.2f}. "
+            label, setting = ("lesson drafting", "lessons.draft.cost_usd") if kind == "lesson_draft" else (
+                kind, f"operation_cost_usd.{kind}")
+            notices.append(f"The last five {label} calls reported an average of ${average:,.2f}. "
                            f"That is more than twice the flat rate of ${rate:,.2f}. "
-                           f"Consider raising operation_cost_usd.{kind}.")
+                           f"Consider raising {setting}.")
     return notices
 
 
@@ -146,13 +148,23 @@ def cost_report(control_root: Path, rates: dict[str, Any] | None = None, *,
 
 def print_costs(control_root: Path, rates: dict[str, Any] | None = None) -> None:
     report = cost_report(control_root, rates)
+    entries = BudgetLedger(control_root, daily_limit=0)._entries()
+    draft_ids = {row["operation_id"] for row in entries if row["provider"] == "lesson_draft"}
+    draft_charges = defaultdict(list)
+    for row in entries:
+        if row["operation_id"].removesuffix(":topup") in draft_ids:
+            draft_charges[row["phase"]].append(row["cost_usd"])
     notices = report["notices"]
     if notices and notices[0].startswith("Read from agent records"):
         print(notices[0])
         print(notices[1])
         notices = notices[2:]
-    for phase, group in report["phases"].items():
-        _print_group(f"Phase {phase}", group)
+    for phase in sorted(report["phases"].keys() | draft_charges.keys()):
+        if phase in report["phases"]:
+            _print_group(f"Phase {phase}" if phase else "Practice imports", report["phases"][phase])
+        if phase in draft_charges:
+            label = f"Lesson drafting about phase {phase}" if phase else "Practice import drafting"
+            print(f"  {label} | Charged ${_sum_dollars(draft_charges[phase]):.2f}")
     _print_group("Total", report["total"])
     for notice in notices:
         print(notice)

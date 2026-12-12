@@ -6,6 +6,7 @@ from typing import Any
 
 from .agents import RoleRunner, TRUSTED_PREAMBLE, untrusted
 from .documentation import REVIEW_CRITERIA, SKIPPED_NOTE, review_rules
+from .lesson_delivery import LESSON_PREAMBLE, LessonDelivery, pinned_delivery
 from .protocol import context_documents, contract, prompt as protocol_prompt, writing
 from .review import (CLEAN_COVERAGE_DISPOSITION, COVERAGE_DISPOSITIONS, COVERAGE_RECORD_KEYS,
                      DELETED_COVERAGE_DISPOSITION, FINDING_COVERAGE_DISPOSITION,
@@ -16,13 +17,23 @@ class ClaudeAdapter:
     def __init__(self, role_runner: RoleRunner, snapshot: Path):
         self.role_runner, self.snapshot = role_runner, snapshot
 
-    def build_prompt(self, phase: Any, evidence: dict[str, Any], phase_result: dict[str, Any]) -> str:
+    def _lessons(self, phase: Any, evidence: dict[str, Any]) -> LessonDelivery:
+        assignment = evidence.get("review_assignment", "")
+        specialist = assignment if assignment.startswith("specialist:") else None
+        return pinned_delivery(self.snapshot, self.role_runner.config, "reviewer", phase,
+                               (item["path"] for item in evidence["coverage"]), scoped=True,
+                               extra_role=specialist)
+
+    def build_prompt(self, phase: Any, evidence: dict[str, Any], phase_result: dict[str, Any],
+                     *, lessons: LessonDelivery | None = None) -> str:
         config = self.role_runner.config
         if config["roles"]["reviewer"].get("protocol_version") != REVIEW_PROTOCOL_VERSION:
             raise RuntimeError("incompatible pinned reviewer protocol")
         policy = protocol_prompt(config, "review", self.snapshot)
         architecture = context_documents(config, self.snapshot)
-        prompt = (TRUSTED_PREAMBLE + "\n" + policy + "\nReview actual evidence; implementer claims are supplementary.\n"
+        lessons = self._lessons(phase, evidence) if lessons is None else lessons
+        preamble = TRUSTED_PREAMBLE + (LESSON_PREAMBLE if lessons.text else "")
+        prompt = (preamble + "\n" + policy + "\nReview actual evidence; implementer claims are supplementary.\n"
                   + writing())
         documentation = evidence.get("documentation")
         if documentation is not None:
@@ -37,6 +48,7 @@ class ClaudeAdapter:
             prompt += "\nAgent configuration files are included in the evidence and kept out of the workspace."
             if "specialist_brief" in evidence:
                 prompt += untrusted("specialist_brief", evidence["specialist_brief"])
+        prompt += lessons.text
         if "partial_reviews" in evidence:
             prompt += (
                 "\nThis is the combining review. Look only for problems between the areas in the "
@@ -97,6 +109,8 @@ class ClaudeAdapter:
 
     def review(self, phase: Any, evidence: dict[str, Any], phase_result: dict[str, Any],
                output: Path, timeout: float, *, extra_skills: tuple[str, ...] = ()) -> dict[str, Any]:
-        return self.role_runner.run("reviewer", self.build_prompt(phase, evidence, phase_result), output, timeout,
-                                     phase=phase.number, **({"extra_skills": extra_skills} if extra_skills else {}),
+        lessons = self._lessons(phase, evidence)
+        return self.role_runner.run("reviewer", self.build_prompt(phase, evidence, phase_result, lessons=lessons),
+                                     output, timeout, phase=phase.number, lessons=lessons,
+                                     **({"extra_skills": extra_skills} if extra_skills else {}),
                                      **({"disable_helpers": True} if "partial_reviews" in evidence else {}))

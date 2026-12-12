@@ -132,6 +132,7 @@ class BuildState:
     operations: dict[str, Operation] = field(default_factory=dict)
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)
     started_at: str | None = None
+    phase_history: dict[str, Any] = field(default_factory=dict)
     updated_at: str = field(default_factory=now)
     history: list[dict[str, Any]] = field(default_factory=list)
     requests: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -185,7 +186,7 @@ class StateStore:
         self.audit = AuditChain(self.directory)
 
     @contextmanager
-    def lock(self, *, blocking: bool = False) -> Iterator[None]:
+    def lock(self, *, blocking: bool = False, record_owner: bool = True) -> Iterator[None]:
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         flags = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
@@ -194,15 +195,26 @@ class StateStore:
                 fcntl.flock(fd, flags)
             except BlockingIOError as exc:
                 raise SupervisorLocked("another supervisor process holds the canonical state lock") from exc
-            os.ftruncate(fd, 0)
-            os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": now()}).encode())
-            os.fsync(fd)
+            if record_owner:
+                os.ftruncate(fd, 0)
+                os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": now()}).encode())
+                os.fsync(fd)
             yield
         finally:
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             finally:
                 os.close(fd)
+
+    @contextmanager
+    def lock_when_stopped(self) -> Iterator[BuildState]:
+        """Hold the supervisor lock while an operator command works on a stopped build."""
+        with self.lock(record_owner=False):
+            state = self.load()
+            if state.status == "running":
+                raise RuntimeError("The last build stopped without finishing. "
+                                   "Run `buildctl run` or `buildctl retry` to recover it.")
+            yield state
 
     def load(self) -> BuildState:
         if not self.path.exists():

@@ -14,6 +14,7 @@ from buildctl.supervisor.safety import ensure_safe_relative
 from buildctl.supervisor.state import BuildState, StateStore, SupervisorLocked
 from buildctl.supervisor.trust import TrustError, TrustStore, sha256_bytes
 
+from .lessons import discovery_lessons
 from .record import RecordError
 
 
@@ -74,9 +75,11 @@ def snapshot(repo: Path) -> dict:
         cfg = json.loads(roadmap)
         briefs = {entry["brief"]: pinned_text(entry["brief"]) for entry in cfg.get("specialists", {}).values()}
         prompts = {entry["prompt"]: pinned_text(entry["prompt"]) for entry in cfg["phases"]}
+        lessons = discovery_lessons(repo, trust.snapshot, cfg)
         return {"prompts": prompts, "pin": anchor["snapshot_digest"], "commit": anchor["governance_sha"],
                 "roadmap": roadmap, "briefs": briefs, "locked": locked_phases(progress),
-                "completed": sorted(progress.completed_phases)}
+                "completed": sorted(progress.completed_phases),
+                **({"lessons": lessons} if lessons else {})}
 
 
 def require_current(amendment: dict, progress: BuildState, trust: TrustStore) -> None:

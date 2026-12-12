@@ -255,9 +255,14 @@ def roadmap_document(state: State, cfg: dict[str, Any]) -> str:
 
 def render(state: State) -> dict[str, bytes]:
     cfg = config(state)
+    provenance = {}
+    if state.lessons:
+        suffix = f"-{state.amendment['pin'][:12]}" if state.amendment else ""
+        path = f"docs/DISCOVERY_PROVENANCE{suffix}.json"
+        provenance[path] = (json.dumps({"lessons": state.lessons["receipt"]}, indent=2) + "\n").encode()
     files = {"build.yaml": json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"}
     if state.amendment:
-        return amendment_files(state, cfg)
+        return {**amendment_files(state, cfg), **provenance}
     if state.thesis:
         files[THESIS] = f"# Product thesis\n\n{state.thesis['text']}\n"
     if state.principles:
@@ -271,7 +276,7 @@ def render(state: State) -> dict[str, bytes]:
     for name, entry in state.specialists.items():
         brief = entry["brief"]
         files[brief_path(name)] = brief if brief.endswith("\n") else brief + "\n"
-    return {path: text.encode() for path, text in sorted(files.items())}
+    return {**{path: text.encode() for path, text in sorted(files.items())}, **provenance}
 
 
 def digest(files: dict[str, bytes]) -> str:
