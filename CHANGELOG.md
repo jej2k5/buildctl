@@ -8,8 +8,9 @@ Each release section says how it was made.
 ## [0.5.1] - 2026-12-12
 
 buildctl built this release in phases 53 and 54 from a pinned install of
-v0.5.0. There were no hand commits on the build branch after the milestone
-setup merge (PR #47).
+v0.5.0. One hand commit followed the final sign-off: `73c167f` (not reviewed)
+fixes the banner layout, adds a Learn step to it, renders `banner.png`, and
+restores the README's Why section.
 
 ### Changed
 
