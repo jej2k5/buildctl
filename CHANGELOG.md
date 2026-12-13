@@ -5,9 +5,16 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-13
+
+buildctl built this release in phases 55 and 56. There were no hand commits
+on the build branch after the milestone setup merge (PR #49).
+
 ### Added
 
-- The manual links to five animated walks through buildctl with optional narration and downloadable example receipts.
+- The manual links to five animated walks through buildctl with optional
+  narration and downloadable example receipts. The web console includes
+  the walks.
 
 ## [0.5.1] - 2026-12-12
 
@@ -195,7 +202,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/jej2k5/buildctl/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/jej2k5/buildctl/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/jej2k5/buildctl/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/jej2k5/buildctl/tree/v0.4.2

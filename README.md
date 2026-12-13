@@ -3,7 +3,7 @@
 ![buildctl: a supervisor for agent-built software. Codex builds each phase, Claude reviews it, acceptance runs sandboxed, and only reviewed work is committed.](.github/banner.png)
 # buildctl
 
-This README covers buildctl 0.5.1.
+This README covers buildctl 0.5.2.
 
 `buildctl` supervises agent-built software. You write and pin a roadmap that
 says what each phase can change and which acceptance commands it must pass.
