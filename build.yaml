@@ -38,7 +38,7 @@
     "push": false,
     "create_pr": false,
     "merge": false,
-    "integration_branch": "build/0.5.1"
+    "integration_branch": "build/0.5.2"
   },
   "roles": {
     "implementer": {
@@ -112,7 +112,8 @@
     "0.4.1": 32,
     "lessons-approval": 42,
     "0.5.0": 52,
-    "0.5.1": 54
+    "0.5.1": 54,
+    "0.5.2": 56
   },
   "checkpoints": {
     "before_phases": [
@@ -130,9 +131,10 @@
       35,
       45,
       52,
-      54
+      54,
+      56
     ],
-    "mvp_completion": 54
+    "mvp_completion": 56
   },
   "phase_defaults": {
     "required_files": [
@@ -1806,6 +1808,91 @@
           "docs/handoffs/PHASE_{phase}.md"
         ]
       }
+    },
+    {
+      "number": 55,
+      "name": "How it works diagrams on the site",
+      "prompt": "prompts/phases/phase-55-diagrams-on-the-site.md",
+      "acceptance": {
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().discover('ui/uitests', top_level_dir='ui'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nhit = [i for i in ids if 'diagram_narration_matches_captions' in i]; print(len(ids), 'tests;', 'found ' + ', '.join(hit) if hit else 'missing: diagram_narration_matches_captions'); sys.exit(not hit)"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import os, re, sys; p = 'ui/buildctl_ui/web/docs/how-it-works/index.html'; t = open(p).read(); n = os.path.getsize(p); m = open('ui/buildctl_ui/web/docs/index.html').read(); r = open('README.md').read(); ok = n < 600000 and 'data:audio' not in t and 'claude.use' not in t and 'how-it-works/' in m and 'https://jej2k5.github.io/buildctl/how-it-works/' in r; print(n, 'bytes'); sys.exit(not ok)"
+          ]
+        ],
+        "allowed_paths": [
+          "docs/diagrams/diagrams.py",
+          "docs/diagrams/README.md",
+          "ui/buildctl_ui/web/docs/",
+          "ui/uitests/",
+          "README.md",
+          "docs/0*.md",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_55.md"
+        ]
+      }
+    },
+    {
+      "number": 56,
+      "name": "Release 0.5.2",
+      "prompt": "prompts/phases/phase-56-release-0-5-2.md",
+      "acceptance": {
+        "commands": [
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "scripts/run_tests.py"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, buildctl; sys.exit(buildctl.__version__ != '0.5.2')"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import re, sys; ok = all(re.search(r'^version = \"0\\.5\\.2\"', open(p).read(), re.M) for p in ('ui/pyproject.toml', 'drafts/pyproject.toml', 'discover/pyproject.toml')); sys.exit(not ok)"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import re, sys; t = open('CHANGELOG.md').read(); u = re.search(r'^## \\[Unreleased\\]', t, re.M); v = re.search(r'^## \\[0\\.5\\.2\\] - \\d{4}-\\d{2}-\\d{2}\\n(.*?)(?=^## \\[)', t, re.M | re.S); sys.exit(not (u and v and u.start() < v.start() and v.group(1).strip()))"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().discover('ui/uitests', top_level_dir='ui'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nhit = [i for i in ids if 'readme_links_every_chapter' in i]; print(len(ids), 'tests;', 'found ' + ', '.join(hit) if hit else 'missing: readme_links_every_chapter'); sys.exit(not hit)"
+          ],
+          [
+            "/Users/Shared/buildctl-gate/bin/python",
+            "-c",
+            "import sys, unittest; sys.path[:0] = ['.', 'ui', 'drafts', 'discover']; s = unittest.TestLoader().discover('ui/uitests', top_level_dir='ui'); ids = []; stack = [s]\nwhile stack:\n    x = stack.pop()\n    stack.extend(x) if isinstance(x, unittest.TestSuite) else ids.append(x.id().rsplit('.', 1)[-1])\nhit = [i for i in ids if 'diagram_narration_matches_captions' in i]; print(len(ids), 'tests;', 'found ' + ', '.join(hit) if hit else 'missing: diagram_narration_matches_captions'); sys.exit(not hit)"
+          ]
+        ],
+        "allowed_paths": [
+          "buildctl/__init__.py",
+          "ui/pyproject.toml",
+          "drafts/pyproject.toml",
+          "discover/pyproject.toml",
+          "README.md",
+          "tests/",
+          "ui/uitests/",
+          "docs/0*.md",
+          "docs/1*.md",
+          "ui/buildctl_ui/web/docs/",
+          "CHANGELOG.md",
+          "docs/handoffs/PHASE_{phase}.md"
+        ]
+      }
     }
   ],
   "generated": [
@@ -1821,6 +1908,13 @@
       "command": [
         "/Users/Shared/buildctl-gate/bin/python",
         "docs/build.py"
+      ]
+    },
+    {
+      "path": "ui/buildctl_ui/web/docs/how-it-works/index.html",
+      "command": [
+        "/Users/Shared/buildctl-gate/bin/python",
+        "docs/diagrams/diagrams.py"
       ]
     }
   ],
