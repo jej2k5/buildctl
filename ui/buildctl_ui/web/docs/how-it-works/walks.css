@@ -1,6 +1,6 @@
 :root{color-scheme:dark;--bg:#0b1120;--panel:#101a2e;--line:#253553;--ink:#e8eefc;--ink2:#b3c0da;--ink3:#8a98b6;
 --cyan:#22b8f0;--fence:#4cc3ee;--red:#ff6b6f;--green:#2fd58a;--purple:#a98bff;--amber:#f5a524;--paper:#f3ead7;--paperInk:#3a2f1c;
---sans:"Inter","Helvetica Neue",Helvetica,Arial,sans-serif;--mono:"JetBrains Mono","SF Mono",Menlo,Consolas,monospace}
+--sans:"SF Pro Display",-apple-system,system-ui,"Helvetica Neue",Helvetica,Arial,sans-serif;--mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace}
 /* layout: tabs, then one stage per view (diagram left, caption panel right); stacks under 900px */
 ::selection{background:rgba(245,165,36,.35);color:var(--ink)}
 body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px}

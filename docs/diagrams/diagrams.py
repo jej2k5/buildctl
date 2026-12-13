@@ -106,12 +106,12 @@ def loop():
         rails += f'<line class="postl" x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>'
     lx, ly = P(14, 256)
     rails += f'<text class="zl fence" x="{lx:.0f}" y="{ly-4:.0f}">Fenced</text><text class="zl fence" x="{lx:.0f}" y="{ly+12:.0f}">workspace</text>'
-    rails += d.text(round(lx), round(ly+30), "no uploads,", "s", "start") + d.text(round(lx), round(ly+44), "tests offline", "s", "start")
+    rails += d.text(round(lx), round(ly+30), "AIs online,", "s", "start") + d.text(round(lx), round(ly+44), "tests offline", "s", "start")
     d.add(d.g("C-fence", rails))
     for i in range(7):
         a = ang(i) + 360/14; x, y = P(a)
         d.add(f'<polygon class="chev" points="-5,-5 6,0 -5,5" transform="translate({x:.1f} {y:.1f}) rotate({a+90:.1f})"/>')
-    names = [("1 Copy", "fresh, no uploads"), ("2 Build", "Codex writes"), ("3 Test", "your tests"), ("4 Review", "Claude Code reads"),
+    names = [("1 Copy", "a fresh copy"), ("2 Build", "Codex writes"), ("3 Test", "your tests"), ("4 Review", "Claude Code reads"),
              ("5 Decide", "sort the problems"), ("6 Save", "reviewed work only"), ("7 Hand over", "branch or PR")]
     for i, (t, s) in enumerate(names):
         x, y = P(ang(i))
@@ -149,7 +149,7 @@ def loop():
     d.add(d.mover("C-mback", f"M{bx+62:.0f} {by:.0f} Q{bx+80:.0f} 40 {cx+84} 42 L{cx} 62 L{c0x:.0f} {c0y-22:.0f}"))
     st = steps([
         (["C-lock", "C-n0"], None, "amber", "You lock the plan", "buildctl works only from the plan you locked: the roadmap, the instructions and any approved lessons. If a file changes, nothing runs until you lock it again.", "This phase"),
-        (["C-lock", "C-n0"], "C-mlock", "cyan", "1 Copy", "buildctl makes a fresh copy of your code for this phase. The copy can't upload anything, and your personal AI settings are left out.", "This phase"),
+        (["C-lock", "C-n0"], "C-mlock", "cyan", "1 Copy", "buildctl makes a fresh copy of your code for this phase. Your personal AI settings are left out of it.", "This phase"),
         (["C-n1", "C-fence"], "C-m01", "cyan", "2 Build", "Codex writes the code inside the fenced workspace. It can't touch the log, the saved history or the spending cap.", "This phase"),
         (["C-n2", "C-fence"], "C-m12", "cyan", "3 Test", "Your own tests run with the network off. Codex didn't write them, so it can't grade its own work.", "This phase"),
         (["C-n3", "C-fence"], "C-m23", "cyan", "4 Review", "Claude Code reads every change with tools that can look but can't edit, and lists each problem it finds.", "This phase"),
@@ -192,11 +192,11 @@ def zones():
     d.add(d.box(266, 170, 116, 58, "Spending cap", ("checked before", "every paid call"), id="A-cap"))
     d.add(d.box(394, 170, 116, 58, "Phase runner", ("runs the steps,", "sorts problems"), id="A-runner"))
     d.add(d.box(522, 170, 112, 58, "Locked copy", ("of the plan", "and lessons"), id="A-locked", lock=True))
-    d.add(d.fence(266, 264, 368, 220, "Fenced workspace", "A fresh copy of your code. Nothing can upload.", id="A-fence"))
+    d.add(d.fence(266, 264, 368, 220, "Fenced workspace", "A fresh copy of your code for each phase.", id="A-fence"))
     d.add(d.box(284, 324, 104, 64, "Codex", ("builds", "the code"), id="A-codex"))
     d.add(d.box(398, 324, 112, 64, "Claude Code", ("reviews; can look,", "can't edit"), id="A-claude"))
     d.add(d.box(520, 324, 96, 64, "Optional", ("docs writer,", "specialists"), id="A-extra"))
-    d.add(d.box(284, 400, 332, 64, "Your tests", ("run with the network off; each AI", "reaches only its own provider"), id="A-tests"))
+    d.add(d.box(284, 400, 332, 64, "Your tests", ("run with the network off,", "even though the AIs have it"), id="A-tests"))
     d.add(d.arrow("M578 228 L578 262", "", "instructions + matching lessons", 570, 250, "end", id="A-aprompt"))
     d.add(d.arrow("M452 168 L452 76", "amber", "stops and asks you", 460, 124, "start", id="A-astop"))
     d.add(d.zone(740, 130, 340, 370, "Your repository", id="A-repo"))
@@ -224,9 +224,9 @@ def zones():
     st = steps([
         (["A-s2", "A-aplan", "A-plan", "A-repo"], "A-aplan", "amber", "You write the plan", "The plan lives in your repository as ordinary files: what to build in each phase, the instructions for the AIs, and your rules."),
         (["A-plan", "A-apin", "A-locked", "A-sup"], "A-apin", "amber", "You lock it", "One command locks the plan as it is right now. buildctl works from its own locked copy, so later edits change nothing until you lock again."),
-        (["A-saved", "A-aclone", "A-fence"], "A-aclone", "cyan", "A fresh copy for each phase", "buildctl copies your latest saved work into the fenced workspace. Nothing inside can upload, and your personal AI settings stay out."),
+        (["A-saved", "A-aclone", "A-fence"], "A-aclone", "cyan", "A fresh copy for each phase", "buildctl copies your latest saved work into the fenced workspace. Your personal AI settings stay out."),
         (["A-locked", "A-aprompt", "A-codex", "A-fence"], "A-aprompt", "cyan", "Instructions go in", "Codex gets the phase instructions, the checks that define done, and any approved lessons that match the files."),
-        (["A-codex", "A-tests", "A-fence"], None, "cyan", "Build, then test offline", "Codex writes the code, then your tests run with the network off. Each AI can reach its own provider and nothing else."),
+        (["A-codex", "A-tests", "A-fence"], None, "cyan", "Build, then test offline", "Codex writes the code, then your tests run with the network off. The AIs themselves have the network on, because they need it to reach their providers."),
         (["A-claude", "A-extra", "A-fence"], None, "cyan", "A review that can't edit", "Claude Code reads every changed file with tools that can look but can't change anything. A docs writer and specialist reviewers join if you turn them on."),
         (["A-s1", "A-astop", "A-runner", "A-cap"], "A-astop", "amber", "It stops and asks you", "The build waits for you at the pause points you set, on a problem that blocks it, when the AIs can't agree, or when the day's spending cap is reached."),
         (["A-acommit", "A-saved", "A-receipt", "A-dec"], "A-acommit", "green", "Only reviewed work is saved", "buildctl copies only the files this phase may change, and checks they match what Claude Code reviewed. Each phase gets one saved version and a receipt."),
@@ -261,7 +261,7 @@ def overtime():
     d.add(n(1, YOU, "Lock plan", "one command", "amber", "B-lock"))
     d.add(n(1, SUP, "Locked copy", "read-only", "", "B-locked"))
     d.add(d.arrow(f"M{X[1]} 104 L{X[1]} 153", "amber", id="B-a1"))
-    d.add(n(2, SUP, "Copy code", "no uploads", "", "B-copy"))
+    d.add(n(2, SUP, "Copy code", "fresh, per phase", "", "B-copy"))
     d.add(n(2, SBX, "Workspace", "fresh copy", "", "B-ws"))
     d.add(d.arrow(f"M{X[2]} 197 L{X[2]} 234", id="B-a2"))
     d.add(n(3, SBX, "Codex", "builds", "", "B-codex"))
@@ -294,7 +294,7 @@ def overtime():
     st = steps([
         (["B-h0", "B-plan", "B-a0", "B-saveplan"], "B-a0", "amber", "Plan", "You write the plan and save it to your repository like any other file."),
         (["B-h1", "B-lock", "B-a1", "B-locked"], "B-a1", "amber", "Lock", "You lock that version of the plan. buildctl won't run anything else."),
-        (["B-h2", "B-copy", "B-a2", "B-ws", "B-log"], "B-a2", "cyan", "1 Copy", "buildctl puts a fresh copy of your code in the fenced workspace. It can't upload, and your personal AI settings are left out."),
+        (["B-h2", "B-copy", "B-a2", "B-ws", "B-log"], "B-a2", "cyan", "1 Copy", "buildctl puts a fresh copy of your code in the fenced workspace. Your personal AI settings are left out."),
         (["B-h3", "B-ws", "B-s2", "B-codex", "B-log"], "B-s2", "cyan", "2 Build", "Codex builds the phase from the instructions, the checks that define done, and any matching lessons."),
         (["B-h4", "B-codex", "B-s3", "B-tests", "B-log"], "B-s3", "cyan", "3 Test", "Your tests run with the network off. Codex didn't write them."),
         (["B-h5", "B-tests", "B-s4", "B-claude", "B-log"], "B-s4", "cyan", "4 Review", "Claude Code reads the changes, can't edit them, and lists the problems it finds."),
@@ -408,14 +408,14 @@ VIEWS = [("loop", "One build, start to finish", loop), ("zones", "Who can touch 
 # ---------- receipt lines, one per step ----------
 RC = {
  "loop": {"sub": "One build, two phases", "foot": [("steps", "23"), ("phases", "2"), ("fix rounds", "1"), ("lessons", "1")],
-  "lines": [("plan locked", "3f9a2c1", "PHASE 1"), ("copy", "no network"), ("build", "Codex"), ("tests", "12 passed"),
+  "lines": [("plan locked", "3f9a2c1", "PHASE 1"), ("copy", "fresh"), ("build", "Codex"), ("tests", "12 passed"),
    ("review", "1 serious"), ("decide", "fix round, paid"), ("build", "the fix"), ("tests", "12 passed"), ("review", "0 serious"),
    ("decide", "move on"), ("save", "receipt 2b7c9e0"), ("hand over", "phase-1 branch"),
    ("history", "1 problem", "AFTER PHASE 1"), ("lesson draft", "no tools"), ("you", "approved"), ("lesson 1", "in the plan"),
    ("copy", "with lesson 1", "PHASE 2"), ("build", "Codex"), ("tests", "14 passed"), ("review", "0 serious"),
    ("decide", "move on"), ("save", "receipt 8d41e07"), ("hand over", "phase-2 branch")]},
  "zones": {"sub": "Who can touch what", "foot": [("steps", "14"), ("your calls", "5")],
-  "lines": [("plan", "you write it"), ("lock", "you"), ("copy", "fenced, offline"), ("Codex gets", "plan + lessons"),
+  "lines": [("plan", "you write it"), ("lock", "you"), ("copy", "fenced"), ("Codex gets", "plan + lessons"),
    ("tests", "network off"), ("Claude Code", "read only"), ("stops for", "you"), ("save", "reviewed only"),
    ("log", "out of AI reach"), ("upload", "your choice"), ("lesson draft", "from repeats"), ("lesson", "you approve"),
    ("console", "via commands"), ("AIs", "inside the fence")]},
