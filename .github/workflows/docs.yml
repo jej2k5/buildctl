@@ -36,6 +36,11 @@ jobs:
       - run: python3 docs/build.py --check
       # A committed page cannot name its own commit, so the published copy is stamped here.
       - run: sed -i "s|<span data-commit></span>|<span data-commit> at ${GITHUB_SHA::7}</span>|" ui/buildctl_ui/web/docs/index.html
+      # The diagram page's narration clips go to the site only; the console's offline copy of the docs leaves
+      # them out and falls back to the browser's own voice.
+      - run: |
+          mkdir -p ui/buildctl_ui/web/docs/how-it-works/voice
+          cp docs/diagrams/voice/*.mp3 ui/buildctl_ui/web/docs/how-it-works/voice/
       # One artifact name per attempt: a re-run would otherwise find the earlier attempts' uploads too,
       # and deploy-pages refuses when more than one artifact has its name.
       - uses: actions/upload-pages-artifact@v3
