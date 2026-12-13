@@ -2,11 +2,17 @@
 
 Hand-made input for milestone 0.5.2. Phase 55 adapts it for the site (see docs/ROADMAP.md).
 """
-import html, json, math
+import argparse
+import hashlib
+import html
+import json
+import math
+import re
+from pathlib import Path
+
 E = html.escape
-import os
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "..", "ui", "buildctl_ui", "web", "docs", "how-it-works", "index.html")
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "ui/buildctl_ui/web/docs/how-it-works/index.html"
 
 # ---------- drawing helpers (each svg gets its own marker ids) ----------
 class D:
@@ -70,7 +76,7 @@ class D:
         defs = "<defs>" + "".join(
             f'<marker id="{self.k}-m{k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="{c}"/></marker>'
             for k, c in cols.items()) + "</defs>"
-        return (f'<svg id="svg{self.k}" viewBox="0 0 {w} {h}" style="--minw:{minw}px" role="img" aria-label="{E(label)}">{defs}'
+        return (f'<svg id="svg{self.k}" viewBox="0 0 {w} {h}" class="minw-{minw}" role="img" aria-label="{E(label)}">{defs}'
                 + "".join(self.b) + '<circle class="dot" r="6" cx="-50" cy="-50"/></svg>')
 
 def steps(lst):
@@ -100,12 +106,12 @@ def loop():
         rails += f'<line class="postl" x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>'
     lx, ly = P(14, 256)
     rails += f'<text class="zl fence" x="{lx:.0f}" y="{ly-4:.0f}">Fenced</text><text class="zl fence" x="{lx:.0f}" y="{ly+12:.0f}">workspace</text>'
-    rails += d.text(round(lx), round(ly+30), "no uploads,", "s", "start") + d.text(round(lx), round(ly+44), "tests offline", "s", "start")
+    rails += d.text(round(lx), round(ly+30), "AIs online,", "s", "start") + d.text(round(lx), round(ly+44), "tests offline", "s", "start")
     d.add(d.g("C-fence", rails))
     for i in range(7):
         a = ang(i) + 360/14; x, y = P(a)
         d.add(f'<polygon class="chev" points="-5,-5 6,0 -5,5" transform="translate({x:.1f} {y:.1f}) rotate({a+90:.1f})"/>')
-    names = [("1 Copy", "fresh, no uploads"), ("2 Build", "Codex writes"), ("3 Test", "your tests"), ("4 Review", "Claude Code reads"),
+    names = [("1 Copy", "a fresh copy"), ("2 Build", "Codex writes"), ("3 Test", "your tests"), ("4 Review", "Claude Code reads"),
              ("5 Decide", "sort the problems"), ("6 Save", "reviewed work only"), ("7 Hand over", "branch or PR")]
     for i, (t, s) in enumerate(names):
         x, y = P(ang(i))
@@ -143,7 +149,7 @@ def loop():
     d.add(d.mover("C-mback", f"M{bx+62:.0f} {by:.0f} Q{bx+80:.0f} 40 {cx+84} 42 L{cx} 62 L{c0x:.0f} {c0y-22:.0f}"))
     st = steps([
         (["C-lock", "C-n0"], None, "amber", "You lock the plan", "buildctl works only from the plan you locked: the roadmap, the instructions and any approved lessons. If a file changes, nothing runs until you lock it again.", "This phase"),
-        (["C-lock", "C-n0"], "C-mlock", "cyan", "1 Copy", "buildctl makes a fresh copy of your code for this phase. The copy can't upload anything, and your personal AI settings are left out.", "This phase"),
+        (["C-lock", "C-n0"], "C-mlock", "cyan", "1 Copy", "buildctl makes a fresh copy of your code for this phase. Your personal AI settings are left out of it.", "This phase"),
         (["C-n1", "C-fence"], "C-m01", "cyan", "2 Build", "Codex writes the code inside the fenced workspace. It can't touch the log, the saved history or the spending cap.", "This phase"),
         (["C-n2", "C-fence"], "C-m12", "cyan", "3 Test", "Your own tests run with the network off. Codex didn't write them, so it can't grade its own work.", "This phase"),
         (["C-n3", "C-fence"], "C-m23", "cyan", "4 Review", "Claude Code reads every change with tools that can look but can't edit, and lists each problem it finds.", "This phase"),
@@ -186,11 +192,11 @@ def zones():
     d.add(d.box(266, 170, 116, 58, "Spending cap", ("checked before", "every paid call"), id="A-cap"))
     d.add(d.box(394, 170, 116, 58, "Phase runner", ("runs the steps,", "sorts problems"), id="A-runner"))
     d.add(d.box(522, 170, 112, 58, "Locked copy", ("of the plan", "and lessons"), id="A-locked", lock=True))
-    d.add(d.fence(266, 264, 368, 220, "Fenced workspace", "A fresh copy of your code. Nothing can upload.", id="A-fence"))
+    d.add(d.fence(266, 264, 368, 220, "Fenced workspace", "A fresh copy of your code for each phase.", id="A-fence"))
     d.add(d.box(284, 324, 104, 64, "Codex", ("builds", "the code"), id="A-codex"))
     d.add(d.box(398, 324, 112, 64, "Claude Code", ("reviews; can look,", "can't edit"), id="A-claude"))
     d.add(d.box(520, 324, 96, 64, "Optional", ("docs writer,", "specialists"), id="A-extra"))
-    d.add(d.box(284, 400, 332, 64, "Your tests", ("run with the network off; each AI", "reaches only its own provider"), id="A-tests"))
+    d.add(d.box(284, 400, 332, 64, "Your tests", ("run with the network off,", "even though the AIs have it"), id="A-tests"))
     d.add(d.arrow("M578 228 L578 262", "", "instructions + matching lessons", 570, 250, "end", id="A-aprompt"))
     d.add(d.arrow("M452 168 L452 76", "amber", "stops and asks you", 460, 124, "start", id="A-astop"))
     d.add(d.zone(740, 130, 340, 370, "Your repository", id="A-repo"))
@@ -218,9 +224,9 @@ def zones():
     st = steps([
         (["A-s2", "A-aplan", "A-plan", "A-repo"], "A-aplan", "amber", "You write the plan", "The plan lives in your repository as ordinary files: what to build in each phase, the instructions for the AIs, and your rules."),
         (["A-plan", "A-apin", "A-locked", "A-sup"], "A-apin", "amber", "You lock it", "One command locks the plan as it is right now. buildctl works from its own locked copy, so later edits change nothing until you lock again."),
-        (["A-saved", "A-aclone", "A-fence"], "A-aclone", "cyan", "A fresh copy for each phase", "buildctl copies your latest saved work into the fenced workspace. Nothing inside can upload, and your personal AI settings stay out."),
+        (["A-saved", "A-aclone", "A-fence"], "A-aclone", "cyan", "A fresh copy for each phase", "buildctl copies your latest saved work into the fenced workspace. Your personal AI settings stay out."),
         (["A-locked", "A-aprompt", "A-codex", "A-fence"], "A-aprompt", "cyan", "Instructions go in", "Codex gets the phase instructions, the checks that define done, and any approved lessons that match the files."),
-        (["A-codex", "A-tests", "A-fence"], None, "cyan", "Build, then test offline", "Codex writes the code, then your tests run with the network off. Each AI can reach its own provider and nothing else."),
+        (["A-codex", "A-tests", "A-fence"], None, "cyan", "Build, then test offline", "Codex writes the code, then your tests run with the network off. The AIs themselves have the network on, because they need it to reach their providers."),
         (["A-claude", "A-extra", "A-fence"], None, "cyan", "A review that can't edit", "Claude Code reads every changed file with tools that can look but can't change anything. A docs writer and specialist reviewers join if you turn them on."),
         (["A-s1", "A-astop", "A-runner", "A-cap"], "A-astop", "amber", "It stops and asks you", "The build waits for you at the pause points you set, on a problem that blocks it, when the AIs can't agree, or when the day's spending cap is reached."),
         (["A-acommit", "A-saved", "A-receipt", "A-dec"], "A-acommit", "green", "Only reviewed work is saved", "buildctl copies only the files this phase may change, and checks they match what Claude Code reviewed. Each phase gets one saved version and a receipt."),
@@ -255,7 +261,7 @@ def overtime():
     d.add(n(1, YOU, "Lock plan", "one command", "amber", "B-lock"))
     d.add(n(1, SUP, "Locked copy", "read-only", "", "B-locked"))
     d.add(d.arrow(f"M{X[1]} 104 L{X[1]} 153", "amber", id="B-a1"))
-    d.add(n(2, SUP, "Copy code", "no uploads", "", "B-copy"))
+    d.add(n(2, SUP, "Copy code", "fresh, per phase", "", "B-copy"))
     d.add(n(2, SBX, "Workspace", "fresh copy", "", "B-ws"))
     d.add(d.arrow(f"M{X[2]} 197 L{X[2]} 234", id="B-a2"))
     d.add(n(3, SBX, "Codex", "builds", "", "B-codex"))
@@ -288,7 +294,7 @@ def overtime():
     st = steps([
         (["B-h0", "B-plan", "B-a0", "B-saveplan"], "B-a0", "amber", "Plan", "You write the plan and save it to your repository like any other file."),
         (["B-h1", "B-lock", "B-a1", "B-locked"], "B-a1", "amber", "Lock", "You lock that version of the plan. buildctl won't run anything else."),
-        (["B-h2", "B-copy", "B-a2", "B-ws", "B-log"], "B-a2", "cyan", "1 Copy", "buildctl puts a fresh copy of your code in the fenced workspace. It can't upload, and your personal AI settings are left out."),
+        (["B-h2", "B-copy", "B-a2", "B-ws", "B-log"], "B-a2", "cyan", "1 Copy", "buildctl puts a fresh copy of your code in the fenced workspace. Your personal AI settings are left out."),
         (["B-h3", "B-ws", "B-s2", "B-codex", "B-log"], "B-s2", "cyan", "2 Build", "Codex builds the phase from the instructions, the checks that define done, and any matching lessons."),
         (["B-h4", "B-codex", "B-s3", "B-tests", "B-log"], "B-s3", "cyan", "3 Test", "Your tests run with the network off. Codex didn't write them."),
         (["B-h5", "B-tests", "B-s4", "B-claude", "B-log"], "B-s4", "cyan", "4 Review", "Claude Code reads the changes, can't edit them, and lists the problems it finds."),
@@ -402,14 +408,14 @@ VIEWS = [("loop", "One build, start to finish", loop), ("zones", "Who can touch 
 # ---------- receipt lines, one per step ----------
 RC = {
  "loop": {"sub": "One build, two phases", "foot": [("steps", "23"), ("phases", "2"), ("fix rounds", "1"), ("lessons", "1")],
-  "lines": [("plan locked", "3f9a2c1", "PHASE 1"), ("copy", "no network"), ("build", "Codex"), ("tests", "12 passed"),
+  "lines": [("plan locked", "3f9a2c1", "PHASE 1"), ("copy", "fresh"), ("build", "Codex"), ("tests", "12 passed"),
    ("review", "1 serious"), ("decide", "fix round, paid"), ("build", "the fix"), ("tests", "12 passed"), ("review", "0 serious"),
    ("decide", "move on"), ("save", "receipt 2b7c9e0"), ("hand over", "phase-1 branch"),
    ("history", "1 problem", "AFTER PHASE 1"), ("lesson draft", "no tools"), ("you", "approved"), ("lesson 1", "in the plan"),
    ("copy", "with lesson 1", "PHASE 2"), ("build", "Codex"), ("tests", "14 passed"), ("review", "0 serious"),
    ("decide", "move on"), ("save", "receipt 8d41e07"), ("hand over", "phase-2 branch")]},
  "zones": {"sub": "Who can touch what", "foot": [("steps", "14"), ("your calls", "5")],
-  "lines": [("plan", "you write it"), ("lock", "you"), ("copy", "fenced, offline"), ("Codex gets", "plan + lessons"),
+  "lines": [("plan", "you write it"), ("lock", "you"), ("copy", "fenced"), ("Codex gets", "plan + lessons"),
    ("tests", "network off"), ("Claude Code", "read only"), ("stops for", "you"), ("save", "reviewed only"),
    ("log", "out of AI reach"), ("upload", "your choice"), ("lesson draft", "from repeats"), ("lesson", "you approve"),
    ("console", "via commands"), ("AIs", "inside the fence")]},
@@ -429,240 +435,6 @@ RC = {
    ("history", "git refs"), ("lessons", "state lock"), ("buildctl-ui", "via commands"), ("views", "read only"),
    ("helpers", "outside loop"), ("AI and tests", "sandbox only")]},
 }
-
-CSS = r"""
-:root{color-scheme:dark;--bg:#0b1120;--panel:#101a2e;--line:#253553;--ink:#e8eefc;--ink2:#b3c0da;--ink3:#8a98b6;
---cyan:#22b8f0;--fence:#4cc3ee;--red:#ff6b6f;--green:#2fd58a;--purple:#a98bff;--amber:#f5a524;--paper:#f3ead7;--paperInk:#3a2f1c;
---sans:"Inter","Helvetica Neue",Helvetica,Arial,sans-serif;--mono:"JetBrains Mono","SF Mono",Menlo,Consolas,monospace}
-/* layout: tabs, then one stage per view (diagram left, caption panel right); stacks under 900px */
-::selection{background:rgba(245,165,36,.35);color:var(--ink)}
-body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px}
-.wrap{max-width:1220px;margin:0 auto;padding-block:36px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-.brand{display:flex;align-items:center;gap:clamp(12px,2vw,20px);margin:0 0 28px}
-.tile{width:clamp(56px,8vw,84px);aspect-ratio:134/126;border-radius:22%;padding:clamp(3px,.5vw,5px);background:linear-gradient(135deg,var(--cyan),#a259ff);flex:none}
-.tile div{width:100%;height:100%;border-radius:17%;background:var(--bg);display:grid;place-items:center}
-.tile svg{width:56%;fill:none;stroke:#fff;stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
-.word{font:900 clamp(44px,7vw,86px)/.95 var(--sans);letter-spacing:-.035em}
-.word span{background:linear-gradient(90deg,var(--cyan),#a259ff);-webkit-background-clip:text;background-clip:text;color:transparent}
-.tagline{font:600 clamp(10px,1.2vw,13px)/1 var(--sans);letter-spacing:.24em;text-transform:uppercase;color:var(--ink2);margin-top:10px}
-h1{font-size:clamp(26px,3.4vw,38px);font-weight:800;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
-.lede{color:var(--ink2);font-size:17px;line-height:1.55;margin:0 0 8px;max-width:64ch}
-.hint{color:var(--ink3);font-size:14px;margin:0}
-.hintrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 22px}
-button.narr{display:inline-flex;align-items:center;gap:8px}
-button.narr svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
-button.narr .w{opacity:.35} button.narr[aria-pressed="true"]{border-color:var(--amber);color:var(--amber)} button.narr[aria-pressed="true"] .w{opacity:1}
-button.narr[hidden]{display:none}
-.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
-.tabs a{color:var(--ink2);text-decoration:none;border:1.5px solid var(--line);border-radius:8px;padding:9px 14px;font-size:15px;font-weight:600;background:var(--panel)}
-.tabs a:hover{color:var(--ink);border-color:#3b5580}
-.tabs a[aria-current="true"]{color:var(--bg);background:var(--ink);border-color:var(--ink)}
-.tabs a:focus-visible,button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
-.legend{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--ink3);font-size:13.5px;margin:0 0 18px}
-.legend span{display:inline-flex;align-items:center;gap:8px}
-.legend svg{width:26px;height:12px}
-.stage{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:18px;align-items:start}
-figure{margin:0;border:1.5px solid var(--line);border-radius:12px;background:#0d1628;padding:12px;overflow-x:auto;scrollbar-color:#3b5580 transparent}
-figure svg{display:block;width:100%;min-width:var(--minw);height:auto}
-.side{display:flex;flex-direction:column;gap:0;min-width:0;position:sticky;top:12px}
-.panel{border:1.5px solid var(--line);border-radius:12px;background:var(--panel);padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
-.meta{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;color:var(--ink3);font-variant-numeric:tabular-nums}
-.meta .tag{color:var(--amber);font-weight:600}
-.track{height:3px;background:var(--line);border-radius:2px;overflow:hidden}
-.track i{display:block;height:100%;width:0;background:var(--ink2)}
-.step{font-size:25px;font-weight:800;letter-spacing:-.015em;line-height:1.15;text-wrap:balance}
-.cap{font-size:16.5px;line-height:1.55;color:var(--ink2);min-height:6.4em}
-.tone-amber .step{color:var(--amber)} .tone-green .step{color:var(--green)} .tone-red .step{color:var(--red)} .tone-cyan .step{color:var(--ink)} .tone-purple .step{color:var(--purple)}
-.dots{display:flex;flex-wrap:wrap;gap:0}
-.dots button{width:24px;height:24px;padding:0;border:0;background:transparent;cursor:pointer;display:grid;place-items:center}
-.dots button::before{content:"";width:9px;height:9px;border-radius:50%;border:1.5px solid #4a6390}
-.dots button[aria-current="true"]::before{background:var(--ink);border-color:var(--ink)}
-.dots button:hover::before{border-color:var(--ink2)}
-.controls{display:flex;gap:8px}
-button.ctl{font:600 15px var(--sans);color:var(--ink);background:#15223b;border:1.5px solid #34507c;border-radius:8px;padding:10px 14px;cursor:pointer;min-height:44px}
-button.ctl:hover{border-color:var(--ink2)}
-.view[hidden]{display:none!important}
-@media (max-width:900px){.stage{grid-template-columns:1fr}.side{position:static}.cap{min-height:0}.roll{height:200px}}
-@media (max-width:640px){.tabs{flex-wrap:nowrap;overflow-x:auto;margin-inline:-16px;padding-inline:16px;scrollbar-width:none}.tabs a{white-space:nowrap}.legend{font-size:13px}.lede{font-size:16px}}
-
-/* the printer: paper rises out of a slot, one line per step, tears off at the end */
-.printer{margin-top:14px;position:relative}
-.roll{height:clamp(200px,30vh,300px);overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:0 14px;
- -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 56px);mask-image:linear-gradient(to bottom,transparent 0,#000 56px)}
-.paper{background:var(--paper);color:var(--paperInk);font:500 12px/1.5 var(--mono);padding:14px 14px 10px;
- box-shadow:0 10px 24px -14px rgba(0,0,0,.7),inset 0 -14px 14px -14px rgba(58,47,28,.25);transform-origin:50% 100%;will-change:transform;font-variant-numeric:tabular-nums}
-.paper::selection,.paper *::selection{background:rgba(58,47,28,.22);color:var(--paperInk)}
-.paper .hd1{font:700 15px/1.2 var(--sans);letter-spacing:-.01em;text-align:center}
-.paper .hd2,.paper .hd3{text-align:center;color:#6b5a37;font-size:11px}
-.paper .rule{border-top:1.5px dashed #b9a982;margin:8px 0 6px}
-.paper .sec{font-weight:700;font-size:10.5px;letter-spacing:.14em;margin:8px 0 2px;color:#6b5a37}
-.paper .ln{display:flex;align-items:baseline;gap:6px;padding:0 4px;margin:0 -4px;border-radius:2px;transition:background-color 1.6s cubic-bezier(.16,1,.3,1)}
-.paper .ln .k{white-space:nowrap}
-.paper .ln .f{flex:1;min-width:8px;border-bottom:1.5px dotted #b9a982;transform:translateY(-3px)}
-.paper .ln .v{white-space:nowrap;font-weight:700}
-.paper .ln.now{background:rgba(245,165,36,.28);transition:none}
-.paper .tot .k,.paper .tot .v{font-weight:700;text-transform:uppercase;letter-spacing:.06em}
-.paper .bars{display:block;width:100%;height:30px;margin:8px 0 4px}
-.paper .bars rect{fill:var(--paperInk)}
-.paper.torn{-webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50% / 12px 100%;
- mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50% / 12px 100%;padding-bottom:16px}
-.mouth{position:relative;height:22px;border-radius:7px;background:linear-gradient(#1c2a45,#121c31);border:1.5px solid #34507c;display:flex;align-items:center;padding:0 12px;gap:10px}
-.mouth .slot{flex:1;height:3px;border-radius:2px;background:#05080f;box-shadow:0 1px 0 rgba(255,255,255,.06)}
-.mouth .led{width:7px;height:7px;border-radius:50%;background:#2a3b5c;transition:background-color .2s}
-.printer.busy .led{background:var(--green);box-shadow:0 0 0 3px rgba(47,213,138,.18)}
-.rcbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;min-height:44px}
-.rcnote{font-size:13px;color:var(--ink3)}
-button.save[hidden]{display:none}
-@media (prefers-reduced-motion:reduce){.paper .ln{transition:none}}
-/* svg */
-svg .bx{fill:#13203a;stroke:#34507c;stroke-width:1.5;transition:fill .35s,stroke .35s}
-svg .bx.amber{fill:#2a1f0c;stroke:#c68519} svg .bx.green{fill:#0d2a20;stroke:var(--green)} svg .bx.purple{fill:#1c1638;stroke:var(--purple)}
-svg .bx.fencebx{fill:#0d2232;stroke:var(--fence)}
-svg .t{fill:var(--ink);font:600 13px var(--sans)} svg .t.mono{font-family:var(--mono);font-weight:500}
-svg .s{fill:var(--ink2);font:400 11.5px var(--sans)} svg .s2{fill:var(--ink2);font:400 12.5px var(--sans)}
-svg .zone{fill:rgba(16,26,46,.6);stroke:var(--line);stroke-width:1.5}
-svg .zone.purple{fill:rgba(169,139,255,.06);stroke:#6f5ccc} svg .zone.amber{fill:rgba(245,165,36,.04);stroke:#7a5414}
-svg .zl{fill:var(--ink3);font:700 13px var(--sans)} svg .zl.amber{fill:var(--amber)} svg .zl.purple{fill:var(--purple)} svg .zl.fence{fill:var(--fence)}
-svg .rail{fill:rgba(76,195,238,.05);stroke:var(--fence);stroke-width:1.6} svg .rail+.rail{fill:none;stroke-width:1;opacity:.7}
-svg .post{fill:var(--fence)}
-svg .railc{fill:none;stroke:var(--fence);stroke-width:1.6} svg .postl{stroke:var(--fence);stroke-width:3.5;stroke-linecap:round}
-svg .railh{stroke:var(--fence);stroke-width:1;opacity:.6}
-svg .lock path{stroke:var(--amber);stroke-width:1.6} svg .lock rect{fill:var(--amber)}
-svg .slip{fill:var(--paper);stroke:#cbbf9f;stroke-width:1}
-svg .slipT{fill:var(--paperInk);font:700 12px var(--mono)} svg .slipS{fill:#6b5a37;font:500 10px var(--sans)}
-svg .ar{fill:none;stroke:#8796b5;stroke-width:1.6} svg .ar.dash{stroke-dasharray:6 5}
-svg .ar.amber{stroke:var(--amber)} svg .ar.green{stroke:var(--green);stroke-width:2.2} svg .ar.cyan{stroke:var(--cyan)} svg .ar.purple{stroke:var(--purple)} svg .ar.red{stroke:var(--red)}
-svg .al{fill:var(--ink2);font:500 11.5px var(--sans)}
-svg .al.amber{fill:var(--amber)} svg .al.green{fill:var(--green)} svg .al.cyan{fill:var(--cyan)} svg .al.purple{fill:var(--purple)} svg .al.red{fill:var(--red)}
-svg .x{stroke:var(--red);stroke-width:2.2;stroke-linecap:round}
-svg .lane{fill:rgba(16,26,46,.5);stroke:var(--line);stroke-width:1}
-svg .lane.fence{fill:rgba(76,195,238,.05)} svg .lane.purple{fill:rgba(169,139,255,.05)} svg .lane.amber{fill:rgba(245,165,36,.04)}
-svg .hd{fill:var(--ink);font:600 12.5px var(--sans)}
-svg .tick{stroke:var(--purple);stroke-width:1.5} svg .dotp{fill:var(--purple)}
-svg .ring{fill:none;stroke:#34507c;stroke-width:2} svg .chev{fill:#4a6a9a} svg .gp{fill:none;stroke:#4a5d80;stroke-width:1.4}
-svg .big{fill:var(--ink);font:800 38px var(--sans);letter-spacing:-.03em}
-svg .chipr{fill:#2a1f0c;stroke:var(--amber);stroke-width:1.5} svg .chipt{fill:var(--amber);font:700 12px var(--sans)}
-svg .dot{fill:var(--ink);stroke:var(--bg);stroke-width:2}
-svg .el{transition:opacity .45s cubic-bezier(.16,1,.3,1)}
-svg.dim .el{opacity:.26} svg.dim .el.lit{opacity:1}
-svg .el.hide{opacity:0} svg .el.hide.lit{opacity:1}
-@media (prefers-reduced-motion:reduce){svg .el,svg .bx{transition:none}}
-"""
-
-ENGINE = r"""
-(function(){
-const reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const MOVE=1300;
-const holdFor=s=>Math.min(9000,Math.max(3200,s.cap.split(/\s+/).length*290));
-const synth=window.speechSynthesis||null;
-const N={on:false,voice:null,
-  pick(){if(!synth)return; const vs=synth.getVoices().filter(v=>/^en(-|_|$)/i.test(v.lang)); if(!vs.length)return;
-    const score=v=>(/premium|enhanced|natural|neural/i.test(v.name)?4:0)+(/en[-_]US/i.test(v.lang)?2:0)+(/samantha|ava|allison|aria|jenny|google us/i.test(v.name)?1:0)+(v.localService?1:0);
-    this.voice=vs.sort((a,b)=>score(b)-score(a))[0];},
-  aud:new Audio(),
-  say(text,done,view,k){const src=(typeof CLIPS!=="undefined")&&CLIPS[view]&&CLIPS[view][k]; this.stop();
-    let fired=false; const fin=()=>{if(!fired){fired=true;done&&done();}};
-    if(src){const a=this.aud; a.src=src; a.onended=fin; a.onerror=()=>this.tts(text,fin); a.play().catch(()=>this.tts(text,fin)); return;}
-    this.tts(text,fin);},
-  tts(text,done){if(!synth){done&&done();return;} synth.cancel(); const u=new SpeechSynthesisUtterance(speakable(text)); if(this.voice)u.voice=this.voice; u.rate=1; u.pitch=1;
-    let fired=false; const fin=()=>{if(!fired){fired=true;done&&done();}}; u.onend=fin; u.onerror=fin; synth.speak(u);},
-  stop(){if(synth)synth.cancel(); this.aud.pause();}};
-function speakable(t){return t.replace(/buildctl-(discover|drafts|ui)/g,"build control $1").replace(/buildctl/g,"build control")
-  .replace(/\.py\b/g,"").replace(/build\.yaml/g,"build dot yaml").replace(/AGENTS\.md/g,"agents M D").replace(/CLAUDE\.md/g,"Claude M D")
-  .replace(/--amend/g,"amend").replace(/sandbox-exec/g,"sandbox exec").replace(/_/g," ").replace(/\//g," ")
-  .replace(/\bAIs\b/g,"A.I.s").replace(/\bAI\b/g,"A.I.").replace(/\bCLI\b/g,"C L I").replace(/\bMCP\b/g,"M C P").replace(/\bPR\b/g,"pull request");}
-if(synth){N.pick(); synth.onvoiceschanged=()=>N.pick();}
-
-let DL=null; try{window.claude&&window.claude.use&&window.claude.use("downloads").then(d=>{DL=d;document.querySelectorAll(".paper.torn").forEach(p=>{const b=document.getElementById(p.id.replace("-paper","-save"));if(b)b.hidden=!DL;});}).catch(()=>{});}catch(_){}
-function Printer(view,R,steps,title){
-  const paper=document.getElementById(view+"-paper"), box=document.getElementById(view+"-printer"), save=document.getElementById(view+"-save");
-  let n=-1, torn=false, tearT=null, busyT=null;
-  const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;};
-  const stamp=()=>{const d=new Date(),p=x=>String(x).padStart(2,"0");return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"  "+p(d.getHours())+":"+p(d.getMinutes());};
-  const row=(k,v,cls)=>{const r=el("div","ln"+(cls?" "+cls:""));r.append(el("span","k",k),el("span","f"),el("span","v",v));return r;};
-  function header(){paper.replaceChildren(el("div","hd1","buildctl"),el("div","hd2",R.sub),el("div","hd3","example receipt  "+stamp()),el("div","rule"));}
-  function line(k){const L=R.lines[k]; const out=[]; if(L[2])out.push(el("div","sec",L[2])); const r=row(L[0],L[1]); r.dataset.k=k; out.push(r); return out;}
-  function bars(){const NS="http://www.w3.org/2000/svg",s=document.createElementNS(NS,"svg");s.setAttribute("class","bars");s.setAttribute("viewBox","0 0 200 30");s.setAttribute("preserveAspectRatio","none");
-    let x=0,h=0; for(const c of view)h=(h*31+c.charCodeAt(0))>>>0; while(x<200){h=(h*1103515245+12345)>>>0;const w=1+(h>>>16)%3;const r=document.createElementNS(NS,"rect");r.setAttribute("x",x);r.setAttribute("y",0);r.setAttribute("width",w);r.setAttribute("height",30);s.appendChild(r);x+=w+1+((h>>>8)%3);} return s;}
-  function footer(){return [el("div","rule"),...R.foot.map(([k,v])=>row(k,v,"tot")),bars(),el("div","hd3","every step is in the log")];}
-  function mark(k){paper.querySelectorAll(".ln.now").forEach(e=>e.classList.remove("now")); const r=paper.querySelector('.ln[data-k="'+k+'"]'); if(r){r.classList.add("now"); void r.offsetWidth; requestAnimationFrame(()=>r.classList.remove("now"));}}
-  function feed(nodes){const before=paper.offsetHeight; paper.append(...nodes); const dy=paper.offsetHeight-before;
-    box.classList.add("busy"); clearTimeout(busyT); busyT=setTimeout(()=>box.classList.remove("busy"),420);
-    if(!reduce&&dy>0)paper.animate([{transform:"translateY("+dy+"px)"},{transform:"translateY(0)"}],{duration:Math.min(700,260+dy*4),easing:"steps("+Math.max(4,Math.round(dy/4))+",end)"});}
-  function tear(anim){if(torn)return; torn=true; paper.classList.add("torn"); save.hidden=!DL;
-    if(anim&&!reduce)paper.animate([{transform:"translateY(0) rotate(0)"},{transform:"translateY(-14px) rotate(-1.4deg)"},{transform:"translateY(-8px) rotate(-.8deg)"}],{duration:900,easing:"cubic-bezier(.16,1,.3,1)",fill:"forwards"});}
-  function rebuild(k){clearTimeout(tearT); paper.getAnimations().forEach(a=>a.cancel()); torn=false; paper.classList.remove("torn"); save.hidden=true;
-    header(); for(let j=0;j<=k;j++)paper.append(...line(j)); n=k; if(k===steps.length-1){paper.append(...footer()); tear(false);} }
-  function render(k,seq){
-    if(seq&&k===n+1&&!torn){clearTimeout(tearT); feed(line(k)); n=k; mark(k);
-      if(k===steps.length-1)tearT=setTimeout(()=>{feed(footer()); setTimeout(()=>tear(true),reduce?0:600);},reduce?0:900); return;}
-    if(seq&&k===0&&n===steps.length-1&&!reduce){const old=paper.animate([{transform:getComputedStyle(paper).transform==="none"?"none":getComputedStyle(paper).transform,opacity:1},{transform:"translateY(-90px) rotate(-4deg)",opacity:0}],{duration:520,easing:"cubic-bezier(.5,0,.75,0)",fill:"forwards"});
-      old.onfinish=()=>{old.cancel(); clearTimeout(tearT); torn=false; paper.classList.remove("torn"); save.hidden=true; header(); n=-1; feed(line(0)); n=0; mark(0);}; return;}
-    rebuild(k); mark(k);}
-  function text(){const W=34,pad=(k,v)=>k+" "+".".repeat(Math.max(2,W-k.length-v.length-2))+" "+v; const out=["buildctl",R.sub,"example receipt  "+stamp(),"-".repeat(W)];
-    R.lines.forEach(L=>{if(L[2])out.push("",L[2]);out.push(pad(L[0],L[1]));}); out.push("-".repeat(W)); R.foot.forEach(([k,v])=>out.push(pad(k.toUpperCase(),v))); out.push("","every step is in the log",""); return out.join("\n");}
-  save.onclick=()=>{if(!DL)return; const t=save.textContent; DL.save({filename:"buildctl-receipt-"+view+".txt",data:new Blob([text()],{type:"text/plain"})}).then(()=>{save.textContent="Saved";setTimeout(()=>save.textContent=t,2200);}).catch(()=>{});};
-  return {render};
-}
-function Walk(view,key,steps,R){
-  const P=Printer(view,R,steps);
-  const svg=document.getElementById("svg"+key), $=s=>document.getElementById(view+"-"+s);
-  const dot=svg.querySelector(".dot"), fig=svg.closest("figure"), panel=$("panel");
-  let i=0,t=0,last=null,playing=false,active=false,spoken=true;
-  const dots=$("dots");
-  steps.forEach((s,k)=>{const b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Step "+(k+1)+": "+s.title);b.onclick=()=>{user();go(k);};dots.appendChild(b);});
-  function user(){playing=false;$("play").textContent="Play";panel.setAttribute("aria-live","polite");}
-  function show(k,seq){
-    const s=steps[k]; P.render(k,!!seq);
-    svg.querySelectorAll(".el.lit").forEach(e=>e.classList.remove("lit"));
-    const lit=[];
-    if(s.lit){svg.classList.add("dim");s.lit.forEach(id=>{const e=document.getElementById(id);if(e){e.classList.add("lit");lit.push(e);}});}
-    else svg.classList.remove("dim");
-    panel.className="panel tone-"+(s.tone||"cyan");
-    $("count").textContent="Step "+(k+1)+" of "+steps.length;
-    $("tag").textContent=s.tag||"";
-    $("step").textContent=s.title; $("cap").textContent=s.cap;
-    [...dots.children].forEach((b,j)=>b.setAttribute("aria-current",j===k?"true":"false"));
-    dot.style.opacity=0;
-    if(N.on&&active){spoken=false;const me=k;N.say(s.title+". "+s.cap,()=>{if(i===me)spoken=true;},view,k);} else spoken=true;
-    if(fig.scrollWidth>fig.clientWidth+4&&lit.length){
-      let x0=1e9,x1=-1e9; lit.forEach(e=>{try{const b=e.getBBox();x0=Math.min(x0,b.x);x1=Math.max(x1,b.x+b.width);}catch(_){}});
-      const vb=svg.viewBox.baseVal, sc=svg.clientWidth/vb.width, mid=((x0+x1)/2)*sc;
-      fig.scrollTo({left:Math.max(0,mid-fig.clientWidth/2),behavior:reduce?"auto":"smooth"});
-    }
-  }
-  function go(k,seq){const p=i;i=(k+steps.length)%steps.length;t=(reduce||!playing)?MOVE:0;show(i,seq!==false&&(i===p+1||(p===steps.length-1&&i===0)));}
-  function tick(ts){
-    const s=steps[i];
-    if(last!==null&&playing&&active){t+=ts-last; if(t>MOVE+(N.on?1400:holdFor(s))+(i===steps.length-1?2600:0)&&spoken){go(i+1);}}
-    last=ts;
-    if(s.move&&t<MOVE+500){const p=document.getElementById(s.move+"-p"); if(p){const L=p.getTotalLength(),f=Math.min(1,t/MOVE),e=1-Math.pow(1-f,4),q=p.getPointAtLength(L*e);
-      dot.setAttribute("cx",q.x);dot.setAttribute("cy",q.y);dot.style.opacity=1;}}
-    else dot.style.opacity=0;
-    $("bar").style.width=(100*(i+Math.min(1,t/(MOVE+holdFor(s))))/steps.length)+"%";
-    requestAnimationFrame(tick);
-  }
-  $("prev").onclick=()=>{user();go(i-1);}; $("next").onclick=()=>{user();go(i+1);};
-  $("play").onclick=()=>{playing=!playing;$("play").textContent=playing?"Pause":"Play";panel.setAttribute("aria-live",playing?"off":"polite");};
-  show(0); requestAnimationFrame(tick);
-  return {start(){active=true;playing=!reduce;$("play").textContent=playing?"Pause":"Play";panel.setAttribute("aria-live",playing?"off":"polite");go(0,false);},
-          stop(){active=false;playing=false;N.stop();}, prev(){user();go(i-1);}, next(){user();go(i+1);}, again(){show(i);}};
-}
-const W={}; VIEWS.forEach(v=>W[v.id]=Walk(v.id,v.key,v.steps,v.rc));
-const ids=VIEWS.map(v=>v.id); let cur=null;
-function route(){
-  let v=location.hash.slice(1); if(!ids.includes(v))v=ids[0];
-  ids.forEach(n=>{document.getElementById("v-"+n).hidden=n!==v;document.querySelector('.tabs a[href="#'+n+'"]').setAttribute("aria-current",n===v?"true":"false");});
-  Object.entries(W).forEach(([n,w])=>n===v?w.start():w.stop()); cur=v;
-}
-document.addEventListener("keydown",e=>{if(e.altKey||e.metaKey||e.ctrlKey)return; if(e.key==="ArrowRight"){W[cur].next();e.preventDefault();} if(e.key==="ArrowLeft"){W[cur].prev();e.preventDefault();}});
-window.addEventListener("hashchange",route); route();
-const nb=document.getElementById("narr");
-nb.onclick=()=>{N.on=!N.on; nb.setAttribute("aria-pressed",N.on);
-  nb.querySelector("span").textContent=N.on?"Narration on":"Turn on narration";
-  if(N.on){N.pick(); W[cur].again();} else N.stop();};
-})();
-"""
 
 def stage(view, svgm):
     return f"""<section class="view" id="v-{view}" hidden><div class="stage"><figure>{svgm}</figure>
@@ -687,29 +459,51 @@ LEGEND = """<div class="legend">
 <span><svg viewBox="0 0 26 12"><line x1="0" y1="6" x2="26" y2="6" stroke="#a98bff" stroke-width="1.5"/></svg>the log, outside the AIs' reach</span>
 </div>"""
 
-def clips():
-    import base64, os
-    here = os.path.dirname(os.path.abspath(__file__))
-    m = json.load(open(os.path.join(here, "voice", "clips.json")))
-    return json.dumps({v: ["data:audio/mpeg;base64," + base64.b64encode(open(os.path.join(here, f), "rb").read()).decode() for f in fs] for v, fs in m.items()})
+def speakable(text: str) -> str:
+    text = re.sub(r"buildctl-(discover|drafts|ui)", r"build control \1", text)
+    text = text.replace("buildctl", "build control")
+    text = re.sub(r"\.py\b", "", text)
+    text = text.replace("build.yaml", "build dot yaml")
+    text = text.replace("AGENTS.md", "agents M D").replace("CLAUDE.md", "Claude M D")
+    text = text.replace("--amend", "amend").replace("sandbox-exec", "sandbox exec")
+    text = text.replace("_", " ").replace("/", " ")
+    text = re.sub(r"\bAIs\b", "A.I.s", text)
+    text = re.sub(r"\bAI\b", "A.I.", text)
+    text = re.sub(r"\bCLI\b", "C L I", text)
+    text = re.sub(r"\bMCP\b", "M C P", text)
+    return re.sub(r"\bPR\b", "pull request", text)
+
 
 def build():
-    views = []; sections = []
-    for vid, label, fn in VIEWS:
+    views = []
+    sections = []
+    for vid, _, fn in VIEWS:
         svgm, st = fn()
         key = svgm.split('id="svg', 1)[1].split('"', 1)[0]
         assert len(RC[vid]["lines"]) == len(st), vid
+        for index, step in enumerate(st):
+            spoken = speakable(step["title"] + ". " + step["cap"])
+            digest = hashlib.sha1(spoken.encode("utf-8")).hexdigest()[:10]
+            step["spoken"] = spoken
+            step["clip"] = f"voice/{vid}-{index:02d}-{digest}.mp3"
         views.append({"id": vid, "key": key, "steps": st, "rc": RC[vid]})
         sections.append(stage(vid, svgm))
     tabs = "".join(f'<a href="#{v}">{E(l)}</a>' for v, l, _ in VIEWS)
-    page = f"""<title>How buildctl Works</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap">
-<style>{CSS}</style>
+    data = E(json.dumps(views), quote=False)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How buildctl works</title>
+<link rel="stylesheet" href="walks.css">
+<script src="walks.js" defer></script>
+</head>
+<body>
 <div class="wrap">
 <header class="brand"><div class="tile" aria-hidden="true"><div><svg viewBox="0 0 74 60"><path d="M8 10 L30 30 L8 50 M38 52 H66"/></svg></div></div>
 <div><div class="word" role="img" aria-label="buildctl">build<span>ctl</span></div><div class="tagline">A supervisor for agent-built software</div></div></header>
+<a class="manual-link" href="../#how-it-works">Back to the manual</a>
 <h1>How it works</h1>
 <p class="lede">buildctl is an open-source tool that has AI agents build software in small phases. Codex writes each phase inside a fenced-off copy of your code. Your tests and a second AI, Claude Code, check the work, and buildctl saves only what passed. You decide where it stops to ask you.</p>
 <div class="hintrow"><p class="hint">Each view plays on its own. Use Back and Next, the step dots, or the arrow keys to go at your own pace.</p>
@@ -718,11 +512,27 @@ def build():
 {LEGEND}
 {"".join(sections)}
 </div>
-<script>const VIEWS={json.dumps(views)};const CLIPS={clips()};{ENGINE}</script>
+<div id="walk-data" hidden>{data}</div>
+</body>
+</html>
 """
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    open(OUT, "w").write(page)
-    return len(page)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="check that the page matches a fresh build")
+    args = parser.parse_args()
+    page = build().encode("utf-8")
+    if args.check:
+        if not OUT.is_file() or OUT.read_bytes() != page:
+            print("Diagram page is out of date. Run python docs/diagrams/diagrams.py.")
+            return 1
+        return 0
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_bytes(page)
+    print(f"Wrote {OUT.relative_to(ROOT)} ({len(page)} bytes)")
+    return 0
+
 
 if __name__ == "__main__":
-    print(build())
+    raise SystemExit(main())

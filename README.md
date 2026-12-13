@@ -3,7 +3,7 @@
 ![buildctl: a supervisor for agent-built software. Codex builds each phase, Claude reviews it, acceptance runs sandboxed, and only reviewed work is committed.](.github/banner.png)
 # buildctl
 
-This README covers buildctl 0.5.1.
+This README covers buildctl 0.5.2.
 
 `buildctl` supervises agent-built software. You write and pin a roadmap that
 says what each phase can change and which acceptance commands it must pass.
@@ -25,6 +25,8 @@ AI agents write decent code now. The hard part is leaving one alone. An agent sa
 5. **Learn.** `buildctl` records findings, debate results and stop reasons in project history. With drafting enabled, the same problem causing paid fix rounds in two phases can lead to a lesson draft for you to review.
 
 [Follow a real build from plan to release notes](https://jej2k5.github.io/buildctl/#end-to-end).
+
+[Watch five animated walks through buildctl](https://jej2k5.github.io/buildctl/how-it-works/).
 
 ![The app a real build produced: splitbill's page splitting $84.50 three ways at 18%, $33.24, $33.24 and $33.23.](ui/buildctl_ui/web/docs/media/e2e-product.gif)
 

@@ -5,6 +5,19 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-13
+
+buildctl built this release in phases 55 and 56. One hand commit followed the
+final sign-off: `e6dcc63` (not reviewed) corrects the page's network claims
+(the AIs run with network access; only tests run offline), records the four
+changed narration clips again, and switches the page to the banner's fonts.
+
+### Added
+
+- The manual links to five animated walks through buildctl with optional
+  narration and downloadable example receipts. The web console includes
+  the walks.
+
 ## [0.5.1] - 2026-12-12
 
 buildctl built this release in phases 53 and 54 from a pinned install of
@@ -191,7 +204,8 @@ This release was built by hand.
 
 - The first version included the supervisor, the macOS sandbox, trust pinning, and the audit log.
 
-[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/jej2k5/buildctl/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/jej2k5/buildctl/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/jej2k5/buildctl/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/jej2k5/buildctl/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/jej2k5/buildctl/tree/v0.4.2

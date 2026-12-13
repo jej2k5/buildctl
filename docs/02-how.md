@@ -1,5 +1,12 @@
 ## How it works {#how-it-works}
 
+[Watch five animated walks through buildctl](how-it-works/), with optional
+narration and a receipt you can save. The public site plays recorded clips.
+The local console uses the browser's voice when one is available.
+
+[What the sandbox holds](#sandbox) explains why tests run offline.
+A role with network access enabled can make outbound connections.
+
 ### One phase, end to end {#phase-lifecycle}
 
 Every phase runs the same seven steps, plus a Document step between Test and Review when [documentation](#documentation) is on. Each step is recorded before and after it runs, so if the process dies, the next run picks up where it stopped or tells you exactly what it cannot account for.
