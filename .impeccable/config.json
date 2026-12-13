@@ -57,6 +57,11 @@
         ],
         "createdAt": "2026-12-03T15:34:43.128Z",
         "reason": "JJ chose option B on 2026-12-03: the only gradient text in these stylesheets is the brand wordmark (.brand-word span); DESIGN.md still bans gradients everywhere else"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "sf pro display",
+        "createdAt": "2026-12-13T17:04:52.851Z"
       }
     ]
   }
