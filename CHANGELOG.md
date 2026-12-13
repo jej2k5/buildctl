@@ -7,8 +7,10 @@ Each release section says how it was made.
 
 ## [0.5.2] - 2026-12-13
 
-buildctl built this release in phases 55 and 56. There were no hand commits
-on the build branch after the milestone setup merge (PR #49).
+buildctl built this release in phases 55 and 56. One hand commit followed the
+final sign-off: `e6dcc63` (not reviewed) corrects the page's network claims
+(the AIs run with network access; only tests run offline), records the four
+changed narration clips again, and switches the page to the banner's fonts.
 
 ### Added
 
