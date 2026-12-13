@@ -5,6 +5,10 @@ Each release section says how it was made.
 
 ## [Unreleased]
 
+### Added
+
+- The manual links to five animated walks through buildctl with optional narration and downloadable example receipts.
+
 ## [0.5.1] - 2026-12-12
 
 buildctl built this release in phases 53 and 54 from a pinned install of

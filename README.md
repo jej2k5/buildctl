@@ -26,6 +26,8 @@ AI agents write decent code now. The hard part is leaving one alone. An agent sa
 
 [Follow a real build from plan to release notes](https://jej2k5.github.io/buildctl/#end-to-end).
 
+[Watch five animated walks through buildctl](https://jej2k5.github.io/buildctl/how-it-works/).
+
 ![The app a real build produced: splitbill's page splitting $84.50 three ways at 18%, $33.24, $33.24 and $33.23.](ui/buildctl_ui/web/docs/media/e2e-product.gif)
 
 ## Install
